@@ -179,6 +179,9 @@ it may change the network or the profiles.
   enough: there is no head-movement check by default, so a good photo of you
   could pass it (`face_id_set_liveness` turns the check on). PINs are stored only as salted hashes, and
   wrong tries wait longer each time.
+- **Each profile has its own home screen**: what one moves, hides or adds
+  stays theirs. A profile starts from the board's home screen as it was
+  before profiles.
 - **Guest** is what the board shows when nobody is signed in: by default Home
   and Swifty read-only, Tools, the Calculator and Games. The board goes back to
   it after five minutes unused (two in full mode).

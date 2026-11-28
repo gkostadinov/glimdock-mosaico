@@ -1565,6 +1565,36 @@ void usb_kick(void *)
     vTaskDelete(nullptr);
 }
 
+// ---- the home screen's layout, one a profile ----------------------------------------------
+// Whoever is signed in (Guest too) has their own home screen: "lay<id>" in
+// the shell's preferences. One without its own starts from the board's
+// layout from before profiles ("layout"), which is also the only one while
+// profiles are off.
+static uint8_t layout_profile = 0xFD;  // whose layout the launcher shows
+
+static void layout_key(uint8_t id, char *key, size_t size)
+{
+    if (profiles_configured()) {
+        snprintf(key, size, "lay%u", unsigned(id));
+    } else {
+        snprintf(key, size, "layout");
+    }
+}
+
+static void load_layout(uint8_t id, char *out, size_t size)
+{
+    char key[16];
+    layout_key(id, key, sizeof(key));
+    out[0] = 0;
+    Preferences p;
+    if (p.begin(PREFS, true)) {
+        if (!p.getString(key, out, size) && strcmp(key, "layout") != 0 && !p.getString("layout", out, size)) {
+            out[0] = 0;
+        }
+        p.end();
+    }
+}
+
 // ---- profiles: what the shell does when someone else signs in -----------------------------
 // After any change of who is signed in or of what they may do (profiles_glue.cpp).
 static void apply_profile()
@@ -1573,6 +1603,13 @@ static void apply_profile()
     const uint8_t now = profiles_current();
     const bool someone_else = now != applied;
     applied = now;
+    if (now != layout_profile) {
+        // Their own home screen (set_layout saves it under their key: the same text).
+        static char layout[1024];
+        load_layout(now, layout, sizeof(layout));
+        layout_profile = now;
+        launcher_ui_set_layout(layout);
+    }
     launcher_ui_set_app_filter(profiles_key_visible);  // its icons and widgets
     glimdock_app_set_access(profiles_app_access(ShellApp::Glimdock) == PROFILE_ACCESS_READ,
                             profiles_can(PROFILE_CAP_GLIMDOCK_ACTIONS));
@@ -1860,11 +1897,10 @@ extern "C" esp_err_t mosaico_shell_start(void)
         if (p.begin(PREFS, true)) {
             widgets[0] = p.getUChar("w0", 255) == 255 ? -1 : p.getUChar("w0", 0);
             widgets[1] = p.getUChar("w1", 255) == 255 ? -1 : p.getUChar("w1", 0);
-            if (!p.getString("layout", layout, sizeof(layout))) {
-                layout[0] = 0;
-            }
             p.end();
         }
+        load_layout(profiles_current(), layout, sizeof(layout));  // whoever is signed in at start-up
+        layout_profile = profiles_current();
     }
     weather_start();  // its cached forecast for the widgets' first draw
     shell.launcher = launcher_ui_build({shell_show, save_radius, set_brightness, haptics_set_enabled, orientation_set_enabled,
@@ -1898,13 +1934,15 @@ extern "C" esp_err_t mosaico_shell_start(void)
     always_on_set_timeout,
     [](const char *text)
     {
-        // On the LVGL task: a drop, a hide, a reset.
+        // On the LVGL task: a drop, a hide, a reset; the signed-in profile's.
+        char key[16];
+        layout_key(profiles_current(), key, sizeof(key));
         Preferences p;
         if (p.begin(PREFS, false)) {
-            p.putString("layout", text);
+            p.putString(key, text);
             p.end();
         }
-        ESP_LOGI(TAG, "home screen: %s", text);
+        ESP_LOGI(TAG, "home screen (%s): %s", key, text);
     },
     [] { haptics_pulse(HapticPulse::Tap); },
     []
