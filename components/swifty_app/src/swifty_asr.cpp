@@ -371,8 +371,11 @@ std::string failure(const esp_websocket_event_data_t *e)
              h.esp_transport_sock_errno);
     char text[120];
     const int status = h.esp_ws_handshake_status_code;
-    if (status == 401 || status == 403) {
+    if (status == 401) {
         return "The speech service refused the key.";
+    }
+    if (status == 403) {  // a proxy's address rules answer this too
+        return "The speech server refused this connection (HTTP 403): its key, or the network it comes from.";
     }
     if (status >= 500) {
         snprintf(text, sizeof(text), "The speech service is up but failing (HTTP %d).", status);

@@ -10,6 +10,12 @@ bool frame_sync_start(lv_display_t *display);
 // Waits (up to timeout_ms) until no frame is being sent, e.g. before the
 // panel's orientation changes. True when idle.
 bool frame_sync_wait_idle(int timeout_ms);
+// Sets the panel's brightness between frames. It is a command on the frames'
+// SPI link: sent while a frame was going out, it corrupted the SPI driver's
+// count of transfers in flight and the display hung (dragging Settings'
+// brightness slider froze the UI). Any task: it waits for the frame being sent
+// (~25 ms at most) and holds the next one back until the command is done.
+void frame_sync_brightness(int percent);
 // The measured refresh period in microseconds (0 until TE has been seen).
 int frame_sync_te_period_us();
 // Time the LVGL task spent waiting to hand a frame to the sender since the last

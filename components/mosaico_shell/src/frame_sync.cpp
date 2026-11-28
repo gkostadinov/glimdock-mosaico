@@ -52,6 +52,9 @@ struct {
     esp_lcd_panel_handle_t panel = nullptr;
     uint8_t *dma[2] = {};
     SemaphoreHandle_t job = nullptr, frame_done = nullptr, chunk_done = nullptr, scan = nullptr;
+    // The panel link: the sender holds it while a frame goes out, a panel
+    // command (brightness) while it is sent (frame_sync_brightness).
+    SemaphoreHandle_t link = nullptr;
     std::atomic<bool> busy{false};
     // the frame being sent
     const uint8_t *src = nullptr;
@@ -146,6 +149,7 @@ void sender(void *)
     Piece pieces[W / 4 + 1];
     for (;;) {
         xSemaphoreTake(F.job, portMAX_DELAY);
+        xSemaphoreTake(F.link, portMAX_DELAY);  // a panel command being sent finishes first
         // Which way the panel's scan runs through the UI's frame (see the top).
         const bsp_display_rotation_t rotation = bsp_display_get_rotation();
         const bool columns = rotation == BSP_DISPLAY_ROTATE_90 || rotation == BSP_DISPLAY_ROTATE_270;
@@ -167,6 +171,7 @@ void sender(void *)
             }
         }
         if (count == 0) {
+            xSemaphoreGive(F.link);
             F.busy = false;
             xSemaphoreGive(F.frame_done);
             continue;
@@ -199,6 +204,7 @@ void sender(void *)
         while (inflight--) {
             xSemaphoreTake(F.chunk_done, pdMS_TO_TICKS(200));
         }
+        xSemaphoreGive(F.link);
         F.busy = false;
         xSemaphoreGive(F.frame_done);
     }
@@ -258,8 +264,13 @@ bool frame_sync_start(lv_display_t *display)
     F.frame_done = xSemaphoreCreateBinary();
     F.chunk_done = xSemaphoreCreateCounting(4, 0);
     F.scan = xSemaphoreCreateBinary();
-    if (!F.panel || !io || !fb0 || !fb1 || !F.dma[0] || !F.dma[1] || !F.job || !F.frame_done || !F.chunk_done || !F.scan) {
+    F.link = xSemaphoreCreateMutex();
+    if (!F.panel || !io || !fb0 || !fb1 || !F.dma[0] || !F.dma[1] || !F.job || !F.frame_done || !F.chunk_done || !F.scan || !F.link) {
         ESP_LOGW(TAG, "not available; strips instead");
+        if (F.link) {
+            vSemaphoreDelete(F.link);
+            F.link = nullptr;
+        }
         heap_caps_free(fb0);
         heap_caps_free(fb1);
         for (auto &d : F.dma) {
@@ -298,6 +309,20 @@ bool frame_sync_wait_idle(int timeout_ms)
         vTaskDelay(1);
     }
     return !F.busy;
+}
+
+void frame_sync_brightness(int percent)
+{
+    if (!F.link) {  // not started: no sender streams frames behind LVGL's back
+        bsp_display_brightness_set(percent);
+        return;
+    }
+    if (xSemaphoreTake(F.link, pdMS_TO_TICKS(250)) != pdTRUE) {
+        ESP_LOGW(TAG, "brightness %d%% skipped: a frame is still going out", percent);
+        return;
+    }
+    bsp_display_brightness_set(percent);
+    xSemaphoreGive(F.link);
 }
 
 int frame_sync_te_period_us()

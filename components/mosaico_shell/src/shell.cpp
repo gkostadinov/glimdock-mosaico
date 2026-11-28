@@ -165,7 +165,7 @@ void set_brightness(int percent, bool save)
 {
     shell.brightness = std::clamp(percent, 5, 100);
     if (!always_on_resting()) {  // else it applies when the board wakes
-        bsp_display_brightness_set(shell.brightness);
+        frame_sync_brightness(shell.brightness);
     }
     if (!save) {
         return;
@@ -180,13 +180,12 @@ void set_brightness(int percent, bool save)
 void start_apps();
 
 // A brightness change for a moment (screen light, screen flash); -1 restores
-// the person's setting. It is a panel command on the frames' SPI link, so it
-// waits for the frame being sent.
+// the person's setting. It is a panel command on the frames' SPI link, sent
+// between frames.
 void panel_brightness(int percent)
 {
     shell.lit = percent >= 0;
-    frame_sync_wait_idle(100);
-    bsp_display_brightness_set(percent < 0 ? shell.brightness : std::clamp(percent, 5, 100));
+    frame_sync_brightness(percent < 0 ? shell.brightness : std::clamp(percent, 5, 100));
 }
 
 void start_wifi()
@@ -1713,8 +1712,7 @@ void pause(bool paused)
 // The panel's light for the dimmed stage and the clock (-1: the person's).
 void light(int percent)
 {
-    frame_sync_wait_idle(100);  // a panel command on the frames' link
-    bsp_display_brightness_set(percent < 0 ? shell.brightness : std::clamp(percent, 1, 100));
+    frame_sync_brightness(percent < 0 ? shell.brightness : std::clamp(percent, 1, 100));  // between frames
 }
 
 int brightness()
