@@ -11,6 +11,12 @@ the public repository's `baa992c` (2026-11-17): it adds the Mosaico platform
 Wi-Fi hooks and board switches in `config.h` and the Kordlet chat
 (`agent_chat.h` and its use in `network.cpp`).
 
+Machine control (`machine_control.h` and its part of `network.cpp`, added
+here on 2026-11-28) talks to the collector's `/api/v1/control` (Glimdock
+3ef7eb1, `collector-rs/docs/CONTROL.md`). It is not in Glimdock's own
+firmware yet: refreshing `network.cpp` from a Glimdock checkout drops it, so
+carry it over until it is upstream.
+
 Only the files the build uses are here. Private build defaults
 (`local_credentials.h`) are never included: the Mosaico build defines
 `GLIMDOCK_PUBLIC_FIRMWARE`, so `config.h` skips them and every board starts
@@ -26,7 +32,7 @@ GLIMDOCK_FIRMWARE_DIR=/path/to/glimdock/firmware idf.py build
 To refresh this copy, copy the same files over from that folder:
 
 ```sh
-for f in include/config.h src/{agent_chat,audio,battery_status,board,brand,brand_portal,display_clock,model,network_recovery,operations_model,operations_parse,pairing_policy,runtime_health}.h src/network.cpp; do
+for f in include/config.h src/{agent_chat,machine_control,audio,battery_status,board,brand,brand_portal,display_clock,model,network_recovery,operations_model,operations_parse,pairing_policy,runtime_health}.h src/network.cpp; do
   cp "$GLIMDOCK_FIRMWARE_DIR/$f" "firmware/$f"
 done
 ```
