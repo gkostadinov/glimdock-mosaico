@@ -16,7 +16,13 @@ typedef struct {
     float similarity;
 } face_id_match_t;
 bool face_id_available(void);   // camera module present and model ready
+// Enrollment takes a set of poses: looking straight, then turning a little to
+// one side and to the other (the preview says which). It replaces the
+// profile's faces; _more adds another set (glasses, a hat) after the first,
+// replacing an earlier extra one. A profile matches by its best template.
 bool face_id_enroll_start(uint8_t profile, void (*done)(face_id_result_t, void *user), void *user);  // done on the LVGL task
+bool face_id_enroll_more(uint8_t profile, void (*done)(face_id_result_t, void *user), void *user);   // false: none enrolled yet
+int face_id_looks(uint8_t profile);  // templates kept (0: not enrolled)
 bool face_id_identify_start(uint32_t timeout_ms, void (*done)(face_id_match_t, void *user), void *user);  // done on the LVGL task
 void face_id_cancel(void);
 bool face_id_enrolled(uint8_t profile);

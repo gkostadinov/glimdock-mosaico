@@ -24,7 +24,8 @@ constexpr int SLOTS = PROFILES_MAX + 1;
 // fade over the panel's foot shows that the list goes on.
 constexpr int COLUMN_X = 70, COLUMN_W = 340, FADE_Y = 400;
 constexpr int LIST_Y = 108;                   // where a page's scrolling part starts
-constexpr uint32_t FACE_TIMEOUT_MS = 8000;
+constexpr uint32_t FACE_TIMEOUT_MS = 10000;
+constexpr int FACE_TRIES_FOR_PIN = 3;  // failed face tries before the PIN pad comes up by itself
 
 // The profiles' colours (profile_t.color), the last Guest's grey.
 const Accent ROSE = {0xFFA3B5, 0xC8325A, 0xF0577A, 0x2A0610, 0x3A1420, 0x1A080D};
@@ -54,6 +55,9 @@ struct {
     lv_timer_t *timer = nullptr;
     bool busy = false;          // a hash is running
     bool face_running = false;
+    int face_fails = 0;              // failed face tries on this sign-in (the PIN after FACE_TRIES_FOR_PIN)
+    bool enroll_more = false;        // the enrolment page adds another look (glasses, a hat)
+    lv_obj_t *use_pin = nullptr;     // the face page's Use PIN, shown after a failed try
     bool full_after_face = false;  // the full mode switch asked for a face: on once it is added
     bool saving = false;        // our own save: the change listener leaves the page alone
     bool off_armed = false, delete_armed = false;
@@ -194,12 +198,12 @@ const char *signin_words(const profile_t &p)
         return "No sign-in";
     }
     if (p.elevated) {
-        return "Face and PIN \xC2\xB7 full mode";
+        return "Face, PIN as fallback \xC2\xB7 full mode";
     }
     switch (p.signin) {
     case PROFILE_SIGNIN_PIN: return "PIN";
-    case PROFILE_SIGNIN_FACE: return "Face";
-    case PROFILE_SIGNIN_FACE_PIN: return "Face and PIN";
+    case PROFILE_SIGNIN_FACE:
+    case PROFILE_SIGNIN_FACE_PIN: return p.has_pin ? "Face, PIN as fallback" : "Face";
     default: return "No sign-in";
     }
 }
@@ -209,7 +213,7 @@ const char *signin_glyph(const profile_t &p)
     if (p.id == PROFILE_GUEST || (!p.elevated && p.signin == PROFILE_SIGNIN_NONE)) {
         return nullptr;
     }
-    return p.elevated || p.signin == PROFILE_SIGNIN_FACE_PIN ? "lock" : p.signin == PROFILE_SIGNIN_FACE ? "camera" : "key";
+    return p.elevated ? "lock" : p.signin == PROFILE_SIGNIN_PIN ? "key" : "camera";
 }
 
 void stop_face()
@@ -420,11 +424,9 @@ void after_face()
         go(Page::Pick);
         return;
     }
-    const uint8_t signin = p.elevated ? uint8_t(PROFILE_SIGNIN_FACE_PIN) : p.signin;
-    if (signin == PROFILE_SIGNIN_FACE_PIN || signin == PROFILE_SIGNIN_PIN) {
+    if (!p.elevated && p.signin == PROFILE_SIGNIN_PIN) {
         U.pin_for = PinFor::SignIn;
-        U.message = signin == PROFILE_SIGNIN_FACE_PIN ? "Face matched. Now your PIN." : "";
-        U.message_color = OK;
+        U.message = "";
         go(Page::Pin);
         return;
     }
@@ -455,6 +457,34 @@ void face_done(face_id_match_t match, void *user)
         profiles_face_matched(U.target);
         after_face();
         return;
+    }
+    // Not recognised (or no face, or no head movement): after a few tries the
+    // PIN pad comes up, when the profile has a PIN; Use PIN shows meanwhile.
+    profile_t p{};
+    const bool has_pin = profiles_get(U.target, &p) && p.has_pin;
+    const bool attempt = match.result == FACE_ID_OK || match.result == FACE_ID_NO_MATCH || match.result == FACE_ID_TIMEOUT ||
+                         match.result == FACE_ID_NO_FACE || match.result == FACE_ID_MANY_FACES;
+    if (attempt && has_pin) {
+        if (match.result == FACE_ID_OK || match.result == FACE_ID_NO_MATCH) {
+            profiles_face_failed(U.target);  // a face that matched someone else, or nobody, counts as a wrong try
+        }
+        if (++U.face_fails >= FACE_TRIES_FOR_PIN && !profiles_wait_s(U.target)) {
+            U.pin_for = PinFor::SignIn;
+            U.message = "Face not recognised. Use your PIN.";
+            U.message_color = WARN;
+            go(Page::Pin);
+            return;
+        }
+        if (U.use_pin) {
+            lv_obj_remove_flag(U.use_pin, LV_OBJ_FLAG_HIDDEN);
+        }
+        if (match.result == FACE_ID_OK || match.result == FACE_ID_NO_MATCH) {
+            if (U.hooks.haptic) {
+                U.hooks.haptic(true);
+            }
+            face_status("Not recognised. Tap to try again", RED);
+            return;
+        }
     }
     switch (match.result) {
     case FACE_ID_OK:
@@ -503,7 +533,10 @@ void start_face()
         return;
     }
     U.face_running = face_id_identify_start(FACE_TIMEOUT_MS, face_done, reinterpret_cast<void *>(uintptr_t(U.generation)));
-    face_status(U.face_running ? "Hold still\xE2\x80\xA6" : "The camera is busy. Tap to try again", U.face_running ? TEXT2 : WARN);
+    // The preview's own line says what it sees (come closer, turn your head);
+    // this one says how it works.
+    face_status(U.face_running ? "Look at it, then turn your head a little" : "The camera is busy. Tap to try again",
+                U.face_running ? TEXT2 : WARN);
 }
 
 void face_page()
@@ -546,10 +579,29 @@ void face_page()
         start_face();
     });
     U.status = centered(pg, "", 346, TEXT2, 15, true, 300);
-    lv_obj_t *cancel = field_button(pg, (PANEL - 140) / 2, 384, 140, 44, "Cancel", 16, TEXT2);
-    on(cancel, [](lv_event_t *) {
-        go(U.back_to);
-    });
+    if (p.has_pin) {
+        // Cancel and, after a failed try, Use PIN side by side.
+        lv_obj_t *cancel = field_button(pg, PANEL / 2 - 150, 384, 140, 44, "Cancel", 16, TEXT2);
+        on(cancel, [](lv_event_t *) {
+            go(U.back_to);
+        });
+        U.use_pin = field_button(pg, PANEL / 2 + 10, 384, 140, 44, "Use PIN", 16, TEXT);
+        on(U.use_pin, [](lv_event_t *) {
+            face_id_cancel();
+            U.pin_for = PinFor::SignIn;
+            U.message = "";
+            go(Page::Pin);
+        });
+        if (U.face_fails == 0) {
+            lv_obj_add_flag(U.use_pin, LV_OBJ_FLAG_HIDDEN);
+        }
+    } else {
+        U.use_pin = nullptr;
+        lv_obj_t *cancel = field_button(pg, (PANEL - 140) / 2, 384, 140, 44, "Cancel", 16, TEXT2);
+        on(cancel, [](lv_event_t *) {
+            go(U.back_to);
+        });
+    }
     start_face();
 }
 
@@ -859,7 +911,8 @@ void choose(uint8_t id)
     }
     U.target = id;
     U.back_to = Page::Pick;
-    const uint8_t signin = p.elevated ? uint8_t(PROFILE_SIGNIN_FACE_PIN) : p.signin;
+    U.face_fails = 0;
+    const uint8_t signin = p.elevated ? uint8_t(PROFILE_SIGNIN_FACE) : p.signin;
     if (id == PROFILE_GUEST || signin == PROFILE_SIGNIN_NONE) {
         const profile_result_t r = profiles_sign_in(id);
         if (r == PROFILE_OK) {
@@ -1191,13 +1244,13 @@ void enroll_done(face_id_result_t result, void *user)
         profile_t q{};
         if (U.full_after_face && load_target(q)) {
             q.elevated = true;
-            q.signin = PROFILE_SIGNIN_FACE_PIN;
+            q.signin = PROFILE_SIGNIN_FACE;
             U.saving = true;
             const profile_result_t r = profiles_save(&q, PROFILE_BY_SESSION);
             U.saving = false;
             profiles_ui_note(r == PROFILE_OK ? "Face added. Full mode is on" : profiles_result_text(r));
         } else {
-            profiles_ui_note("Face added");
+            profiles_ui_note(U.enroll_more ? "Another look added" : "Face added");
         }
         U.full_after_face = false;
         go(Page::Edit);
@@ -1215,8 +1268,10 @@ void start_enroll()
     if (U.face_running) {
         return;
     }
-    U.face_running = face_id_enroll_start(U.target, enroll_done, reinterpret_cast<void *>(uintptr_t(U.generation)));
-    face_status(U.face_running ? "Look at the camera and turn your head slowly" : "The camera is busy. Tap to try again",
+    void *gen = reinterpret_cast<void *>(uintptr_t(U.generation));
+    U.face_running = U.enroll_more ? face_id_enroll_more(U.target, enroll_done, gen) : face_id_enroll_start(U.target, enroll_done, gen);
+    // Three poses: straight, then each side; the preview's line says which.
+    face_status(U.face_running ? "Look straight at it, then turn as it asks" : "The camera is busy. Tap to try again",
                 U.face_running ? TEXT2 : WARN);
 }
 
@@ -1226,8 +1281,8 @@ void enroll_page()
     lv_obj_t *pg = frame(Page::Enroll);
     profile_t p{};
     profiles_get(U.target, &p);
-    centered(pg, "Add a face", 34, TEXT, 22, true);
-    centered(pg, p.name, 64, TEXT2, 15, true);
+    centered(pg, U.enroll_more ? "Add another look" : "Add a face", 34, TEXT, 22, true);
+    centered(pg, U.enroll_more ? "With glasses, a hat: as you'll look" : p.name, 64, TEXT2, 15, true);
     constexpr int SIZE = 236, X = (PANEL - SIZE) / 2, Y = 98;
     if (!face_id_preview_create(pg, X, Y, SIZE)) {
         lv_obj_t *c = box(pg, X, Y, SIZE, SIZE, LV_RADIUS_CIRCLE);
@@ -1243,6 +1298,7 @@ void enroll_page()
     lv_obj_t *cancel = field_button(pg, (PANEL - 140) / 2, 384, 140, 44, "Cancel", 16, TEXT2);
     on(cancel, [](lv_event_t *) {
         U.full_after_face = false;
+        U.enroll_more = false;
         go(Page::Edit);
     });
     start_enroll();
@@ -1295,9 +1351,12 @@ void edit_page()
         // Sign-in: how, the PIN and the face.
         section(s, "SIGN-IN", y);
         y += 24;
-        lv_obj_t *si = glass(s, COLUMN_X, y, COLUMN_W, 150, 26, VIOLET);
-        static const char *const METHODS[] = {"None", "PIN", "Face", "Both"};
-        lv_obj_t *m = capsule(si, 12, 14, COLUMN_W - 24, 38, METHODS, 4, p.signin, VIOLET, 14);
+        const bool more_looks = face && enrolled;  // another look (glasses, a hat) once a face is in
+        lv_obj_t *si = glass(s, COLUMN_X, y, COLUMN_W, more_looks ? 196 : 150, 26, VIOLET);
+        // Face falls back to the PIN after failed tries (the retired "Both" reads as Face).
+        static const char *const METHODS[] = {"None", "PIN", "Face"};
+        lv_obj_t *m = capsule(si, 12, 14, COLUMN_W - 24, 38, METHODS, 3, std::min<int>(p.signin, PROFILE_SIGNIN_FACE),
+                              VIOLET, 14);
         lv_obj_add_event_cb(m, [](lv_event_t *e) {
             profile_t q{};
             if (load_target(q)) {
@@ -1318,18 +1377,29 @@ void edit_page()
                                     !face ? "No camera" : enrolled ? "Redo face" : "Add face", 15, face ? TEXT : TEXT3);
         if (face) {
             on(fb, [](lv_event_t *) {
+                U.enroll_more = false;
                 go(Page::Enroll);
             });
         }
-        char state[80];
+        if (more_looks) {
+            lv_obj_t *more = field_button(si, 12, 114, COLUMN_W - 24, 40, "Add another look (glasses, hat)", 15);
+            on(more, [](lv_event_t *) {
+                U.enroll_more = true;
+                go(Page::Enroll);
+            });
+        }
+        char state[96];
+        const int looks = face_id_looks(p.id);
+        char faces[48];
+        snprintf(faces, sizeof(faces), looks > 3 ? "face added, with another look" : looks ? "face added" : "no face");
         snprintf(state, sizeof(state), "%s \xC2\xB7 %s", p.has_pin ? "PIN set" : "No PIN",
-                 !face ? "face needs the camera module" : enrolled ? "face added" : "no face");
-        label(si, state, 20, 118, COLUMN_W - 40, TEXT3, 13);
-        y += 162;
+                 !face ? "face needs the camera module" : faces);
+        label(si, state, 20, more_looks ? 164 : 118, COLUMN_W - 40, TEXT3, 13);
+        y += more_looks ? 208 : 162;
         // Full mode: face and PIN; the dangerous permissions act only then.
         lv_obj_t *fm = glass(s, COLUMN_X, y, COLUMN_W, 104, 26, AMBER);
         label(fm, "Full mode", 20, 16, 200, TEXT, 18, true);
-        wrapped(fm, "Signs in with face and PIN. Developer mode, machines, Paseo and the collector need it.", 20, 44,
+        wrapped(fm, "Signs in with your face (the PIN if it isn't recognised). Developer mode, machines, Paseo and the collector need it.", 20, 44,
                 COLUMN_W - 120, TEXT3, 13, LV_TEXT_ALIGN_LEFT);
         lv_obj_t *t = toggle(fm, COLUMN_W - 76, 18, p.elevated, AMBER);
         lv_obj_add_event_cb(t, [](lv_event_t *e) {
@@ -1339,15 +1409,16 @@ void edit_page()
             }
             q.elevated = toggle_on(lv_event_get_current_target_obj(e));
             if (q.elevated && !profiles_face_enrolled(q.id)) {
-                // Full mode signs in with face and PIN: without a face the save
-                // would only be refused, so add the face first and full mode
-                // turns on once it is in (enroll_done).
+                // Full mode signs in with the face (the PIN as its fallback):
+                // without a face the save would only be refused, so add the
+                // face first and full mode turns on once it is in (enroll_done).
                 if (!q.has_pin) {
                     profiles_ui_note("Set a PIN first, then add your face");
                 } else if (!face_id_available()) {
                     profiles_ui_note("Full mode needs the camera module for your face");
                 } else {
                     U.full_after_face = true;
+                    U.enroll_more = false;
                     go(Page::Enroll);
                     return;
                 }
@@ -1355,11 +1426,11 @@ void edit_page()
                 return;
             }
             if (q.elevated) {
-                q.signin = PROFILE_SIGNIN_FACE_PIN;
+                q.signin = PROFILE_SIGNIN_FACE;
             }
             const bool self = q.id == profiles_current();
             if (save_target(q, true) && q.elevated && self && !profiles_elevated()) {
-                profiles_ui_note("Sign in with face and PIN to use full mode");
+                profiles_ui_note("Sign in again with your face to use full mode");
             }
         }, LV_EVENT_VALUE_CHANGED, nullptr);
         y += 116;

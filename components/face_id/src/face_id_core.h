@@ -18,6 +18,8 @@ enum class Status : uint8_t {
     OneFace,        // more than one face
     Hold,           // a face being measured
     Turn,           // matched, waiting for some head movement
+    TurnSide,       // enrolling: turn a little to one side
+    TurnOther,      // enrolling: now to the other side
     Rear,           // no face, and the camera faces away from the person
     Recognised,
     NotRecognised,

@@ -112,9 +112,17 @@ bool fresh(const Ticket &t, uint8_t id)
     return t.id == id && uint32_t(now() - t.at) < TICKET_MS;
 }
 
+// Face sign-in is the face, or the PIN when the face isn't recognised (the
+// board offers it after failed tries); the retired face-and-PIN mode reads as
+// face. Full mode signs in the same way and needs both a face and a PIN set.
+uint8_t sign_in_of(const profile_t &p)
+{
+    return p.elevated || p.signin == PROFILE_SIGNIN_FACE_PIN ? uint8_t(PROFILE_SIGNIN_FACE) : p.signin;
+}
+
 bool wants_pin(uint8_t signin)
 {
-    return signin == PROFILE_SIGNIN_PIN || signin == PROFILE_SIGNIN_FACE_PIN;
+    return signin == PROFILE_SIGNIN_PIN;
 }
 
 bool wants_face(uint8_t signin)
@@ -205,7 +213,7 @@ bool load_slot(uint8_t id, Slot &s)
     memcpy(s.p.name, r.name, sizeof(s.p.name));
     s.p.name[PROFILE_NAME_LEN - 1] = 0;
     s.p.color = uint8_t(r.color % PROFILE_COLORS);
-    s.p.signin = std::min<uint8_t>(r.signin, PROFILE_SIGNIN_FACE_PIN);
+    s.p.signin = r.signin >= PROFILE_SIGNIN_FACE_PIN ? uint8_t(PROFILE_SIGNIN_FACE) : r.signin;  // face-and-PIN retired
     s.p.elevated = r.flags & FLAG_ELEVATED;
     s.p.has_pin = (r.flags & FLAG_PIN) && r.iterations;
     s.p.caps = r.caps & PROFILE_CAPS_ALL;
@@ -254,10 +262,11 @@ void check_default()
 }
 
 // ---- the snapshot ----------------------------------------------------------------------------
-// May the session's own profile manage profiles: it needs the tick and a PIN.
+// May the session's own profile manage profiles: it needs the tick and a PIN
+// (asked for, or the face's fallback).
 bool can_manage(const profile_t &p)
 {
-    return (p.caps & MANAGE) && p.has_pin && wants_pin(p.signin);
+    return (p.caps & MANAGE) && p.has_pin && (wants_pin(p.signin) || wants_face(p.signin));
 }
 
 bool any_elevated_locked()
@@ -639,10 +648,10 @@ extern "C" profile_result_t profiles_sign_in(uint8_t id)
         if (id != PROFILE_GUEST && waiting(id)) {
             return PROFILE_ERR_WAIT;
         }
-        // Full mode takes both, whatever the stored sign-in says.
-        const uint8_t signin = p.elevated ? uint8_t(PROFILE_SIGNIN_FACE_PIN) : p.signin;
+        // Face: the face matched, or the PIN as its fallback (full mode too).
+        const uint8_t signin = sign_in_of(p);
         if (id != PROFILE_GUEST) {
-            if (wants_face(signin) && !fresh(S.face, id)) {
+            if (wants_face(signin) && !fresh(S.face, id) && !(p.has_pin && fresh(S.pin, id))) {
                 return PROFILE_ERR_NEED_FACE;
             }
             if (wants_pin(signin) && (!p.has_pin || !fresh(S.pin, id))) {
@@ -849,6 +858,9 @@ extern "C" profile_result_t profiles_save(profile_t *profile, profile_editor_t b
         if (c.signin > PROFILE_SIGNIN_FACE_PIN) {
             return PROFILE_ERR_INVALID;
         }
+        if (c.signin == PROFILE_SIGNIN_FACE_PIN) {
+            c.signin = PROFILE_SIGNIN_FACE;  // retired: face, with the PIN after failed tries
+        }
         if (id == PROFILE_GUEST) {
             // Guest is whoever is in front of the board: no sign-in, no full
             // mode, never a manager.
@@ -856,17 +868,17 @@ extern "C" profile_result_t profiles_save(profile_t *profile, profile_editor_t b
             c.elevated = false;
             c.caps &= ~(MANAGE | PROFILE_CAPS_ELEVATED);
         }
-        if (c.elevated && c.signin != PROFILE_SIGNIN_FACE_PIN) {
-            return PROFILE_ERR_INVALID;  // full mode signs in with face and PIN
+        if (c.elevated) {
+            c.signin = PROFILE_SIGNIN_FACE;  // full mode: the face, the PIN after failed tries
         }
-        if (wants_pin(c.signin) && !c.has_pin) {
+        if ((wants_pin(c.signin) || c.elevated) && !c.has_pin) {
             return PROFILE_ERR_NEED_PIN;
         }
         if (wants_face(c.signin) && !face_enrolled(id)) {
             return PROFILE_ERR_NEED_FACE;
         }
-        if ((c.caps & MANAGE) && !wants_pin(c.signin)) {
-            return PROFILE_ERR_INVALID;  // a manager signs in with a PIN
+        if ((c.caps & MANAGE) && !(c.has_pin && (wants_pin(c.signin) || wants_face(c.signin)))) {
+            return PROFILE_ERR_INVALID;  // a manager can always sign in with a PIN
         }
         Slot trial[SLOTS];
         std::copy(S.slots, S.slots + SLOTS, trial);

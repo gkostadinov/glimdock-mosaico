@@ -40,7 +40,7 @@ typedef enum {
     PROFILE_SIGNIN_NONE = 0,  // a tap (Guest; or a profile the owner leaves open)
     PROFILE_SIGNIN_PIN,
     PROFILE_SIGNIN_FACE,
-    PROFILE_SIGNIN_FACE_PIN,  // what full mode requires
+    PROFILE_SIGNIN_FACE_PIN,  // retired: read as FACE (face, and the PIN after failed tries)
 } profile_signin_t;
 
 typedef enum {

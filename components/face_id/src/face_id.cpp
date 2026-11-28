@@ -51,12 +51,19 @@ constexpr size_t FRAME_BYTES = size_t(FRAME) * FRAME * 3;
 // 112 x 112 crop is mostly upscaled blur, and landmark jitter swamps the
 // liveness check's movement.
 constexpr float MIN_EYES_IDENTIFY = 28.0f, MIN_EYES_ENROLL = 32.0f;
-constexpr int ENROLL_SAMPLES = 5;
-constexpr float ENROLL_COSINE = 0.70f;  // each sample against their mean: one face, cleanly cropped
+// Enrollment takes a set of poses (face::POSES): straight, then a little to
+// one side, then to the other, SAMPLES_PER_POSE embeddings each, averaged into
+// one template a pose. A profile keeps its set and one more (face_id_enroll_more:
+// glasses, a hat), and matches by its best template.
+constexpr int SAMPLES_PER_POSE = 3;
+constexpr float ENROLL_COSINE = 0.70f;     // each sample against their mean: one face, cleanly cropped
+constexpr float POSE_SAME_COSINE = 0.40f;  // a side's template against the straight one: the same person
+// A side: the nose's place across the eyes (NosePose::a) moved this far from straight (~10-35 degrees).
+constexpr float SIDE_MIN = 0.05f, SIDE_MAX = 0.22f, STRAIGHT_TOL = 0.06f;
 // Enrollment wants the face roughly frontal: the nose's place in the
 // eyes-mouth frame (frontal a = 0.25, b = 0.5; see face_match.h).
 constexpr float FRONTAL_A = 0.25f, FRONTAL_B = 0.5f, FRONTAL_A_TOL = 0.12f, FRONTAL_B_TOL = 0.2f;
-constexpr uint32_t ENROLL_TIMEOUT_MS = 20000, IDENTIFY_DEFAULT_MS = 10000, IDENTIFY_MAX_MS = 60000;
+constexpr uint32_t ENROLL_TIMEOUT_MS = 45000, IDENTIFY_DEFAULT_MS = 10000, IDENTIFY_MAX_MS = 60000;
 constexpr int64_t NO_FRAMES_US = 4000000, BUSY_RETRY_US = 1000000, NO_CAMERA_RETRY_US = 5000000,
                   FINAL_STATUS_US = 4000000, IDLE_UNLOAD_US = 60000000;
 constexpr size_t MODEL_HEADROOM = 1536 * 1024;  // PSRAM the two models' arenas need, with room to spare
@@ -77,7 +84,7 @@ struct Request {  // LVGL task -> worker
     Op op = Op::None;
     uint8_t profile = 0;
     uint32_t timeout_ms = 0;
-    uint8_t what = 0;  // a look's FACE_ID_LOOK_* bits
+    uint8_t what = 0;  // a look's FACE_ID_LOOK_* bits; an enrollment's 1: another set (face_id_enroll_more)
 };
 
 struct Outcome {  // worker -> LVGL task; gen 0: nothing posted
@@ -118,7 +125,7 @@ struct Core {
         void (*enroll_done)(face_id_result_t, void *) = nullptr;
         void (*identify_done)(face_id_match_t, void *) = nullptr;
         void (*look_done)(const face_id_look_t *, void *) = nullptr;
-        uint8_t what = 0;
+        uint8_t what = 0;  // a look's bits; an enrollment's 1: another set
         void *user = nullptr;
         face_id_result_t pending = FACE_ID_ERROR;
         int64_t started_us = 0;
@@ -136,8 +143,9 @@ struct Core {
     face::Tuning tuning;
     bool enrolled[face::PROFILES] = {};
     uint16_t lengths[face::PROFILES] = {};
-    float templates[face::PROFILES][face::MAX_FEAT];
-    float new_template[face::MAX_FEAT];  // an enrollment's result, until stored
+    uint8_t looks[face::PROFILES] = {};  // templates kept (enrolled: 1 or more)
+    float templates[face::PROFILES][face::LOOKS][face::MAX_FEAT];  // ~200 KB, PSRAM
+    float new_templates[face::POSES][face::MAX_FEAT];  // an enrollment's set, until stored
     face::Template blob;  // NVS staging (LVGL task)
 
     // The frame handoff and the preview, under frame_lock
@@ -199,11 +207,22 @@ const char *result_name(face_id_result_t r)
 struct Key {
     char text[8];
 };
-Key template_key(int profile)  // "p0" ... "p15"
+Key template_key(int profile, int look = 0)  // "p0" ... "p15"; more looks "p3.1" ... "p3.5"
 {
     Key k;
-    snprintf(k.text, sizeof(k.text), "p%u", unsigned(profile) % face::PROFILES);
+    if (look) {
+        snprintf(k.text, sizeof(k.text), "p%u.%u", unsigned(profile) % face::PROFILES, unsigned(look) % face::LOOKS);
+    } else {
+        snprintf(k.text, sizeof(k.text), "p%u", unsigned(profile) % face::PROFILES);
+    }
     return k;
+}
+
+// Where another set goes: after the first set (3 templates, or 1 from before
+// sets), replacing an earlier extra set.
+int first_set(int looks)
+{
+    return looks > face::POSES ? looks - face::POSES : looks;
 }
 
 void load_nvs()
@@ -222,23 +241,29 @@ void load_nvs()
             C->tuning = t;
         }
     }
-    int count = 0;
+    int count = 0, total = 0;
     for (int p = 0; p < face::PROFILES; ++p) {
-        size = sizeof(C->blob);
-        if (nvs_get_blob(h, template_key(p).text, &C->blob, &size) != ESP_OK) {
-            continue;
-        }
-        const int n = C->blob.length;
-        if (face::dequantize(C->blob, size, C->templates[p], n)) {
-            C->enrolled[p] = true;
+        int n_looks = 0;
+        for (int k = 0; k < face::LOOKS; ++k) {
+            size = sizeof(C->blob);
+            if (nvs_get_blob(h, template_key(p, k).text, &C->blob, &size) != ESP_OK) {
+                continue;
+            }
+            const int n = C->blob.length;
+            if ((n_looks && n != C->lengths[p]) || !face::dequantize(C->blob, size, C->templates[p][n_looks], n)) {
+                ESP_LOGW(TAG, "profile %d: a template from another model or version, ignored (enroll again)", p);
+                continue;
+            }
             C->lengths[p] = uint16_t(n);
-            ++count;
-        } else {
-            ESP_LOGW(TAG, "profile %d: template from another model or version, ignored (enroll again)", p);
+            ++n_looks;
         }
+        C->looks[p] = uint8_t(n_looks);
+        C->enrolled[p] = n_looks > 0;
+        count += n_looks > 0;
+        total += n_looks;
     }
     nvs_close(h);
-    ESP_LOGI(TAG, "%d profile(s) enrolled", count);
+    ESP_LOGI(TAG, "%d profile(s) enrolled, %d templates", count, total);
 }
 
 bool save_tuning()
@@ -258,21 +283,47 @@ bool save_tuning()
     return ok;
 }
 
-bool store_template(int profile, const float *v, int n)
+// An enrollment's set: the profile's first set (more false: earlier ones go)
+// or another (after the first set, replacing an earlier extra one).
+bool store_set(int profile, int count, int n, bool more)
 {
-    const size_t bytes = face::quantize(v, n, C->blob);
-    nvs_handle_t h;
-    if (!bytes || nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h) != ESP_OK) {
+    int at;
+    {
+        std::lock_guard<std::mutex> guard(C->lock);
+        at = more && C->enrolled[profile] && C->lengths[profile] == n ? first_set(C->looks[profile]) : 0;
+    }
+    if (count < 1 || at + count > face::LOOKS) {
         return false;
     }
-    const bool ok = nvs_set_blob(h, template_key(profile).text, &C->blob, bytes) == ESP_OK && nvs_commit(h) == ESP_OK;
+    nvs_handle_t h;
+    if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h) != ESP_OK) {
+        return false;
+    }
+    bool ok = true;
+    for (int k = 0; k < count && ok; ++k) {
+        size_t bytes;
+        {
+            std::lock_guard<std::mutex> guard(C->lock);
+            bytes = face::quantize(C->new_templates[k], n, C->blob);
+        }
+        ok = bytes && nvs_set_blob(h, template_key(profile, at + k).text, &C->blob, bytes) == ESP_OK;
+    }
+    for (int k = at + count; k < face::LOOKS && ok; ++k) {
+        nvs_erase_key(h, template_key(profile, k).text);  // earlier looks past the new set
+    }
+    ok = ok && nvs_commit(h) == ESP_OK;
     nvs_close(h);
     if (!ok) {
         return false;
     }
-    // What matching uses is exactly what a restart will load.
+    // What matching uses is exactly what a restart will load (quantising is
+    // deterministic: the same bytes as stored).
     std::lock_guard<std::mutex> guard(C->lock);
-    face::dequantize(C->blob, bytes, C->templates[profile], n);
+    for (int k = 0; k < count; ++k) {
+        const size_t bytes = face::quantize(C->new_templates[k], n, C->blob);
+        face::dequantize(C->blob, bytes, C->templates[profile][at + k], n);
+    }
+    C->looks[profile] = uint8_t(at + count);
     C->enrolled[profile] = true;
     C->lengths[profile] = uint16_t(n);
     return true;
@@ -284,13 +335,27 @@ void erase_template(int profile)
         std::lock_guard<std::mutex> guard(C->lock);
         C->enrolled[profile] = false;
         C->lengths[profile] = 0;
+        C->looks[profile] = 0;
         memset(C->templates[profile], 0, sizeof(C->templates[profile]));
     }
     nvs_handle_t h;
     if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h) == ESP_OK) {
-        nvs_erase_key(h, template_key(profile).text);
+        for (int k = 0; k < face::LOOKS; ++k) {
+            nvs_erase_key(h, template_key(profile, k).text);
+        }
         nvs_commit(h);
         nvs_close(h);
+    }
+}
+
+// Every profile's templates, for matching (C->lock held).
+void looks_table(int n, const float *table[face::PROFILES][face::LOOKS], int counts[face::PROFILES], int skip = -1)
+{
+    for (int p = 0; p < face::PROFILES; ++p) {
+        counts[p] = p != skip && C->enrolled[p] && C->lengths[p] == n ? C->looks[p] : 0;
+        for (int k = 0; k < counts[p]; ++k) {
+            table[p][k] = C->templates[p][k];
+        }
     }
 }
 
@@ -401,6 +466,8 @@ struct Run {
     int frames = 0, measured = 0;
     bool saw_face = false, last_many = false;
     float best = -1;
+    // An enrollment's: the pose being taken (0 straight, 1 a side, 2 the other), the first side's sign
+    int pose = 0, side = 0;
     // A look's
     uint8_t what = 0;
     uint32_t duration_ms = 0;
@@ -516,11 +583,10 @@ bool process_look(Run &run)
                 face::Match m;
                 {
                     std::lock_guard<std::mutex> guard(C->lock);
-                    const float *templates[face::PROFILES] = {};
-                    for (int p = 0; p < face::PROFILES; ++p) {
-                        templates[p] = C->enrolled[p] && C->lengths[p] == n ? C->templates[p] : nullptr;
-                    }
-                    m = face::best_match(C->query, n, templates, run.tuning);
+                    const float *table[face::PROFILES][face::LOOKS] = {};
+                    int counts[face::PROFILES] = {};
+                    looks_table(n, table, counts);
+                    m = face::best_match_looks(C->query, n, table, counts, run.tuning);
                 }
                 run.best = fmaxf(run.best, m.best);
                 // Watching asks less than signing in: one frame fewer must agree.
@@ -589,10 +655,21 @@ bool process(Run &run)
         return false;
     }
     const face::NosePose pose = face::nose_pose(marks);
-    if (run.op == Op::Enroll &&
-            (!pose.valid || fabsf(pose.a - FRONTAL_A) > FRONTAL_A_TOL || fabsf(pose.b - FRONTAL_B) > FRONTAL_B_TOL)) {
-        worker_status(run.gen, Status::Look);  // turned away: look straight at it
-        return false;
+    if (run.op == Op::Enroll) {
+        // The set's poses in turn: straight, a little to one side, then the other.
+        const float turn = pose.valid ? pose.a - FRONTAL_A : 0.0f;
+        const bool level = pose.valid && fabsf(pose.b - FRONTAL_B) <= FRONTAL_B_TOL;
+        const bool side = fabsf(turn) >= SIDE_MIN && fabsf(turn) <= SIDE_MAX;
+        const bool fits = level && (run.pose == 0 ? fabsf(turn) <= STRAIGHT_TOL
+                                    : run.pose == 1 ? side && (run.side == 0 || (turn > 0) == (run.side > 0))
+                                    : side && (turn > 0) != (run.side > 0));
+        if (!fits) {
+            worker_status(run.gen, run.pose == 0 ? Status::Look : run.pose == 1 ? Status::TurnSide : Status::TurnOther);
+            return false;
+        }
+        if (run.pose == 1 && C->enrollment.count() == 0) {
+            run.side = turn > 0 ? 1 : -1;  // the side chosen: the last pose is the other one
+        }
     }
     worker_status(run.gen, Status::Hold);
     t0 = esp_timer_get_time();
@@ -607,42 +684,54 @@ bool process(Run &run)
 
     if (run.op == Op::Enroll) {
         C->enrollment.add(C->query);
-        if (C->enrollment.count() >= ENROLL_SAMPLES) {
-            bool done;
-            {
-                std::lock_guard<std::mutex> guard(C->lock);
-                done = C->enrollment.finish(C->new_template, ENROLL_SAMPLES, ENROLL_COSINE);
-                if (done) {
-                    // Someone already enrolled under another profile? Allowed,
-                    // but identify then needs the margin between the two.
-                    const float *others[face::PROFILES] = {};
-                    for (int p = 0; p < face::PROFILES; ++p) {
-                        others[p] = C->enrolled[p] && C->lengths[p] == n && p != run.profile ? C->templates[p] : nullptr;
-                    }
-                    const face::Match m = face::best_match(C->new_template, n, others, C->tuning);
-                    run.best = m.best;
-                    if (m.best >= C->tuning.threshold) {
-                        ESP_LOGW(TAG, "profile %d's face is close to profile %d's (%.2f)", run.profile, m.best_profile,
-                                 double(m.best));
-                    }
-                }
-            }
-            if (done) {
-                post(run, FACE_ID_OK, run.profile, 1.0f);
-                return true;
+        if (C->enrollment.count() < SAMPLES_PER_POSE) {
+            return false;
+        }
+        bool done, same = true;
+        {
+            std::lock_guard<std::mutex> guard(C->lock);
+            float *out = C->new_templates[run.pose];
+            done = C->enrollment.finish(out, SAMPLES_PER_POSE, ENROLL_COSINE);
+            if (done && run.pose > 0) {
+                same = face::dot(out, C->new_templates[0], n) >= POSE_SAME_COSINE;  // still the same face
             }
         }
-        return false;
+        if (!done) {
+            return false;  // outliers dropped: more samples of this pose
+        }
+        if (!same) {
+            C->enrollment.reset(n);  // someone else came into view: this pose again
+            return false;
+        }
+        if (++run.pose < face::POSES) {
+            C->enrollment.reset(n);
+            worker_status(run.gen, run.pose == 1 ? Status::TurnSide : Status::TurnOther);
+            return false;
+        }
+        {
+            // Someone already enrolled under another profile? Allowed, but
+            // identify then needs the margin between the two.
+            std::lock_guard<std::mutex> guard(C->lock);
+            const float *table[face::PROFILES][face::LOOKS] = {};
+            int counts[face::PROFILES] = {};
+            looks_table(n, table, counts, run.profile);
+            const face::Match m = face::best_match_looks(C->new_templates[0], n, table, counts, C->tuning);
+            run.best = m.best;
+            if (m.best >= C->tuning.threshold) {
+                ESP_LOGW(TAG, "profile %d's face is close to profile %d's (%.2f)", run.profile, m.best_profile, double(m.best));
+            }
+        }
+        post(run, FACE_ID_OK, run.profile, 1.0f);
+        return true;
     }
 
     face::Match m;
     {
         std::lock_guard<std::mutex> guard(C->lock);
-        const float *templates[face::PROFILES] = {};
-        for (int p = 0; p < face::PROFILES; ++p) {
-            templates[p] = C->enrolled[p] && C->lengths[p] == n ? C->templates[p] : nullptr;
-        }
-        m = face::best_match(C->query, n, templates, run.tuning);
+        const float *table[face::PROFILES][face::LOOKS] = {};
+        int counts[face::PROFILES] = {};
+        looks_table(n, table, counts);
+        m = face::best_match_looks(C->query, n, table, counts, run.tuning);
     }
     run.best = fmaxf(run.best, m.best);
     const int before_profile = run.agreement.profile(), before_count = run.agreement.count();
@@ -766,6 +855,7 @@ void finish(face_id_result_t result, int profile, float similarity, const Outcom
     }
     const Op kind = C->op.kind;
     const uint8_t enroll_profile = C->op.profile;
+    const bool enroll_more = C->op.what & 1;
     const int64_t started_us = C->op.started_us;
     auto *enroll_done = C->op.enroll_done;
     auto *identify_done = C->op.identify_done;
@@ -780,13 +870,9 @@ void finish(face_id_result_t result, int profile, float similarity, const Outcom
     }
     xTaskNotifyGive(C->worker);
     if (kind == Op::Enroll && result == FACE_ID_OK) {
-        float *v;
-        {
-            std::lock_guard<std::mutex> guard(C->lock);
-            v = C->new_template;  // the worker writes it only during an enrollment, and none runs now
-        }
-        if (!store_template(enroll_profile, v, C->feat_len)) {
-            ESP_LOGE(TAG, "profile %d: the template could not be saved", enroll_profile);
+        // The worker writes the set only during an enrollment, and none runs now.
+        if (!store_set(enroll_profile, face::POSES, C->feat_len, enroll_more)) {
+            ESP_LOGE(TAG, "profile %d: the templates could not be saved", enroll_profile);
             result = FACE_ID_ERROR;
         }
     }
@@ -823,8 +909,10 @@ void finish(face_id_result_t result, int profile, float similarity, const Outcom
     C->last.ms = uint32_t((now - started_us) / 1000);
     set_status(final_status(kind, result));
     C->final_until_us = now + FINAL_STATUS_US;
-    ESP_LOGI(TAG, "%s: %s%s", kind == Op::Enroll ? "enroll" : "identify", result_name(result),
-             result == FACE_ID_OK && kind == Op::Identify ? " (a profile matched)" : "");
+    // Similarities and movement only (never face data): why a sign-in failed shows in the log.
+    ESP_LOGI(TAG, "%s: %s%s (best %.2f, movement %.2f, %d frames, %u ms)", kind == Op::Enroll ? "enroll" : "identify",
+             result_name(result), result == FACE_ID_OK && kind == Op::Identify ? ", a profile matched" : "",
+             double(C->last.best), double(C->last.spread), C->last.frames, unsigned(C->last.ms));
     if (kind == Op::Enroll && enroll_done) {
         enroll_done(result, user);
     } else if (kind == Op::Identify && identify_done) {
@@ -934,6 +1022,7 @@ bool start(Op kind, uint8_t profile, uint32_t timeout_ms, uint8_t what = 0)
     C->op.kind = kind;
     C->op.profile = profile;
     C->op.started_us = now;
+    C->op.what = what;
     C->op.gen = C->next_gen++;
     bool any = false;
     {
@@ -1194,6 +1283,28 @@ extern "C" bool face_id_enroll_start(uint8_t profile, void (*done)(face_id_resul
     C->op.look_done = nullptr;
     C->op.user = user;
     return start(Op::Enroll, profile, ENROLL_TIMEOUT_MS);
+}
+
+extern "C" bool face_id_enroll_more(uint8_t profile, void (*done)(face_id_result_t, void *user), void *user)
+{
+    yield_look();
+    if (!can_start() || profile >= face::PROFILES || !done || !face_id_enrolled(profile)) {
+        return false;
+    }
+    C->op.enroll_done = done;
+    C->op.identify_done = nullptr;
+    C->op.look_done = nullptr;
+    C->op.user = user;
+    return start(Op::Enroll, profile, ENROLL_TIMEOUT_MS, 1);
+}
+
+extern "C" int face_id_looks(uint8_t profile)
+{
+    if (!C || profile >= face::PROFILES) {
+        return 0;
+    }
+    std::lock_guard<std::mutex> guard(C->lock);
+    return C->looks[profile];
 }
 
 extern "C" bool face_id_identify_start(uint32_t timeout_ms, void (*done)(face_id_match_t, void *user), void *user)

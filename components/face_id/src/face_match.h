@@ -11,6 +11,8 @@
 namespace face {
 
 constexpr int PROFILES = 16;     // profile ids 0-15 (the profiles component's)
+constexpr int LOOKS = 6;         // templates a profile keeps: a set of poses, and one more set (glasses, a hat)
+constexpr int POSES = 3;         // a set: straight, one side, the other side
 constexpr int MAX_FEAT = 512;    // the longest embedding a template holds
 constexpr uint8_t TEMPLATE_VERSION = 1;  // bump when the model or the format changes: old templates stop matching
 
@@ -70,6 +72,10 @@ struct Match {
 };
 // templates[p] points at profile p's unit vector (nullptr: not enrolled).
 Match best_match(const float *query, int n, const float *const templates[PROFILES], const Tuning &tuning);
+// The same over several templates a profile: its score is its best template's.
+// looks[p][k] for k < counts[p] (counts[p] 0: not enrolled).
+Match best_match_looks(const float *query, int n, const float *const looks[PROFILES][LOOKS], const int counts[PROFILES],
+                       const Tuning &tuning);
 
 // Consecutive frames on one profile. One frame without a match (a blink, a
 // turn) is forgiven; a different profile, a second miss or no face starts over.

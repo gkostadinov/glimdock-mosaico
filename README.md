@@ -168,12 +168,16 @@ read-only for another), what Swifty may do for it (Home, the board's lights and
 remote, web search, shortcuts, Paseo, a developer mode for code), and whether
 it may change the network or the profiles.
 
-- **Sign-in**: none (Guest), a PIN, a face, or both. **Full mode**, which
-  allows the risky things (developer mode, Paseo, and powering machines when
-  the collector offers it), always needs a face *and* a PIN. Faces are matched
-  on the board by the camera module and never leave it; a slight turn of the
-  head keeps a photo out. PINs are stored only as salted hashes, and wrong
-  tries wait longer each time.
+- **Sign-in**: none (Guest), a PIN, or a face. A face falls back to the PIN:
+  **Use PIN** appears after a failed try, and the PIN pad comes up by itself
+  after three. **Full mode**, which allows the risky things (developer mode,
+  Paseo, and powering machines when the collector offers it), signs in the same
+  way and needs both a face and a PIN set. Adding a face takes three poses
+  (straight, then a little to each side), and **Add another look** keeps three
+  more (with glasses, a hat); a profile matches by its closest one. Faces are
+  matched on the board by the camera module and never leave it; a slight turn
+  of the head keeps a photo out. PINs are stored only as salted hashes, and
+  wrong tries wait longer each time.
 - **Guest** is what the board shows when nobody is signed in: by default Home
   and Swifty read-only, Tools, the Calculator and Games. The board goes back to
   it after five minutes unused (two in full mode).

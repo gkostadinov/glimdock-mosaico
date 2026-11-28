@@ -1311,7 +1311,8 @@ function renderVpn() {
 // of whoever is signed in on the board; a PIN is only ever stored hashed there.
 let profiles = null;
 const ACCESS = ["Hidden", "Read-only", "Full"];
-const SIGNIN = { none: "No sign-in", pin: "PIN", face: "Face", face_pin: "Face and PIN" };
+// Face falls back to the PIN after failed tries; face_pin is retired (read as face).
+const SIGNIN = { none: "No sign-in", pin: "PIN", face: "Face, PIN as fallback", face_pin: "Face, PIN as fallback" };
 
 async function profilesDo(change, said) {
   const r = await api("/api/profiles", change);
@@ -1337,7 +1338,7 @@ function pinPair() {
 
 function profileCard(p, data) {
   const c = el("details", { className: "profile" });
-  const mode = p.elevated ? SIGNIN.face_pin + " · full mode" : SIGNIN[p.signin] || p.signin;
+  const mode = p.elevated ? SIGNIN.face + " · full mode" : SIGNIN[p.signin] || p.signin;
   c.append(el("summary", { textContent: p.name + (p.id === data.current ? " (signed in)" : "") + " · " + mode +
     (p.wait_s ? " · locked for " + p.wait_s + " s" : "") }));
   const apps = (data.app_names || []).map(a => {

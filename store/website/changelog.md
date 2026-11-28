@@ -5,9 +5,11 @@
 - **Profiles**: who uses the board and what each may do. Each profile has its
   apps (hidden, read-only or full), what Swifty may do for it and whether it may
   change the network or the profiles; Guest is what the board shows when nobody
-  is signed in. Sign in with a PIN, your face or both; full mode, for the risky
-  things, always needs face and PIN. Faces are recognised on the board by the
-  camera module and never leave it. Until a profile exists, nothing changes.
+  is signed in. Sign in with a PIN or your face (the PIN when the face isn't
+  recognised); full mode, for the risky things, needs both set up. A face is
+  added in three poses, plus another look with glasses or a hat if you like.
+  Faces are recognised on the board by the camera module and never leave it.
+  Until a profile exists, nothing changes.
 - **Widgets** move like icons, on any page, in two sizes, from a widget
   gallery. New ones: **weather** (Open-Meteo, for the network's location or a
   place you set), the date, the next reminder and the network.

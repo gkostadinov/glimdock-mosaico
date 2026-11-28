@@ -77,6 +77,16 @@ extern "C" bool face_id_enroll_start(uint8_t, void (*)(face_id_result_t, void *)
     return false;
 }
 
+extern "C" bool face_id_enroll_more(uint8_t, void (*)(face_id_result_t, void *), void *)
+{
+    return false;
+}
+
+extern "C" int face_id_looks(uint8_t)
+{
+    return 0;
+}
+
 extern "C" bool face_id_identify_start(uint32_t, void (*)(face_id_match_t, void *), void *)
 {
     return false;

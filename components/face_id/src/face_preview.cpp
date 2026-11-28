@@ -26,6 +26,8 @@ const char *status_text(Status s)
     case Status::OneFace: return "One face at a time";
     case Status::Hold: return "Hold still";
     case Status::Turn: return "Turn your head slightly";
+    case Status::TurnSide: return "Now turn a little to one side";
+    case Status::TurnOther: return "Now a little to the other side";
     case Status::Rear: return "Turn the camera towards you";
     case Status::Recognised: return "Recognised";
     case Status::NotRecognised: return "Not recognised";
@@ -51,6 +53,8 @@ uint32_t status_color(Status s)
     case Status::NoCamera:
     case Status::Error: return mui::RED;
     case Status::Hold: return mui::CYAN.hi;
+    case Status::TurnSide:
+    case Status::TurnOther: return mui::AMBER.hi;
     default: return mui::TEXT;
     }
 }

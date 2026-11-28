@@ -336,6 +336,55 @@ void test_motion()
     face::thumb_from_bgr(scene.data(), 250, none);  // not a multiple of the side
     CHECK(!none.valid);
 }
+// Poses: a turned head moves the embedding away from the straight one. With
+// only the straight template a turned view falls under the threshold; with
+// the set's side templates it matches, and strangers still don't.
+void test_looks()
+{
+    const face::Tuning tuning;
+    auto mix = [](const std::vector<float> &a, const std::vector<float> &b, float t) {
+        std::vector<float> v(N);
+        for (int i = 0; i < N; ++i) {
+            v[size_t(i)] = a[size_t(i)] * (1 - t) + b[size_t(i)] * t;
+        }
+        face::normalize(v.data(), N);
+        return v;
+    };
+    const std::vector<float> me = random_unit(), side_a = random_unit(), side_b = random_unit();
+    const std::vector<float> turned_a = mix(me, side_a, 0.62f), turned_b = mix(me, side_b, 0.62f);
+    const std::vector<float> straight = enroll(me, 0.039f), left = enroll(turned_a, 0.039f), right = enroll(turned_b, 0.039f);
+    const std::vector<float> other = enroll(random_unit(), 0.039f);
+    const float *looks[face::PROFILES][face::LOOKS] = {};
+    int counts[face::PROFILES] = {};
+    looks[1][0] = straight.data();
+    counts[1] = 1;
+    looks[2][0] = other.data();
+    counts[2] = 1;
+    int alone = 0, with_set = 0, strangers = 0;
+    for (int i = 0; i < 200; ++i) {
+        const std::vector<float> q = view(i % 2 ? turned_a : turned_b, 0.039f);
+        counts[1] = 1;
+        alone += face::best_match_looks(q.data(), N, looks, counts, tuning).profile == 1;
+        looks[1][1] = left.data();
+        looks[1][2] = right.data();
+        counts[1] = 3;
+        with_set += face::best_match_looks(q.data(), N, looks, counts, tuning).profile == 1;
+        const std::vector<float> s = view(random_unit(), 0.039f);
+        strangers += face::best_match_looks(s.data(), N, looks, counts, tuning).profile >= 0;
+    }
+    printf("turned views: %d/200 matched with the straight template alone, %d/200 with the set; %d/200 strangers matched\n",
+           alone, with_set, strangers);
+    CHECK(with_set >= 195);
+    CHECK(alone < with_set);
+    CHECK(strangers == 0);
+    // One template a profile: the same as best_match.
+    const float *table[face::PROFILES] = {};
+    table[1] = straight.data();
+    table[2] = other.data();
+    counts[1] = 1;
+    const std::vector<float> q = view(me, 0.039f);
+    CHECK(face::best_match(q.data(), N, table, tuning).profile == face::best_match_looks(q.data(), N, looks, counts, tuning).profile);
+}
 }  // namespace
 
 int main()
@@ -348,6 +397,7 @@ int main()
     test_liveness();
     test_tuning();
     test_motion();
+    test_looks();
     if (failures) {
         printf("%d check(s) failed\n", failures);
         return 1;

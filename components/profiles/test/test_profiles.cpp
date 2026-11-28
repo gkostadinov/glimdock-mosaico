@@ -371,18 +371,15 @@ void full_mode_needs_face_and_pin()
     profile_t owner{};
     CHECK(profiles_get(1, &owner));
     owner.elevated = true;
-    CHECK_EQ(profiles_save(&owner, PROFILE_BY_SESSION), PROFILE_ERR_INVALID);  // still PIN only
-    owner.signin = PROFILE_SIGNIN_FACE_PIN;
-    CHECK_EQ(profiles_save(&owner, PROFILE_BY_SESSION), PROFILE_ERR_NEED_FACE);
+    CHECK_EQ(profiles_save(&owner, PROFILE_BY_SESSION), PROFILE_ERR_NEED_FACE);  // full mode signs in by face (PIN after failed tries)
     faces[1] = true;  // enrolled (face_id)
     CHECK_EQ(profiles_save(&owner, PROFILE_BY_SESSION), PROFILE_OK);
     CHECK(profiles_any_elevated());
     // The PIN-only session that made it no longer manages: full mode does now.
     CHECK(!profiles_elevated());
     CHECK(!profiles_can(PROFILE_CAP_SETTINGS_PROFILES));
-    // Signing in takes both, within a minute.
+    // Signing in: the face, or the PIN when the face isn't recognised.
     profiles_lock();
-    CHECK_EQ(profiles_check_pin(1, "2468"), PROFILE_OK);
     CHECK_EQ(profiles_sign_in(1), PROFILE_ERR_NEED_FACE);
     profiles_face_matched(2);  // someone else's face
     CHECK_EQ(profiles_sign_in(1), PROFILE_ERR_NEED_FACE);
@@ -396,13 +393,10 @@ void full_mode_needs_face_and_pin()
     CHECK(profiles_can(PROFILE_CAP_PASEO));
     CHECK(profiles_can(PROFILE_CAP_GLIMDOCK_ACTIONS));
     CHECK(profiles_can(PROFILE_CAP_SETTINGS_PROFILES));
-    // The face alone is not enough either.
+    // The PIN as the face's fallback.
     profiles_lock();
-    profiles_face_matched(1);
-    CHECK_EQ(profiles_sign_in(1), PROFILE_ERR_NEED_PIN);
-    // Full mode locks sooner (two minutes by default).
     CHECK_EQ(profiles_check_pin(1, "2468"), PROFILE_OK);
-    CHECK_EQ(profiles_sign_in(1), PROFILE_OK);
+    CHECK_EQ(profiles_sign_in(1), PROFILE_OK);  // full mode locks sooner (two minutes by default)
     CHECK_EQ(profiles_lock_after_s(), 120u);
     clock_ms += 200000;
     CHECK(!profiles_idle(119000));
@@ -423,9 +417,11 @@ void non_elevated_cannot_escalate()
     faces[1] = true;
     profile_t owner{};
     CHECK(profiles_get(1, &owner));
-    owner.signin = PROFILE_SIGNIN_FACE_PIN;
+    owner.signin = PROFILE_SIGNIN_FACE_PIN;  // retired: saved as face
     owner.elevated = true;
     CHECK_EQ(profiles_save(&owner, PROFILE_BY_SESSION), PROFILE_OK);
+    CHECK(profiles_get(1, &owner));
+    CHECK_EQ(int(owner.signin), int(PROFILE_SIGNIN_FACE));
     // Partner with a PIN and the manage tick, made over USB (trusted).
     profile_t p{};
     profiles_defaults(PROFILE_NEW, &p);

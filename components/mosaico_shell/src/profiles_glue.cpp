@@ -139,7 +139,11 @@ void header_json(JsonDocument &doc)
 
 bool parse_signin(const char *key, uint8_t *out)
 {
-    for (int i = 0; i <= PROFILE_SIGNIN_FACE_PIN; ++i)
+    if (key && !strcmp(key, "face_pin")) {
+        *out = PROFILE_SIGNIN_FACE;  // retired: face, with the PIN after failed tries
+        return true;
+    }
+    for (int i = 0; i < PROFILE_SIGNIN_FACE_PIN; ++i)
         if (key && !strcmp(key, profiles_signin_key(profile_signin_t(i)))) {
             *out = uint8_t(i);
             return true;
@@ -166,7 +170,7 @@ const char *parse_profile(JsonObjectConst o, profile_t &p)
         p.color = uint8_t(o["color"].as<int>());
     }
     if (o["signin"].is<const char *>() && !parse_signin(o["signin"].as<const char *>(), &p.signin)) {
-        return "signin is none, pin, face or face_pin";
+        return "signin is none, pin or face (face falls back to the PIN)";
     }
     if (o["elevated"].is<bool>()) {
         p.elevated = o["elevated"].as<bool>();

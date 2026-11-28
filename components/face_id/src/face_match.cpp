@@ -99,14 +99,15 @@ bool tuning_valid(const Tuning &t)
            t.agree <= 10 && t.live_spread >= 0.0f && t.live_spread <= 1.0f;
 }
 
-Match best_match(const float *query, int n, const float *const templates[PROFILES], const Tuning &tuning)
+namespace {
+Match decide(const float score[PROFILES], const bool present[PROFILES], const Tuning &tuning)
 {
     Match m;
     for (int p = 0; p < PROFILES; ++p) {
-        if (!templates[p]) {
+        if (!present[p]) {
             continue;
         }
-        const float s = dot(query, templates[p], n);
+        const float s = score[p];
         if (s > m.best) {
             m.second = m.best;
             m.best = s;
@@ -121,6 +122,40 @@ Match best_match(const float *query, int n, const float *const templates[PROFILE
         m.profile = m.best_profile;
     }
     return m;
+}
+}  // namespace
+
+Match best_match(const float *query, int n, const float *const templates[PROFILES], const Tuning &tuning)
+{
+    float score[PROFILES] = {};
+    bool present[PROFILES] = {};
+    for (int p = 0; p < PROFILES; ++p) {
+        if (templates[p]) {
+            present[p] = true;
+            score[p] = dot(query, templates[p], n);
+        }
+    }
+    return decide(score, present, tuning);
+}
+
+Match best_match_looks(const float *query, int n, const float *const looks[PROFILES][LOOKS], const int counts[PROFILES],
+                       const Tuning &tuning)
+{
+    float score[PROFILES] = {};
+    bool present[PROFILES] = {};
+    for (int p = 0; p < PROFILES; ++p) {
+        for (int k = 0; k < counts[p] && k < LOOKS; ++k) {
+            if (!looks[p][k]) {
+                continue;
+            }
+            const float s = dot(query, looks[p][k], n);
+            if (!present[p] || s > score[p]) {
+                score[p] = s;
+            }
+            present[p] = true;
+        }
+    }
+    return decide(score, present, tuning);
 }
 
 void Agreement::reset()
