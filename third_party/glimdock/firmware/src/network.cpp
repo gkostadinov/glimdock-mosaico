@@ -1,6 +1,7 @@
 #include "model.h"
 #include "operations_parse.h"
 #include "agent_chat.h"
+#include "machine_control.h"
 #include "config.h"
 #include "brand.h"
 #include "brand_portal.h"
@@ -15,6 +16,13 @@
 #include <DNSServer.h>
 #include <WebServer.h>
 #include <esp_heap_caps.h>
+#include <esp_idf_version.h>
+#include <mbedtls/platform_util.h>
+#if ESP_IDF_VERSION_MAJOR >= 6
+#include <psa/crypto.h>
+#else
+#include <mbedtls/md.h>
+#endif
 #include <time.h>
 #include <algorithm>
 #include <cstddef>
@@ -30,6 +38,9 @@ ops::Snapshot *publishedOperations=nullptr,*workingOperations=nullptr;ops::Netwo
 // One Kordlet card/session chat, fetched from the collector while its page is open.
 agentchat::Model *publishedChat=nullptr,*workingChat=nullptr;agentchat::State chatState;
 char chatSystem[65]{},chatId[65]{};bool chatCard=true,forceChat=false;
+// Machine control (machine_control.h): the list for this device, and one action at a time.
+control::Model *publishedControl=nullptr,*workingControl=nullptr;control::State controlState;
+bool controlWanted=false,controlPending=false,controlAck=false;char controlTargetId[65]{};uint8_t controlActionBit=0;
 
 struct Settings {String ssid,password,endpoint,token,setupToken,ca;};
 Settings cfg;
@@ -260,6 +271,84 @@ bool fetchOperations(){
   xSemaphoreTake(dataMutex,portMAX_DELAY);if(publishedOperations->valid&&publishedOperations->sequence==workingOperations->sequence&&publishedOperations->generated==workingOperations->generated)workingOperations->received=publishedOperations->received;memcpy(publishedOperations,workingOperations,sizeof(ops::Snapshot));xSemaphoreGive(dataMutex);operationsStatus("Agent operations connected",true);
   static uint32_t lastLog=0;static bool first=true;if(first||millis()-lastLog>60000){first=false;lastLog=millis();Serial.printf("Agent operations: systems %u, agents %u, tasks %u, events %u; demo=%d\n",unsigned(workingOperations->nSystems),unsigned(workingOperations->nAgents),unsigned(workingOperations->nTasks),unsigned(workingOperations->nEvents),int(workingOperations->demo));}return true;
 }
+// ---- machine control (machine_control.h; the collector's CONTROL.md) ----
+// The device id and key live in NVS "homelab" (ctl_dev, ctl_key), read only here and wiped after use.
+bool controlCredentials(char*device,size_t cap,uint8_t key[32]){
+  Preferences p;if(!p.begin("homelab",true))return false;bool ok=false;
+  if(p.isKey("ctl_dev")&&p.isKey("ctl_key")){String d=p.getString("ctl_dev",""),k=p.getString("ctl_key","");ok=control::validDevice(d.c_str())&&control::keyBytes(k.c_str(),key);if(ok)strlcpy(device,d.c_str(),cap);if(k.length())mbedtls_platform_zeroize(const_cast<char*>(k.c_str()),k.length());}
+  p.end();return ok;
+}
+String controlUrl(const String&path){String endpoint=nodeEndpoint("");const char*suffix="/api/v1/snapshot";if(!endpoint.endsWith(suffix))return String();return endpoint.substring(0,endpoint.length()-strlen(suffix))+path;}
+// One control request (GET when json is null); the answer lands in body. The HTTP status, 0 for none.
+int controlHttp(const String&url,const char*json,size_t&used){
+  used=0;WiFiClient plain;WiFiClientSecure secure;HTTPClient http;bool tls=url.startsWith("https://");if(tls){if(cfg.ca.isEmpty())return 0;secure.setCACert(cfg.ca.c_str());secure.setHandshakeTimeout(4);}
+  // An action waits for Proxmox and its task (about 15 s at most on the collector).
+  http.setConnectTimeout(1500);http.setTimeout(json?25000:4000);http.setReuse(false);http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
+  if(!(tls?http.begin(secure,url):http.begin(plain,url)))return 0;configureHttp(http);http.addHeader("Authorization","Bearer "+cfg.token);http.addHeader("Accept","application/json");
+  int code;if(json){http.addHeader("Content-Type","application/json");code=http.POST((uint8_t*)json,strlen(json));}else code=http.GET();
+  recordHttpCode(code);if(code<=0){http.end();return 0;}
+  if(http.getSize()>int(control::MAX_JSON)){http.end();return code;}
+  BoundedBody sink(control::MAX_JSON);bool complete=readResponse(http,sink);http.end();if(complete&&!sink.overflow)used=sink.used;return code;
+}
+// The collector's own words ({"error": ...}) when it sent some.
+void controlWhy(int code,size_t used,char*out,size_t cap){
+  strlcpy(out,control::statusText(uint16_t(code>0?code:0)),cap);if(!used)return;
+  PsramAllocator allocator;JsonDocument doc(&allocator);if(deserializeJson(doc,body,used,DeserializationOption::NestingLimit(4)))return;
+  const char*e=doc["error"]|"";if(e[0])strlcpy(out,e,cap);
+}
+void controlListStatus(bool configured,uint16_t code,const char*message){
+  xSemaphoreTake(dataMutex,portMAX_DELAY);controlState.configured=configured;controlState.loading=false;controlState.status=code;controlState.loadedAt=millis();
+  if(!configured||code!=200)new(publishedControl)control::Model{};strlcpy(controlState.message,message,sizeof(controlState.message));controlState.revision++;xSemaphoreGive(dataMutex);
+}
+bool fetchControlTargets(){
+  char device[33]{};uint8_t key[32];bool have=controlCredentials(device,sizeof(device),key);mbedtls_platform_zeroize(key,sizeof(key));
+  if(!have){controlListStatus(false,0,"This board has no machine-control key.");return false;}
+  String url=controlUrl(String("/api/v1/control/targets?device=")+device);if(url.isEmpty()){controlListStatus(false,0,"Machine control needs a central collector endpoint.");return false;}
+  size_t used=0;int code=controlHttp(url,nullptr,used);
+  if(code!=200||!used){char why[121];controlWhy(code,used,why,sizeof(why));controlListStatus(true,uint16_t(code>0?code:0),why);return false;}
+  PsramAllocator allocator;JsonDocument doc(&allocator);
+  if(deserializeJson(doc,body,used,DeserializationOption::NestingLimit(6))||doc.overflowed()||!control::parseTargets(doc,*workingControl,device)){controlListStatus(true,200,"Unsupported machine-control answer.");return false;}
+  xSemaphoreTake(dataMutex,portMAX_DELAY);memcpy(publishedControl,workingControl,sizeof(control::Model));controlState.configured=true;controlState.loading=false;controlState.status=200;controlState.loadedAt=millis();
+  strlcpy(controlState.device,device,sizeof(controlState.device));controlState.message[0]=0;controlState.revision++;xSemaphoreGive(dataMutex);return true;
+}
+void controlFinish(bool ok,uint16_t code,const char*message){
+  char target[65];uint8_t action;
+  xSemaphoreTake(dataMutex,portMAX_DELAY);controlState.busy=false;controlState.finished=true;controlState.ok=ok;controlState.status=code;strlcpy(controlState.message,message,sizeof(controlState.message));controlState.revision++;if(ok)forceFetch=true;strlcpy(target,controlState.target,sizeof(target));action=controlState.action;xSemaphoreGive(dataMutex);
+  Serial.printf("Machine control: %s %s: %u %s\n",control::actionKey(action),target,unsigned(code),message);
+}
+bool hmacSha256(const uint8_t key[32],const char*message,uint8_t out[32]){
+#if ESP_IDF_VERSION_MAJOR >= 6
+  // mbedtls 4: PSA only. A volatile key, destroyed at once.
+  if(psa_crypto_init()!=PSA_SUCCESS)return false;
+  psa_key_attributes_t a=PSA_KEY_ATTRIBUTES_INIT;psa_set_key_type(&a,PSA_KEY_TYPE_HMAC);psa_set_key_bits(&a,256);
+  psa_set_key_usage_flags(&a,PSA_KEY_USAGE_SIGN_MESSAGE);psa_set_key_algorithm(&a,PSA_ALG_HMAC(PSA_ALG_SHA_256));
+  psa_key_id_t id=0;if(psa_import_key(&a,key,32,&id)!=PSA_SUCCESS)return false;
+  size_t length=0;bool ok=psa_mac_compute(id,PSA_ALG_HMAC(PSA_ALG_SHA_256),reinterpret_cast<const uint8_t*>(message),strlen(message),out,32,&length)==PSA_SUCCESS&&length==32;
+  psa_destroy_key(id);return ok;
+#else
+  const mbedtls_md_info_t*md=mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+  return md&&mbedtls_md_hmac(md,key,32,reinterpret_cast<const uint8_t*>(message),strlen(message),out)==0;
+#endif
+}
+// Challenge, sign, confirm: the key signs here and never leaves the board.
+void runControlAction(){
+  xSemaphoreTake(dataMutex,portMAX_DELAY);char target[65];strlcpy(target,controlTargetId,sizeof(target));uint8_t action=controlActionBit;bool ack=controlAck;controlPending=false;xSemaphoreGive(dataMutex);
+  char device[33]{};uint8_t key[32];
+  if(!controlCredentials(device,sizeof(device),key)){mbedtls_platform_zeroize(key,sizeof(key));controlFinish(false,0,"This board has no machine-control key.");return;}
+  String base=controlUrl("/api/v1/control/");if(base.isEmpty()){mbedtls_platform_zeroize(key,sizeof(key));controlFinish(false,0,"Machine control needs a central collector endpoint.");return;}
+  char json[448];snprintf(json,sizeof(json),"{\"device\":\"%s\",\"target\":\"%s\",\"action\":\"%s\"}",device,target,control::actionKey(action));
+  size_t used=0;int code=controlHttp(base+"challenge",json,used);char challenge[33]{};
+  if(code==200&&used){PsramAllocator allocator;JsonDocument doc(&allocator);if(!deserializeJson(doc,body,used,DeserializationOption::NestingLimit(4))){const char*c=doc["challenge"]|"";if(strlen(c)==32)strlcpy(challenge,c,sizeof(challenge));}}
+  if(!challenge[0]){mbedtls_platform_zeroize(key,sizeof(key));char why[121];controlWhy(code,used,why,sizeof(why));controlFinish(false,uint16_t(code>0?code:0),why);return;}
+  char message[200];uint8_t mac[32];
+  bool signedOk=control::signingMessage(message,sizeof(message),device,target,action,challenge,ack)&&hmacSha256(key,message,mac);
+  mbedtls_platform_zeroize(key,sizeof(key));if(!signedOk){controlFinish(false,0,"Could not sign the request.");return;}
+  char signature[65];control::hex(mac,sizeof(mac),signature);mbedtls_platform_zeroize(mac,sizeof(mac));
+  snprintf(json,sizeof(json),"{\"device\":\"%s\",\"target\":\"%s\",\"action\":\"%s\",\"challenge\":\"%s\",\"protected_ack\":%s,\"signature\":\"%s\"}",device,target,control::actionKey(action),challenge,ack?"true":"false",signature);
+  code=controlHttp(base+"execute",json,used);
+  if(code==200&&used){PsramAllocator allocator;JsonDocument doc(&allocator);if(!deserializeJson(doc,body,used,DeserializationOption::NestingLimit(4))&&doc["ok"]==true){char done[121];strlcpy(done,doc["message"]|"Done.",sizeof(done));controlFinish(true,200,done);return;}}
+  char why[121];controlWhy(code,used,why,sizeof(why));controlFinish(false,uint16_t(code>0?code:0),why);
+}
 void worker(void*){
   cfg.ssid=HOMELAB_DEFAULT_SSID;cfg.password=HOMELAB_DEFAULT_PASSWORD;cfg.endpoint=HOMELAB_DEFAULT_ENDPOINT;cfg.token=HOMELAB_DEFAULT_TOKEN;cfg.setupToken=HOMELAB_DEFAULT_SETUP_TOKEN;cfg.ca="";
   bool savedSettings=false;Preferences p;if(p.begin("homelab",true)){
@@ -293,6 +382,8 @@ void worker(void*){
         if(int32_t(now-nextFetch)>=0){fetch();nextFetch=millis()+HOMELAB_POLL_MS;}
         if(int32_t(now-nextOperations)>=0){bool ok=fetchOperations();nextOperations=millis()+(ok?HOMELAB_POLL_MS:30000);}
         if(publishedChat&&int32_t(now-nextChat)>=0){bool ok=fetchChat();nextChat=millis()+(ok?HOMELAB_POLL_MS:10000);}
+        if(publishedControl){xSemaphoreTake(dataMutex,portMAX_DELAY);bool act=controlPending,list=controlWanted;controlWanted=false;xSemaphoreGive(dataMutex);if(act)runControlAction();else if(list)fetchControlTargets();}
+      }else if(publishedControl&&controlPending){xSemaphoreTake(dataMutex,portMAX_DELAY);controlPending=false;xSemaphoreGive(dataMutex);controlFinish(false,0,"Wi-Fi is not connected; nothing was sent.");
       }else if(!offlineReported){offlineReported=true;operationsStatus("Wi-Fi disconnected; agent data unavailable",false);status("Wi-Fi disconnected; reconnecting");Serial.printf("Wi-Fi link lost: reason=%lu; disconnects=%lu\n",(unsigned long)wifiReason.load(),(unsigned long)wifiDisconnects.load());}
       bool linked=WiFi.status()==WL_CONNECTED&&uint32_t(WiFi.localIP())!=0;
       if(recovery.reconnect(millis(),linked)){
@@ -314,7 +405,7 @@ bool requestNodeConfiguration(){if(!dataMutex||xSemaphoreTake(dataMutex,pdMS_TO_
 bool requestNodeUpsert(const NodeConfigDraft&draft,const char*version){if(!version||strlen(version)!=64||(draft.node.id[0]&&!validNodeId(draft.node.id))||!dataMutex||xSemaphoreTake(dataMutex,pdMS_TO_TICKS(2))!=pdTRUE)return false;bool ok=!configurationPublic.busy;if(ok){pendingNode=draft;strlcpy(pendingVersion,version,sizeof(pendingVersion));configPending=2;configurationPublic.busy=true;configurationPublic.applying=false;configurationPublic.saved=false;strlcpy(configurationPublic.message,"Saving node settings...",sizeof(configurationPublic.message));configurationPublic.revision++;networkState.revision++;}xSemaphoreGive(dataMutex);return ok;}
 bool requestNodeDelete(const char*id,const char*version){if(!validNodeId(id)||!version||strlen(version)!=64||!dataMutex||xSemaphoreTake(dataMutex,pdMS_TO_TICKS(2))!=pdTRUE)return false;bool ok=!configurationPublic.busy;if(ok){strlcpy(pendingDeleteId,id,sizeof(pendingDeleteId));strlcpy(pendingVersion,version,sizeof(pendingVersion));configPending=3;configurationPublic.busy=true;configurationPublic.applying=false;configurationPublic.saved=false;strlcpy(configurationPublic.message,"Removing node...",sizeof(configurationPublic.message));configurationPublic.revision++;networkState.revision++;}xSemaphoreGive(dataMutex);return ok;}
 bool readSnapshot(Snapshot &out,NetworkState &state){if(!dataMutex||xSemaphoreTake(dataMutex,pdMS_TO_TICKS(2))!=pdTRUE)return false;state=networkState;bool available=publishedSnapshot!=nullptr;if(available)memcpy(&out,publishedSnapshot,sizeof(Snapshot));xSemaphoreGive(dataMutex);return available;}
-void startNetwork(){dataMutex=xSemaphoreCreateMutex();publishedSnapshot=(Snapshot*)heap_caps_malloc(sizeof(Snapshot),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);working=(Snapshot*)heap_caps_malloc(sizeof(Snapshot),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);publishedOperations=(ops::Snapshot*)heap_caps_malloc(sizeof(ops::Snapshot),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);publishedChat=(agentchat::Model*)heap_caps_malloc(sizeof(agentchat::Model),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);workingChat=(agentchat::Model*)heap_caps_malloc(sizeof(agentchat::Model),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);if(publishedChat&&workingChat){new(publishedChat)agentchat::Model{};new(workingChat)agentchat::Model{};}else{heap_caps_free(publishedChat);heap_caps_free(workingChat);publishedChat=workingChat=nullptr;Serial.println("Chat memory unavailable");}workingOperations=(ops::Snapshot*)heap_caps_malloc(sizeof(ops::Snapshot),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);body=(char*)heap_caps_malloc(MAX_JSON+1,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);if(!dataMutex||!publishedSnapshot||!working||!body||!publishedOperations||!workingOperations){heap_caps_free(publishedSnapshot);heap_caps_free(working);heap_caps_free(body);heap_caps_free(publishedOperations);heap_caps_free(workingOperations);publishedOperations=nullptr;workingOperations=nullptr;publishedSnapshot=nullptr;working=nullptr;body=nullptr;strlcpy(networkState.message,"PSRAM/network allocation failed",sizeof(networkState.message));Serial.println("PSRAM/network allocation failed");return;}new(publishedSnapshot)Snapshot{};new(working)Snapshot{};new(publishedOperations)ops::Snapshot{};new(workingOperations)ops::Snapshot{};if(xTaskCreatePinnedToCore(worker,"snapshot-http",HOMELAB_NETWORK_STACK,nullptr,1,nullptr,0)!=pdPASS){strlcpy(networkState.message,"Could not start network worker",sizeof(networkState.message));}}
+void startNetwork(){dataMutex=xSemaphoreCreateMutex();publishedSnapshot=(Snapshot*)heap_caps_malloc(sizeof(Snapshot),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);working=(Snapshot*)heap_caps_malloc(sizeof(Snapshot),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);publishedOperations=(ops::Snapshot*)heap_caps_malloc(sizeof(ops::Snapshot),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);publishedChat=(agentchat::Model*)heap_caps_malloc(sizeof(agentchat::Model),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);workingChat=(agentchat::Model*)heap_caps_malloc(sizeof(agentchat::Model),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);if(publishedChat&&workingChat){new(publishedChat)agentchat::Model{};new(workingChat)agentchat::Model{};}else{heap_caps_free(publishedChat);heap_caps_free(workingChat);publishedChat=workingChat=nullptr;Serial.println("Chat memory unavailable");}publishedControl=(control::Model*)heap_caps_malloc(sizeof(control::Model),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);workingControl=(control::Model*)heap_caps_malloc(sizeof(control::Model),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);if(publishedControl&&workingControl){new(publishedControl)control::Model{};new(workingControl)control::Model{};}else{heap_caps_free(publishedControl);heap_caps_free(workingControl);publishedControl=workingControl=nullptr;Serial.println("Machine control memory unavailable");}workingOperations=(ops::Snapshot*)heap_caps_malloc(sizeof(ops::Snapshot),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);body=(char*)heap_caps_malloc(MAX_JSON+1,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);if(!dataMutex||!publishedSnapshot||!working||!body||!publishedOperations||!workingOperations){heap_caps_free(publishedSnapshot);heap_caps_free(working);heap_caps_free(body);heap_caps_free(publishedOperations);heap_caps_free(workingOperations);publishedOperations=nullptr;workingOperations=nullptr;publishedSnapshot=nullptr;working=nullptr;body=nullptr;strlcpy(networkState.message,"PSRAM/network allocation failed",sizeof(networkState.message));Serial.println("PSRAM/network allocation failed");return;}new(publishedSnapshot)Snapshot{};new(working)Snapshot{};new(publishedOperations)ops::Snapshot{};new(workingOperations)ops::Snapshot{};if(xTaskCreatePinnedToCore(worker,"snapshot-http",HOMELAB_NETWORK_STACK,nullptr,1,nullptr,0)!=pdPASS){strlcpy(networkState.message,"Could not start network worker",sizeof(networkState.message));}}
 void makeDemo(Snapshot &s){
   char selectedId[64];strlcpy(selectedId,s.node.id,sizeof(selectedId));
   new(&s)Snapshot{};s.valid=true;s.demo=true;s.received=millis();s.sequence=millis()/1000;s.generated=time(nullptr);strlcpy(s.host,"Virtual host",sizeof(s.host));strlcpy(s.ip,"demo-1.local",sizeof(s.ip));
@@ -344,3 +435,12 @@ bool requestAgentChat(const char*system,bool card,const char*id){
 }
 void stopAgentChat(){if(!dataMutex||xSemaphoreTake(dataMutex,pdMS_TO_TICKS(5))!=pdTRUE)return;chatState.active=false;chatState.loading=false;chatState.generation++;chatState.revision++;if(publishedChat)new(publishedChat)agentchat::Model{};xSemaphoreGive(dataMutex);}
 bool readAgentChat(agentchat::Model&out,agentchat::State&state){if(!dataMutex||!publishedChat||xSemaphoreTake(dataMutex,pdMS_TO_TICKS(2))!=pdTRUE)return false;state=chatState;memcpy(&out,publishedChat,sizeof(out));xSemaphoreGive(dataMutex);return true;}
+// Machine control: the list for this device (fetched by the network task), and one action at a time.
+bool requestControlTargets(){if(!dataMutex||!publishedControl||xSemaphoreTake(dataMutex,pdMS_TO_TICKS(5))!=pdTRUE)return false;controlWanted=true;controlState.loading=true;controlState.revision++;xSemaphoreGive(dataMutex);return true;}
+bool readControl(control::Model&out,control::State&state){if(!dataMutex||!publishedControl||xSemaphoreTake(dataMutex,pdMS_TO_TICKS(2))!=pdTRUE)return false;state=controlState;memcpy(&out,publishedControl,sizeof(out));xSemaphoreGive(dataMutex);return true;}
+bool requestControlAction(const char*target,uint8_t action,bool protectedAck){
+  if(!control::validId(target)||!control::actionBit(control::actionKey(action))||!dataMutex||!publishedControl||xSemaphoreTake(dataMutex,pdMS_TO_TICKS(5))!=pdTRUE)return false;
+  bool ok=controlState.configured&&!controlState.busy&&!controlPending;
+  if(ok){strlcpy(controlTargetId,target,sizeof(controlTargetId));controlActionBit=action;controlAck=protectedAck;controlPending=true;controlState.busy=true;controlState.finished=false;controlState.ok=false;controlState.status=0;strlcpy(controlState.target,target,sizeof(controlState.target));controlState.action=action;strlcpy(controlState.message,"Asking the collector...",sizeof(controlState.message));controlState.revision++;}
+  xSemaphoreGive(dataMutex);return ok;
+}

@@ -7,6 +7,7 @@
 
 #include "Preferences.h"
 #include "glim_ui.h"
+#include "machine_control.h"
 #include "pairing_policy.h"
 #include "mbedtls/platform_util.h"
 
@@ -70,6 +71,22 @@ extern "C" void glimdock_app_note_touch(bool) {}
 extern "C" void glimdock_app_set_access(bool read_only, bool collector_changes)
 {
     glim_ui_set_access(read_only, collector_changes);
+}
+extern "C" void glimdock_app_set_machine_policy(glimdock_machine_policy_t policy)
+{
+    glim_ui_set_machine_policy(policy);
+}
+extern "C" void glimdock_app_machines(char *out, size_t capacity)
+{
+    if (!started) {
+        strlcpy(out, "Glimdock is not running.", capacity);
+        return;
+    }
+    glim_ui_machines(out, capacity);
+}
+extern "C" const char *glimdock_app_ask_machine(const char *machine, const char *action)
+{
+    return started ? glim_ui_ask_machine(machine ? machine : "", action ? action : "") : "Glimdock is not running";
 }
 
 namespace {
@@ -166,5 +183,37 @@ extern "C" void glimdock_app_connection_info(glimdock_connection_info_t *out)
     out->token = p.isKey("token") && !p.getString("token", "").isEmpty();
     out->setup_token = p.isKey("setup") && !p.getString("setup", "").isEmpty();
     out->ca = p.isKey("ca") && !p.getString("ca", "").isEmpty();
+    strlcpy(out->control_device, saved(p, "ctl_dev").c_str(), sizeof(out->control_device));
+    out->control_key = p.isKey("ctl_key") && control::validKeyHex(p.getString("ctl_key", "").c_str());
     p.end();
+}
+extern "C" const char *glimdock_app_store_control(const char *device, const char *key)
+{
+    const bool forget = (!device || !*device) && (!key || !*key);
+    if (!forget && !control::validDevice(device)) {
+        return "glimdock.control_device must be 1-32 lowercase letters, digits, '.', '_' or '-'";
+    }
+    if (!forget && !control::validKeyHex(key)) {
+        return "glimdock.control_key must be the 64 hex digits of the collector's device key";
+    }
+    Preferences p;
+    if (!p.begin("homelab", false)) {
+        return "storage unavailable";
+    }
+    const char *error = nullptr;
+    if (forget) {
+        p.remove("ctl_key");
+        p.remove("ctl_dev");
+    } else {
+        p.putString("ctl_dev", device);
+        p.putString("ctl_key", key);
+        String check = p.getString("ctl_key", "");
+        if (p.getString("ctl_dev", "") != device || check != key) {
+            error = "storage write failed";
+        }
+        wipe(check);
+    }
+    p.end();
+    requestControlTargets();  // the list for the new identity (or none)
+    return error;
 }

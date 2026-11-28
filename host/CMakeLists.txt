@@ -125,6 +125,12 @@ add_executable(shortcuts-test shortcuts_test.cpp "${IDEA}/components/mosaico_she
 target_include_directories(shortcuts-test PRIVATE "${IDEA}/components/mosaico_shell/src" "${ARDUINOJSON}")
 target_compile_definitions(shortcuts-test PRIVATE ARDUINOJSON_ENABLE_ARDUINO_STRING=0 ARDUINOJSON_ENABLE_ARDUINO_STREAM=0)
 
+# Machine control's model (machine_control.h): the signed message, ids, keys and
+# the targets answer (run build-host/machine-control-test).
+add_executable(machine-control-test machine_control_test.cpp)
+target_include_directories(machine-control-test PRIVATE "${GLIMDOCK_FIRMWARE_DIR}/src" "${ARDUINOJSON}")
+target_compile_definitions(machine-control-test PRIVATE ARDUINOJSON_ENABLE_ARDUINO_STRING=0 ARDUINOJSON_ENABLE_ARDUINO_STREAM=0)
+
 # Host tests for the profiles model: first run, PIN hashing and checks, waits,
 # full mode, the managers' rules, auto-lock, storage (run build-host/profiles-test).
 add_executable(profiles-test "${IDEA}/components/profiles/test/test_profiles.cpp"

@@ -48,6 +48,7 @@
 #include "frame_sync.h"
 #include "perf.h"
 #include "profiles.h"
+#include "machine_policy.h"
 #include "profiles_glue.h"
 #include "profiles_ui.h"
 #include "sdkconfig.h"
@@ -530,22 +531,36 @@ const char *glimdock_apply(const char *json, size_t length)
     if (deserializeJson(doc, json, length) || !doc.is<JsonObject>()) {
         return "expected an object";
     }
-    static const char *const KEYS[] = {"ssid", "password", "endpoint", "token", "setup_token", "ca"};
+    static const char *const KEYS[] = {"ssid", "password", "endpoint", "token", "setup_token", "ca", "control_device", "control_key"};
+    bool connection = false;
     for (JsonPair kv : doc.as<JsonObject>()) {
         bool known = false;
         for (const char *k : KEYS) {
             known |= !strcmp(k, kv.key().c_str());
         }
         if (!known) {
-            return "unknown key (use ssid, password, endpoint, token, setup_token, ca)";
+            return "unknown key (use ssid, password, endpoint, token, setup_token, ca, control_device, control_key)";
         }
         if (!kv.value().is<const char *>()) {
             return "values must be strings";
         }
+        connection |= strncmp(kv.key().c_str(), "control_", 8) != 0;
     }
     auto field = [&](const char *key) {
         return doc[key].is<const char *>() ? doc[key].as<const char *>() : nullptr;
     };
+    // Machine control's identity (the collector's control file) applies at once.
+    if (field("control_device") || field("control_key")) {
+        if (!field("control_device") || !field("control_key")) {
+            return "set control_device and control_key together (both empty to forget them)";
+        }
+        if (const char *error = glimdock_app_store_control(field("control_device"), field("control_key"))) {
+            return error;
+        }
+    }
+    if (!connection) {
+        return nullptr;
+    }
     const glimdock_connection_t c = {field("ssid"), field("password"), field("endpoint"), field("token"), field("setup_token"), field("ca")};
     const char *error = glimdock_app_store_connection(&c);
     return error ? error : "restart";  // network.cpp reads its settings at start
@@ -562,6 +577,8 @@ void glimdock_status(char *out, size_t capacity)
     doc["token"] = info.token;
     doc["setup_token"] = info.setup_token;
     doc["ca"] = info.ca;
+    doc["control_device"] = info.control_device;
+    doc["control_key"] = info.control_key;
     serializeJson(doc, out, capacity);
 }
 
@@ -864,6 +881,51 @@ std::string app_list()
     return names;
 }
 
+// restart_machine: never acts by itself. It opens Glimdock's power sheet at
+// its "are you sure" step; the person at the board taps to confirm (and once
+// more for a protected machine). Offered in full mode only (profiles_glue.cpp).
+void restart_machine(const char *a, char *out, size_t cap)
+{
+    const JsonDocument d = args(a);
+    const std::string machine = d["machine"] | "", action = d["action"] | "restart";
+    char why[96];
+    if (!machine_action_allowed(nullptr, action == "list" ? nullptr : action.c_str(), why, sizeof(why))) {
+        snprintf(out, cap, "%s.", why);
+        return;
+    }
+    const bool list = machine.empty() || action == "list" || machine == "list";
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        const char *error = "the screen is busy";
+        bool loading = false;
+        on_ui([&] {
+            if (list) {
+                glimdock_app_machines(out, cap);
+                loading = !strncmp(out, "loading", 7);
+                error = nullptr;
+            } else {
+                error = glimdock_app_ask_machine(machine.c_str(), action.c_str());
+                loading = error && strstr(error, "loading");
+                if (!error) {
+                    lv_async_call(open_async, reinterpret_cast<void *>(uintptr_t(ShellApp::Glimdock)));
+                }
+            }
+        });
+        if (!loading) {
+            if (!list) {
+                if (error) {
+                    snprintf(out, cap, "Not asked: %s.", error);
+                } else {
+                    snprintf(out, cap, "Glimdock now asks on the screen whether to %s %s. Nothing happens until the person "
+                             "taps to confirm there; the result shows on the screen.", action.c_str(), machine.c_str());
+                }
+            }
+            return;
+        }
+        vTaskDelay(pdMS_TO_TICKS(1500));  // the collector's list, fetched by Glimdock
+    }
+    snprintf(out, cap, "The collector's machine list did not load. Machine control may not be set up for this board.");
+}
+
 void open_app(const char *a, char *out, size_t cap)
 {
     const JsonDocument d = args(a);
@@ -1152,6 +1214,12 @@ void register_all()
                         "send any NEC code with address and command.",
                         R"({"type":"object","properties":{"key":{"type":"string","enum":["power","volume_up","volume_down","mute","input","ok","up","down","left","right","back","home","channel_up","channel_down"]},"address":{"type":"integer"},"command":{"type":"integer"}},"required":[]})",
                         tv_remote);
+    swifty_app_add_tool("restart_machine",
+                        "Restart, shut down or start a homelab machine (a Proxmox VM, container or node that the Glimdock "
+                        "collector allows this board). It never acts by itself: it opens Glimdock's confirmation on the "
+                        "screen, and only the person's tap there does it. Leave machine empty to list the machines.",
+                        R"({"type":"object","properties":{"machine":{"type":"string","description":"the machine's name; empty lists them"},"action":{"type":"string","enum":["restart","shutdown","start"]}},"required":[]})",
+                        restart_machine);
     swifty_app_add_tool("set_time_zone", "Set the clocks' time zone, or automatic (from the network's location).",
                         R"({"type":"object","properties":{"zone":{"type":"string","description":"automatic, UTC, Sofia, London, Berlin, New York, Los Angeles or Tokyo"}},"required":["zone"]})",
                         time_zone_tool);
@@ -1712,6 +1780,8 @@ extern "C" esp_err_t mosaico_shell_start(void)
             }
         };
         swifty_app_set_policy(&policy);
+        // Glimdock's power buttons: full mode only (machine_policy.cpp).
+        glimdock_app_set_machine_policy(machine_action_allowed);
         reminders_start();
     }
     // Files, Tools, the Gallery and Games: plain black full-panel screens.

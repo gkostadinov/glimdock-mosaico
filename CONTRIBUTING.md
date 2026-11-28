@@ -159,6 +159,21 @@ for example `python mosaico.py iris rpc --project projects/glimdock 18244 54
 tests: `host/render.py` builds `build-host/profiles-test`, or on their own
 `cmake -S components/profiles/test -B build-host/profiles-unit && cmake --build build-host/profiles-unit && build-host/profiles-unit/profiles-test`.
 
+Machine control (restart, shut down or start a machine through the
+collector's `/api/v1/control`, Glimdock's `collector-rs/docs/CONTROL.md`) has
+one gate on the board, `components/mosaico_shell/src/machine_policy.cpp`, as
+shortcuts have `shortcuts_policy.cpp`: full mode with the capability ticked and
+Glimdock fully open, nothing without profiles. Glimdock asks it before showing
+its power buttons and again just before sending; Swifty's `restart_machine` is
+offered only when it allows, and only opens Glimdock's confirmation. The model
+(`third_party/glimdock/firmware/src/machine_control.h`: the signed message,
+ids, keys, the targets answer) has host tests: `host/render.py` builds
+`build-host/machine-control-test`. The network task signs with the device key
+(NVS `homelab`: `ctl_dev`, `ctl_key`, set by `tools/mosaico-config.py`'s
+`glimdock.control_device` and `control_key_file`), which never leaves the
+board and never goes in a log, a screenshot or the repository. The preview
+draws the power sheet's steps with made-up targets (`glim-power-*` captures).
+
 The VPN's settings and its switch are the `vpn` section of the configuration
 (RPC 40, which `tools/mosaico-config.py` drives: `{"vpn": {"on": true}}`
 connects), and `--status` shows its state, last handshake, traffic and errors

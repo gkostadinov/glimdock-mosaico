@@ -22,6 +22,7 @@
 #include "audio.h"
 #include "display_clock.h"
 #include "agent_chat.h"
+#include "machine_control.h"
 #include "model.h"
 #include "operations_model.h"
 #ifndef HOMELAB_NATIVE_PREVIEW
@@ -132,6 +133,13 @@ struct {
     bool chat_requested = false;  // the network took the request (it can be busy for a moment)
     uint32_t popup_at = 0;
     char popup_node[64] = {};
+    // Machine control (machine_control.h): this device's targets, in PSRAM, and the power sheet.
+    control::Model *ctl = nullptr;
+    control::State ctl_state;
+    uint32_t ctl_revision = ~0u, ctl_asked = 0;
+    bool power_open = false;
+    uint8_t power_step = 0, power_action = 0;  // step: 0 choose, 1 confirm, 2 protected, 3 waiting, 4 answer
+    char power_target[65] = {}, power_status[17] = {};
 } G;
 
 // ---- formatting -----------------------------------------------------------------
@@ -205,6 +213,17 @@ const char *READ_ONLY_NOTE = "Read-only for this profile";
 bool may_change_collector()
 {
     return !read_only && collector_changes;
+}
+
+// Machine actions (restart, shut down, start) need the shell's policy:
+// full mode (glimdock_app_set_machine_policy). Without one, none are offered.
+glim_machine_policy_t machine_policy = nullptr;
+bool machine_allowed(const char *target = nullptr, const char *action = nullptr, char *why = nullptr, size_t cap = 0)
+{
+    if (why && cap) {
+        strlcpy(why, read_only ? READ_ONLY_NOTE : "Machine actions are not available", cap);
+    }
+    return !read_only && machine_policy && machine_policy(target, action, why, cap);
 }
 
 // ---- state of the feed -----------------------------------------------------------
@@ -403,6 +422,232 @@ void goto_settings(lv_event_t *)
 {
     G.fleet = true;
     open_page(SETTINGS);
+}
+
+// ---- machine control: restart, shut down or start (full mode only) -----------------------
+// The collector says which machines this board may act on (machine_control.h);
+// the shell's policy says whether the person signed in may ask. Each action is
+// asked on screen first, and once more for a machine the collector protects
+// (the one that runs Glimdock, or anything its operator marked).
+bool live_data()
+{
+#ifdef HOMELAB_NATIVE_PREVIEW
+    return true;  // the preview's made-up targets
+#else
+    return !G.demo && !G.snap->demo;
+#endif
+}
+bool host_page()
+{
+    return (G.page == OVERVIEW || G.page == GUESTS) && !G.fleet && G.snap->valid && is_host(G.snap->node) && live_data();
+}
+bool machine_ui()
+{
+    return live_data() && G.ctl && G.ctl->valid && machine_allowed();
+}
+void open_power(const char *target, const char *status);
+void power_tap(lv_obj_t *c, int guest)
+{
+    press_fx(c);
+    on(c, [](lv_event_t *e) {
+        const int i = int(intptr_t(lv_event_get_user_data(e)));
+        const Snapshot &s = *G.snap;
+        const control::Target *t = i < 0 ? control::findNode(*G.ctl, s.node.id)
+                                   : i < s.nGuests ? control::findGuest(*G.ctl, s.node.id, s.guests[i].type, uint32_t(s.guests[i].id))
+                                   : nullptr;
+        if (t) {
+            open_power(t->id, i < 0 ? "online" : s.guests[i].status);
+        }
+    }, reinterpret_cast<void *>(intptr_t(guest)));
+    icon(c, "power", 418, 12, 22, TEXT3, 1.8f);
+}
+// Why there are no buttons, in full mode only (a key missing, the collector not set up).
+void machine_note()
+{
+    if (!G.ctl || G.ctl->valid || !machine_allowed() || !G.ctl_state.message[0] || G.ctl_state.loading) {
+        return;
+    }
+    label(C, fmt("Machine control: %s", G.ctl_state.message).c_str(), 10, Y + 4, CW - 20, TEXT3, 13);
+    Y += 30;
+}
+void poll_control()
+{
+    if (!G.ctl) {
+        return;
+    }
+    // The list while a host's page is open; never refreshed under the sheet,
+    // whose answer it would replace.
+    const bool wanted = machine_allowed() && (host_page() || G.power_open);
+    const uint32_t now = millis();
+    if (wanted && !G.power_open && !G.ctl_state.loading && !G.ctl_state.busy &&
+            (!G.ctl_asked || now - G.ctl_asked >= control::REFRESH_MS)) {
+        G.ctl_asked = now ? now : 1;
+        requestControlTargets();
+    }
+    if (!wanted && !G.power_open) {
+        return;
+    }
+    const bool had = G.ctl->valid;
+    readControl(*G.ctl, G.ctl_state);
+    if (G.ctl_state.revision == G.ctl_revision) {
+        return;
+    }
+    G.ctl_revision = G.ctl_state.revision;
+    if (G.power_open) {
+        if (G.power_step == 3) {
+            open_power(G.power_target, G.power_status);  // the answer arrived
+        }
+    } else if (had != G.ctl->valid || (!G.ctl_state.loading && host_page())) {
+        G.dirty = true;
+    }
+}
+void close_power()
+{
+    G.power_open = false;
+    close_overlay();
+}
+void power_step(uint8_t step, uint8_t action)
+{
+    G.power_step = step;
+    G.power_action = action;
+    open_power(G.power_target, G.power_status);
+}
+void power_send(bool ack)
+{
+    char why[96];
+    if (!machine_allowed(G.power_target, control::actionKey(G.power_action), why, sizeof(why))) {
+        strlcpy(G.ctl_state.message, why, sizeof(G.ctl_state.message));
+        G.ctl_state.ok = false;
+        G.power_step = 4;
+        open_power(G.power_target, G.power_status);
+        return;
+    }
+    if (!requestControlAction(G.power_target, G.power_action, ack)) {
+        strlcpy(G.ctl_state.message, "Another machine action is still running.", sizeof(G.ctl_state.message));
+        G.ctl_state.ok = false;
+        G.power_step = 4;
+    } else {
+        G.power_step = 3;
+    }
+    open_power(G.power_target, G.power_status);
+}
+// The sheet: what may be done, then "are you sure", then (protected) once
+// more, then the collector's answer. Rebuilt in place for each step.
+void open_power(const char *target, const char *status)
+{
+    if (target != G.power_target) {
+        strlcpy(G.power_target, target, sizeof(G.power_target));
+        strlcpy(G.power_status, status ? status : "", sizeof(G.power_status));
+        G.power_step = 0;
+        G.power_action = 0;
+    }
+    const control::Target *t = control::findId(*G.ctl, G.power_target);
+    if (G.power_step == 3 && G.ctl_state.finished && !G.ctl_state.busy && !strcmp(G.ctl_state.target, G.power_target)) {
+        G.power_step = 4;
+    }
+    close_overlay();
+    G.power_open = true;
+    lv_obj_t *o = box(G.screen, 0, 0, PANEL, PANEL);
+    lv_obj_set_style_bg_color(o, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+    lv_obj_add_flag(o, LV_OBJ_FLAG_CLICKABLE);
+    G.overlay = o;
+    const bool node = t && !strcmp(t->kind, "node");
+    icon(o, "power", 216, 34, 48, G.power_step == 4 ? (G.ctl_state.ok ? OK : RED) : WARN, 2.2f);
+    label(o, t ? t->name : "This machine", 40, 96, 400, TEXT, 26, true, LV_TEXT_ALIGN_CENTER);
+    string where = !t ? string() : node ? fmt("Proxmox node %s", t->node)
+                   : fmt("%s %u on %s \xC2\xB7 %s", !strcmp(t->kind, "lxc") ? "Container" : "VM", unsigned(t->vmid), t->node,
+                         G.power_status);
+    label(o, where.c_str(), 40, 134, 400, TEXT3, 15, false, LV_TEXT_ALIGN_CENTER);
+    auto button = [&](int y, const char *text, const Accent & a, lv_event_cb_t cb, void *data) {
+        lv_obj_t *b = fill_button(o, 90, y, 300, 52, text, a, 17);
+        on(b, cb, data);
+        return b;
+    };
+    auto cancel = [&](int y, const char *text) {
+        lv_obj_t *b = field_button(o, 150, y, 180, 44, text, 16, TEXT2);
+        on(b, [](lv_event_t *) {
+            close_power();
+        });
+    };
+    if (!t) {
+        label(o, G.ctl_state.loading ? "Loading\xE2\x80\xA6" : "This machine is no longer offered by the collector.", 40, 200,
+              400, TEXT2, 16, false, LV_TEXT_ALIGN_CENTER);
+        cancel(400, "Close");
+        return;
+    }
+    const bool running = node || !strcmp(G.power_status, "running");
+    const bool stopped = !node && !strcmp(G.power_status, "stopped");
+    switch (G.power_step) {
+    case 0: {
+        int y = 200;
+        int shown = 0;
+        const uint8_t order[] = {control::RESTART, control::SHUTDOWN, control::START};
+        for (uint8_t a : order) {
+            if (!(t->actions & a) || (a == control::START ? !stopped : !running)) {
+                continue;
+            }
+            button(y, control::actionVerb(a), a == control::START ? GREEN : AMBER, [](lv_event_t *e) {
+                power_step(1, uint8_t(intptr_t(lv_event_get_user_data(e))));
+            }, reinterpret_cast<void *>(intptr_t(a)));
+            y += 64;
+            ++shown;
+        }
+        if (!shown) {
+            label(o, fmt("Nothing to do while it is %s.", G.power_status[0] ? G.power_status : "unknown").c_str(), 40, 210,
+                  400, TEXT2, 16, false, LV_TEXT_ALIGN_CENTER);
+        }
+        cancel(400, "Cancel");
+        break;
+    }
+    case 1: {
+        const char *what = G.power_action == control::START ? "It starts as it would from Proxmox."
+                           : G.power_action == control::SHUTDOWN ? (node ? "Everything on it stops. It cannot be started from here."
+                                                                    : "It shuts down cleanly and stays off until started.")
+                           : "It shuts down cleanly and starts again; what runs on it is interrupted.";
+        label(o, fmt("%s %s?", control::actionVerb(G.power_action), t->name).c_str(), 40, 186, 400, TEXT, 20, true,
+              LV_TEXT_ALIGN_CENTER);
+        lv_obj_t *l = label(o, what, 50, 222, 380, TEXT2, 15, false, LV_TEXT_ALIGN_CENTER);
+        wrap_label(l);
+        button(300, control::actionVerb(G.power_action), G.power_action == control::START ? GREEN : AMBER, [](lv_event_t *) {
+            const control::Target *t = control::findId(*G.ctl, G.power_target);
+            if (t && t->guarded) {
+                power_step(2, G.power_action);
+            } else {
+                power_send(false);
+            }
+        }, nullptr);
+        cancel(400, "Cancel");
+        break;
+    }
+    case 2: {
+        label(o, "Are you sure?", 40, 180, 400, WARN, 22, true, LV_TEXT_ALIGN_CENTER);
+        // The collector protects the node it runs on, and what its operator marked.
+        lv_obj_t *l = label(o, "The collector protects this machine: Glimdock, the network or other machines may depend on it.",
+                            50, 216, 380, TEXT2, 15, false, LV_TEXT_ALIGN_CENTER);
+        wrap_label(l);
+        button(300, fmt("Yes, %s", control::actionKey(G.power_action)).c_str(), AMBER, [](lv_event_t *) {
+            power_send(true);
+        }, nullptr);
+        cancel(400, "Cancel");
+        break;
+    }
+    case 3:
+        label(o, fmt("%s\xE2\x80\xA6", G.power_action == control::START ? "Starting" : G.power_action == control::SHUTDOWN
+                     ? "Shutting down" : "Restarting").c_str(), 40, 200, 400, TEXT, 20, true, LV_TEXT_ALIGN_CENTER);
+        label(o, G.ctl_state.message, 40, 236, 400, TEXT3, 15, false, LV_TEXT_ALIGN_CENTER);
+        break;
+    default: {
+        lv_obj_t *l = label(o, G.ctl_state.message[0] ? G.ctl_state.message : (G.ctl_state.ok ? "Done." : "It did not work."),
+                            50, 200, 380, G.ctl_state.ok ? TEXT : RED, 18, true, LV_TEXT_ALIGN_CENTER);
+        wrap_label(l);
+        if (G.ctl_state.ok) {
+            label(o, "Its status updates on the next reading.", 40, 270, 400, TEXT3, 14, false, LV_TEXT_ALIGN_CENTER);
+        }
+        cancel(400, "Done");
+        break;
+    }
+    }
 }
 
 // ---- pages -------------------------------------------------------------------------------
@@ -737,6 +982,15 @@ void page_overview()
         row_text(info, rows[i].first, rows[i].second, 14 + 30 * int(i));
     }
     Y += 20 + 30 * int(rows.size()) + GAP;
+    if (machine_ui() && control::findNode(*G.ctl, s.node.id)) {
+        lv_obj_t *c = card(72);
+        icon(c, "power", 20, 22, 26, WARN, 2.0f);
+        label(c, "Power", 60, 14, 260, TEXT, 17, true);
+        label(c, "Restart this machine", 60, 40, 260, TEXT3, 13);
+        icon(c, "chev", 418, 24, 22, TEXT3, 2.0f);
+        power_tap(c, -1);
+        Y += 72 + GAP;
+    }
 }
 
 void page_guests()
@@ -750,10 +1004,14 @@ void page_guests()
         empty("No guests on this host.");
         return;
     }
+    const bool power = machine_ui();
     for (int i = 0; i < s.nGuests; ++i) {
         const Guest &g = s.guests[i];
         const bool running = !strcmp(g.status, "running");
         lv_obj_t *c = card(84);
+        if (power && control::findGuest(*G.ctl, s.node.id, g.type, uint32_t(g.id))) {
+            power_tap(c, i);
+        }
         dot(c, 20, 21, 10, running ? OK : !strcmp(g.status, "paused") ? WARN : OFF);
         label(c, g.name, 40, 13, 250, TEXT, 17, true);
         label(c, fmt("%s %d \xC2\xB7 %s \xC2\xB7 up %s", !strcmp(g.type, "lxc") ? "LXC" : "VM", g.id, g.status,
@@ -767,6 +1025,7 @@ void page_guests()
               false, LV_TEXT_ALIGN_RIGHT);
         Y += 84 + 10;
     }
+    machine_note();
 }
 
 void page_storage()
@@ -2532,6 +2791,7 @@ void poll(lv_timer_t *)
             poll_operations();
         }
         poll_chat();
+        poll_control();
     }
     if (!G.active) {
         return;
@@ -2588,6 +2848,12 @@ void glim_ui_start(lv_obj_t *screen)
     G.chat = static_cast<agentchat::Model *>(malloc(sizeof(agentchat::Model)));
 #endif
     if (G.chat) new (G.chat) agentchat::Model {};
+#ifdef ESP_PLATFORM
+    G.ctl = static_cast<control::Model *>(heap_caps_malloc(sizeof(control::Model), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+#else
+    G.ctl = static_cast<control::Model *>(malloc(sizeof(control::Model)));
+#endif
+    if (G.ctl) new (G.ctl) control::Model {};
     if (!G.cfg || !G.ops) {
         label(screen, "Glimdock needs PSRAM", 40, 220, 400, RED, 20, true, LV_TEXT_ALIGN_CENTER);
         return;
@@ -2622,6 +2888,12 @@ void glim_ui_select(int page)
 
 void glim_ui_set_access(bool ro, bool collector)
 {
+    // Called on every change of who is signed in: full mode may have ended,
+    // so the power sheet closes and the pages lose their buttons.
+    if (G.power_open && (ro || !machine_allowed())) {
+        close_power();
+    }
+    G.dirty = true;
     if (ro == read_only && collector == collector_changes) {
         return;
     }
@@ -2634,6 +2906,96 @@ void glim_ui_set_access(bool ro, bool collector)
         }
     }
     G.dirty = true;
+}
+
+void glim_ui_set_machine_policy(glim_machine_policy_t policy)
+{
+    machine_policy = policy;
+    G.ctl_asked = 0;
+    G.dirty = true;
+}
+
+void glim_ui_machines(char *out, size_t capacity)
+{
+    out[0] = 0;
+    char why[96];
+    if (!G.ctl) {
+        strlcpy(out, "Glimdock is not running.", capacity);
+        return;
+    }
+    if (!machine_allowed(nullptr, nullptr, why, sizeof(why))) {
+        snprintf(out, capacity, "%s.", why);
+        return;
+    }
+    readControl(*G.ctl, G.ctl_state);
+    if (!G.ctl->valid) {
+        if (!G.ctl_state.loading) {
+            requestControlTargets();
+        }
+        snprintf(out, capacity, "loading: %s", G.ctl_state.message[0] ? G.ctl_state.message : "asking the collector");
+        return;
+    }
+    string s;
+    for (uint8_t i = 0; i < G.ctl->count; ++i) {
+        const control::Target &t = G.ctl->targets[i];
+        string actions;
+        for (uint8_t a : {
+                    control::RESTART, control::SHUTDOWN, control::START
+                })
+            if (t.actions & a) {
+                actions += (actions.empty() ? "" : ", ") + string(control::actionKey(a));
+            }
+        s += fmt("%s (%s on %s): %s%s. ", t.name,
+                 !strcmp(t.kind, "node") ? "the Proxmox node" : !strcmp(t.kind, "lxc") ? fmt("container %u", unsigned(t.vmid)).c_str()
+                 : fmt("VM %u", unsigned(t.vmid)).c_str(), t.node, actions.c_str(), t.guarded ? "; protected" : "");
+    }
+    strlcpy(out, s.empty() ? "The collector allows no machines for this board." : s.c_str(), capacity);
+}
+
+const char *glim_ui_ask_machine(const char *machine, const char *action)
+{
+    static char why[96];
+    if (!G.ctl) {
+        return "Glimdock is not running";
+    }
+    const uint8_t bit = control::actionBit(action);
+    if (!bit) {
+        return "the action must be restart, shutdown or start";
+    }
+    readControl(*G.ctl, G.ctl_state);
+    if (!G.ctl->valid) {
+        if (!G.ctl_state.loading) {
+            requestControlTargets();
+        }
+        return "the machine list is loading; ask again in a moment";
+    }
+    const control::Target *t = nullptr;
+    for (uint8_t i = 0; i < G.ctl->count && !t; ++i)
+        if (!strcasecmp(G.ctl->targets[i].name, machine) || !strcasecmp(G.ctl->targets[i].id, machine)) {
+            t = &G.ctl->targets[i];
+        }
+    if (!t) {
+        return "no such machine in the collector's list (ask for the list)";
+    }
+    if (!(t->actions & bit)) {
+        return "the collector does not allow that action on that machine";
+    }
+    if (!machine_allowed(t->id, action, why, sizeof(why))) {
+        return why;
+    }
+    // Its status, when its system is the one shown (the collector checks it anyway).
+    const char *status = !strcmp(t->kind, "node") ? "online" : "";
+    const Snapshot &s = *G.snap;
+    if (!strcmp(s.node.id, t->system)) {
+        for (int i = 0; i < s.nGuests; ++i)
+            if (uint32_t(s.guests[i].id) == t->vmid && !strcmp(s.guests[i].type, t->kind)) {
+                status = s.guests[i].status;
+            }
+    }
+    dismiss_popup();
+    open_power(t->id, status);
+    power_step(1, bit);
+    return nullptr;
 }
 
 void glim_ui_set_active(bool active)
@@ -2674,6 +3036,7 @@ void glim_ui_preview(int page, int node, bool demo)
     }
     strlcpy(G.history_node, G.snap->node.id, sizeof(G.history_node));
     G.page = Page(page);
+    poll_control();
     has_rendered = false;
     rebuild();
 }
@@ -2695,6 +3058,23 @@ void glim_ui_preview_overlay(int which)
         rebuild();
     } else if (which == 4) {
         show_popup("Virtual host \xC2\xB7 critical", "Disk sda reports 3 reallocated sectors", RED, nullptr);
+    } else if (which >= 7 && which <= 10) {  // the power sheet: choose, confirm, protected, answer
+        poll_control();
+        if (which == 9) {
+            open_power("demo-node", "online");
+            power_step(1, control::RESTART);
+            power_step(2, control::RESTART);
+        } else {
+            open_power("demo-100", "running");
+            if (which == 8) {
+                power_step(1, control::RESTART);
+            } else if (which == 10) {
+                G.power_action = control::RESTART;
+                requestControlAction("demo-100", control::RESTART, false);
+                readControl(*G.ctl, G.ctl_state);
+                power_step(4, control::RESTART);
+            }
+        }
     } else if (which == 5 || which == 6) {  // the Kordlet cards tab, then the first card's chat
         poll_operations();
         G.ops_tab = 1;

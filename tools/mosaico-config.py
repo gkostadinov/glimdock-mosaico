@@ -18,12 +18,20 @@ Swifty) an empty string clears it.
               agents, e.g. codex/gpt-5.4; empty: Swifty starts none).
               Applies at once.
   "glimdock": endpoint, token, setup_token, ca, ssid, password,
-              private_reader_file
+              private_reader_file, control_device, control_key,
+              control_key_file
               Saved as one set (validated as Glimdock's setup portal does: an
               https:// endpoint needs its CA); the board then restarts to apply
               it. Without ssid, Vibe Mode's Wi-Fi is used. private_reader_file
               (a path, ~ allowed, mode 0600) loads the private chat reader after the
               restart, as tools/private-reader-mosaico.py does.
+              control_device and control_key (or control_key_file: a path, ~
+              allowed, mode 0600) give the board its identity for the
+              collector's machine control: the device id in the collector's
+              control file and its key (64 hex digits, from
+              `glimdock-collector control-key`). They apply at once, without a
+              restart; both empty forget them. Restart, shut down and start
+              then show on Glimdock's pages in full mode only.
   "home":     hub, pairing_code
               Pairs with Swifty Home using a one-time display code
               (Swifty Home: Displays, Pair a display). This tool waits for the
@@ -99,7 +107,18 @@ SECTIONS = {
         "paseo_ca",
         "paseo_provider",
     ),
-    "glimdock": ("endpoint", "token", "setup_token", "ca", "ssid", "password", "private_reader_file"),
+    "glimdock": (
+        "endpoint",
+        "token",
+        "setup_token",
+        "ca",
+        "ssid",
+        "password",
+        "private_reader_file",
+        "control_device",
+        "control_key",
+        "control_key_file",
+    ),
     "home": ("hub", "pairing_code"),
     "files": ("shares", "photos", "swifty"),
     "display": ("always_on",),
@@ -281,6 +300,16 @@ def load(path: str) -> dict:
                 del section["conf_file"]
         elif any(not isinstance(v, str) for v in section.values()):
             raise ValueError(f"{name}: values must be strings")
+    glim = data.get("glimdock", {})
+    key_file = glim.pop("control_key_file", "")
+    if key_file:
+        if "control_key" in glim:
+            raise ValueError("glimdock: give control_key or control_key_file, not both")
+        path = Path(key_file).expanduser()
+        check_private(path, "glimdock.control_key_file")
+        glim["control_key"] = path.read_text().strip()
+    if ("control_device" in glim) != ("control_key" in glim):
+        raise ValueError("glimdock: control_device and control_key (or control_key_file) go together")
     reader = data.get("glimdock", {}).get("private_reader_file")
     if reader:
         data["glimdock"]["private_reader_file"] = reader = str(Path(reader).expanduser())

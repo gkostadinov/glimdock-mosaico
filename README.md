@@ -28,7 +28,7 @@ All of these are rendered from the desktop preview's demo data (`host/media.py`)
 
 | App | What it does |
 | --- | --- |
-| **Glimdock** | Homelab dashboard for a [Glimdock](https://github.com/gkostadinov/glimdock) collector: hosts, services, alerts, operations and the Kordlet agent chat. |
+| **Glimdock** | Homelab dashboard for a [Glimdock](https://github.com/gkostadinov/glimdock) collector: hosts, services, alerts, operations and the Kordlet agent chat; in full mode, restart, shut down or start the machines the collector allows (see [Machine control](#machine-control)). |
 | **Home** | Wall display for a self-hosted [Swifty Home](https://github.com/gkostadinov/swifty-home) hub: rooms, lights and scenes, music, TV, switches, air conditioning (power, temperature, mode, fan), the 3D printer, the pet feeder and litter box, and any other device the hub lists, paired with a one-time display code. What a display may see and control is the hub's choice. |
 | **Swifty** | Voice and text assistant: any OpenAI-compatible model, push-to-talk speech recognition over WebSocket (dictations of up to five minutes, which carry on through a dropped connection), optional Tavily web search, and tools to open apps and drive the board (lights, IR TV remote, Interaction board), make shortcuts, and read and message your [Paseo](https://paseo.sh) agents. A developer mode, for profiles allowed it, answers with code. It keeps notes, lists and schedules in its own folder on the NAS (the only place it may write), and sets reminders that come up over any app with a chime and a buzz, once or every day, weekday or week. |
 | **Camera** | Viewfinder, filters and photos for the camera module; finds front or rear by itself, gallery (tap for the photo alone, double-tap or pinch to zoom), NAS sync. The same camera signs people in to their profile by face, on the board. |
@@ -185,6 +185,35 @@ it may change the network or the profiles.
   or locks), or in Web settings. Until a profile exists, the board works as it
   always has. A forgotten PIN is reset over USB from the computer
   (`CONTRIBUTING.md`, RPC 54 · 61).
+
+### Machine control
+
+In **full mode**, Glimdock can restart, shut down or start the homelab machines
+that your collector allows this board: Proxmox VMs and containers, and a
+Proxmox node (restart only). The collector decides which machines and which
+actions ([machine control](https://github.com/gkostadinov/glimdock/blob/main/collector-rs/docs/CONTROL.md),
+off until you set it up there); the board decides who may ask: only a profile
+signed in to full mode with **Restart machines** ticked, and never
+without profiles.
+
+- A machine the collector allows shows a power symbol: on its card in
+  **Guests**, and as a **Power** card at the end of a host's **Overview**. A tap
+  offers what fits its state (restart and shut down while it runs, start while
+  it is stopped), then asks **Restart Lab VM?** before anything is sent.
+- A protected machine (the node that runs the collector, or one its operator
+  marked) asks once more. The answer shows on the screen; the machine's state
+  follows on the next reading.
+- Swifty's `restart_machine` lists the machines and opens the same
+  confirmation on the screen. Swifty never restarts anything by itself.
+- The board signs each action with its own key, which never leaves it. Set it
+  up once, from the collector's `glimdock-collector control-key` output:
+
+  ```json
+  {"glimdock": {"control_device": "mosaico", "control_key_file": "~/.config/glimdock/mosaico-control.key"}}
+  ```
+
+  with `tools/mosaico-config.py --config-file` (both files mode 0600). It
+  applies at once, without a restart.
 
 ### Paseo agents
 

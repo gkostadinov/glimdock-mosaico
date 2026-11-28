@@ -1009,6 +1009,21 @@ int main(int argc, char **argv)
     glim_ui_preview(0, -1, true);
     glim_ui_preview_overlay(4);
     save("glim-popup", display);
+    // Full mode: the power buttons and the sheet's steps (made-up targets, machine_control.h).
+    glim_ui_set_machine_policy([](const char *, const char *, char *, size_t) {
+        return true;
+    });
+    glim_ui_preview(4, 0, true);
+    save("glim-power-guests", display);
+    glim_ui_preview_overlay(7);
+    save("glim-power-sheet", display);
+    glim_ui_preview_overlay(8);
+    save("glim-power-confirm", display);
+    glim_ui_preview_overlay(9);
+    save("glim-power-protected", display);
+    glim_ui_preview_overlay(10);
+    save("glim-power-done", display);
+    glim_ui_set_machine_policy(nullptr);
     if (recording) {
         // 0 systems, 3 overview of the host, 9 the printer's temperatures, 1 clock, 10 agents.
         const int tour[][2] = {{0, -1}, {3, 0}, {9, 1}, {1, -1}, {10, -1}};

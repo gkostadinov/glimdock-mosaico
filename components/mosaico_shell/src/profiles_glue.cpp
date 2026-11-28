@@ -26,6 +26,7 @@
 #include "freertos/task.h"
 #include "iris_ext.h"
 #include "launcher_apps.h"
+#include "machine_policy.h"
 #include "lvgl.h"
 #include "mbedtls/platform_util.h"
 #include "profiles.h"
@@ -486,6 +487,10 @@ const struct {
 
 bool profiles_tool_allowed(const char *tool)
 {
+    // Machines only in full mode, which needs profiles (machine_policy.cpp).
+    if (tool && !strcmp(tool, "restart_machine")) {
+        return machine_action_allowed(nullptr, nullptr, nullptr, 0);
+    }
     if (!profiles_configured()) {
         return true;  // as before profiles
     }
