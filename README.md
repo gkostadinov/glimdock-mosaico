@@ -17,11 +17,11 @@ their settings alone.
 | :---: | :---: | :---: | :---: | :---: | :---: |
 | ![The launcher, Settings and Web settings](docs/media/launcher.gif) | ![A tour of Glimdock's pages](docs/media/glimdock.gif) | ![Swifty listening, thinking and answering](docs/media/swifty.gif) | ![Home's rooms, lights and music](docs/media/home.gif) | ![The spirit level](docs/media/level.gif) | ![The nine games: Ember Crypt, Starbore, Skyglide, Jellystorm, Lunar Flip, Ridge Rally, Tiltway, Grid Siege and Echo Court](docs/media/games.gif) |
 
-| Home screen and shortcuts | Wi-Fi and VPN |
-| :---: | :---: |
-| ![Editing the home screen, and a shortcut tile](store/covers/07-home-screen.png) | ![Settings > Wi-Fi and the VPN](store/covers/08-network.png) |
+| Shortcuts | Profiles | Wi-Fi and VPN |
+| :---: | :---: | :---: |
+| ![Shortcuts: the editor, a shortcut's steps, and ready-made ones for the camera, the VPN and Swifty](docs/media/shortcuts.gif) | ![Profiles: who uses the board, a profile's apps, the lock screen and face sign-in](docs/media/profiles.gif) | ![Settings > Wi-Fi and the VPN](store/covers/08-network.png) |
 
-A one-minute tour: [docs/media/glimdock-tour.mp4](docs/media/glimdock-tour.mp4).
+A 90-second tour: [docs/media/glimdock-tour.mp4](docs/media/glimdock-tour.mp4).
 All of these are rendered from the desktop preview's demo data (`host/media.py`).
 
 ## Apps
@@ -29,7 +29,7 @@ All of these are rendered from the desktop preview's demo data (`host/media.py`)
 | App | What it does |
 | --- | --- |
 | **Glimdock** | Homelab dashboard for a [Glimdock](https://github.com/gkostadinov/glimdock) collector: hosts, services, alerts, operations and the Kordlet agent chat; in full mode, restart, shut down or start the machines the collector allows (see [Machine control](#machine-control)). |
-| **Home** | Wall display for a self-hosted [Swifty Home](https://github.com/gkostadinov/swifty-home) hub: rooms, lights and scenes, music, TV, switches, air conditioning (power, temperature, mode, fan), the 3D printer, the pet feeder and litter box, and any other device the hub lists, paired with a one-time display code. What a display may see and control is the hub's choice. |
+| **Home** | Wall display for a self-hosted [Swifty Home](https://github.com/gkostadinov/swifty-home) hub: rooms, lights and scenes, music, TV, switches, air conditioning (power, temperature, mode, fan), the 3D printer, the pet feeder and litter box, and any other device the hub lists, paired with a one-time display code. What a display may see and control is the hub's choice, per device and per person (each profile can pair as a display of its own), including integrations the owner opens to it, such as Trinity mode with a tap to confirm. |
 | **Swifty** | Voice and text assistant: any OpenAI-compatible model, push-to-talk speech recognition over WebSocket (dictations of up to five minutes, which carry on through a dropped connection), optional Tavily web search, and tools to open apps and drive the board (lights, IR TV remote, Interaction board), make shortcuts, and read and message your [Paseo](https://paseo.sh) agents. A developer mode, for profiles allowed it, answers with code. It keeps notes, lists and schedules in its own folder on the NAS (the only place it may write), and sets reminders that come up over any app with a chime and a buzz, once or every day, weekday or week. |
 | **Camera** | Viewfinder, filters and photos for the camera module; finds front or rear by itself, gallery (tap for the photo alone, double-tap or pinch to zoom), NAS sync. The same camera signs people in to their profile by face, on the board. |
 | **Files** | The board's NAND storage and SMB shares, with image and text previews. |

@@ -229,6 +229,23 @@ lv_obj_t *scroller(lv_obj_t *o, lv_obj_t *best = nullptr)
 }
 
 // Eases a scroll to y over the frames of a recording.
+// The same for the overlays on the top layer (the shortcuts' editor, Profiles).
+std::function<void(int)> scroll_layer_to(int y, int frames)
+{
+    return [y, frames](int i) {
+        lv_obj_t *s = scroller(lv_layer_top());
+        if (!s || i >= frames) {
+            return;
+        }
+        static int from = 0;
+        if (i == 0) {
+            from = lv_obj_get_scroll_y(s);
+        }
+        const float t = float(i + 1) / frames, k = t < 0.5f ? 2 * t * t : 1 - powf(-2 * t + 2, 2) / 2;
+        lv_obj_scroll_to_y(s, int32_t(lroundf(from + (y - from) * k)), LV_ANIM_OFF);
+    };
+}
+
 std::function<void(int)> scroll_to(int y, int frames)
 {
     return [y, frames](int i) {
@@ -409,9 +426,14 @@ void render_profiles(lv_display_t *display, lv_obj_t *launcher, const LauncherSt
     // Settings > Profiles, then Partner's editor (its row is the second).
     profiles_ui_settings();
     save("profiles-settings", display);
+    record("profiles", 45, 33);
     tap({240, 230});
     run_for(200);
     save("profiles-editor", display);
+    record("profiles", 35, 33);
+    record("profiles", 50, 33, scroll_layer_to(520, 45));  // its apps
+    record("profiles", 25, 33);
+    record("profiles", 30, 33, scroll_layer_to(0, 25));
     for (const auto &[y, name] : {
                 std::pair{520, "profiles-editor-apps"}, std::pair{1240, "profiles-editor-permissions"}
             }) {
@@ -424,11 +446,13 @@ void render_profiles(lv_display_t *display, lv_obj_t *launcher, const LauncherSt
     // The lock screen; Partner's PIN pad with two digits typed; a wrong PIN.
     profiles_ui_switcher();
     save("profiles-lock", display);
+    record("profiles", 45, 33);
     tap({183, 221});  // Partner
     run_for(200);
     tap({156, 178});
     tap({324, 178});
     save("profiles-pin", display);
+    record("profiles", 30, 33);
     tap({156, 252});
     tap({156, 252});
     tap({324, 400});  // enter
@@ -446,6 +470,7 @@ void render_profiles(lv_display_t *display, lv_obj_t *launcher, const LauncherSt
     profiles_ui_sign_in(1);
     run_for(200);
     save("profiles-face", display);
+    record("profiles", 45, 33);
     profiles_ui_close();
     // Partner's home screen: no Glimdock (nor its widget's data), no Files or VPN.
     profiles_check_pin(partner.id, "1357");
@@ -763,9 +788,13 @@ void render_shortcuts()
     lv_screen_load(screen);
     shortcuts::ui_editor_open();
     save("shortcuts-list", display);
+    record("shortcuts", 45, 33);
     tap({240, 100 + 76 + 33});  // Evening, the second row
     run_for(300);
     save("shortcuts-detail", display);
+    record("shortcuts", 40, 33);
+    record("shortcuts", 45, 33, scroll_layer_to(600, 40));
+    record("shortcuts", 20, 33);
     lv_obj_t *s = scroller(lv_layer_top());
     if (s) {
         lv_obj_scroll_to_y(s, 2000, LV_ANIM_OFF);
@@ -779,9 +808,14 @@ void render_shortcuts()
     tap({240, 425});  // New shortcut
     run_for(300);
     save("shortcuts-new", display);
+    record("shortcuts", 35, 33);
     tap({392, 125});  // More: the board's own (the camera, the VPN, Swifty)
     run_for(300);
     save("shortcuts-new-more", display);
+    record("shortcuts", 40, 33);
+    record("shortcuts", 45, 33, scroll_layer_to(240, 40));  // the camera's and Swifty's
+    save("shortcuts-new-camera", display);
+    record("shortcuts", 30, 33);
     shortcuts::ui_editor_back();
     shortcuts::ui_editor_back();
     shortcuts::ui_ask("Evening", "Swifty wants this to run by itself: 15 min before sunset; At 19:30 on weekdays.\n"

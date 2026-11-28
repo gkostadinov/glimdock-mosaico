@@ -1344,7 +1344,11 @@ std::string cond_text(const Cond &c)
     }
     case Check::Not: {
         const Cond &k = c.kids.front();
-        return k.kind == Check::And || k.kind == Check::Or ? "not (" + cond_text(k) + ")" : "not " + cond_text(k);
+        if (k.kind == Check::And || k.kind == Check::Or) {
+            return "not (" + cond_text(k) + ")";
+        }
+        const std::string inner = cond_text(k);
+        return inner.rfind("it is ", 0) == 0 ? "it isn't " + inner.substr(6) : "not " + inner;  // "it isn't Sun"
     }
     case Check::Time:
         return "it is " + hhmm(c.a) + "\xE2\x80\x93" + hhmm(c.b);

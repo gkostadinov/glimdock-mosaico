@@ -7,10 +7,13 @@ wall companion for your homelab and home.
 
 - **Glimdock**: a homelab dashboard for a [Glimdock](https://github.com/gkostadinov/glimdock)
   collector: hosts, services, storage, sensors, printers, alerts and the Kordlet
-  agent chat.
+  agent chat. In full mode it restarts, shuts down or starts the machines the
+  collector allows, asking first.
 - **Home**: a wall display for a self-hosted
-  [Swifty Home](https://github.com/gkostadinov/swifty-home) hub: rooms, lights,
-  music, TV and plugs, paired with a one-time display code.
+  [Swifty Home](https://github.com/gkostadinov/swifty-home) hub: rooms, lights in
+  colour or white, scenes, music, TV, switches, air conditioning, the 3D
+  printer and the pet feeder, paired with a one-time display code. What it
+  sees and controls is the hub's choice, per device and per person.
 - **Swifty**: a voice and text assistant for any OpenAI-compatible model, with
   push-to-talk speech, optional web search, and tools to open apps and control
   the board (lights, IR TV remote, Interaction module). It keeps notes, lists
@@ -28,10 +31,16 @@ wall companion for your homelab and home.
 - **Interaction**: the Interaction module's buttons, motion and light sensors,
   LEDs and IR TV remote.
 - **Tools** and **Calculator**: torch, spirit level and compass; a calculator.
-- **Shortcuts**: one-tap tiles on the home screen, like Shortcuts on a phone:
-  "All lights off", "Bedroom lights off" or your own steps (Swifty Home lights,
-  scenes, plugs and TV, waits, TV remote keys, the board's lights). Made in Web
-  settings, on the board or by asking Swifty; starters come from your rooms.
+- **Shortcuts**: small programs, like Shortcuts on a phone. Steps for Swifty
+  Home, the TV remote, the board's lights, the VPN, photos and questions to
+  Swifty; ifs, repeats and variables; started by a tap, a time, sunrise or
+  sunset, a Home device, the Interaction module, or the camera seeing movement,
+  someone, one person or a thing you describe. Made in the Shortcuts app, in
+  Web settings' block editor, or by asking Swifty.
+- **Profiles**: who uses the board. Each person gets their own apps, home
+  screen, Swifty permissions and Swifty Home pairing; Guest is for everyone
+  else. Sign in with a glance at the camera (recognised on the board, never
+  sent anywhere) or a PIN; full mode unlocks the risky things.
 - **Games**: nine retro 3D games. **Ember Crypt**, a lantern-lit crawl through
   crypts; **Starbore**, a neon tunnel flyer; **Skyglide**, a glider over hills
   and lakes at golden hour; **Jellystorm**, a wave shooter; **Lunar Flip**,
@@ -40,13 +49,17 @@ wall companion for your homelab and home.
   lines; **Echo Court**, a paddle duel down a neon tunnel. Play by touch, or
   tilt the board to steer, turn it to look around and shake it for each game's
   action. Best scores are kept.
+- **VPN**: a WireGuard client that carries the board's traffic through your
+  own server.
 - **Settings**: **Wi-Fi** (pick a network, type its password on the board, or
-  add a hidden one), brightness, haptics, auto-rotate, the panel's corner
-  radius, time zone, camera options and **Web settings**.
+  add a hidden one), profiles, weather, brightness, haptics, auto-rotate, the
+  always-on display, the panel's corner radius, time zone, camera options and
+  **Web settings**.
 
-The apps sit on home screen pages you swipe between. Hold an icon to rearrange
-them like on a phone: drag icons around and across pages, hide the ones you
-don't use, and bring them back from Settings.
+The apps sit on home screen pages you swipe between, with widgets (weather,
+the clock, your lights, the next reminder) between them. Hold an icon to
+rearrange them like on a phone: drag icons and widgets around and across pages,
+hide the ones you don't use, and bring them back from Settings.
 
 ## Setting up
 

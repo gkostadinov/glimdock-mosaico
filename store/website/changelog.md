@@ -5,11 +5,16 @@
 - **Profiles**: who uses the board and what each may do. Each profile has its
   apps (hidden, read-only or full), what Swifty may do for it and whether it may
   change the network or the profiles; Guest is what the board shows when nobody
-  is signed in. Sign in with a PIN or your face (the PIN when the face isn't
-  recognised); full mode, for the risky things, needs both set up. A face is
-  added in three poses, plus another look with glasses or a hat if you like.
-  Faces are recognised on the board by the camera module and never leave it.
-  Until a profile exists, nothing changes.
+  is signed in. Sign in with a glance at the camera, or the PIN when the face
+  isn't recognised; full mode, for the risky things, needs both set up. A face
+  is added in three poses, plus another look with glasses or a hat if you
+  like; faces are recognised on the board by the camera module and never leave
+  it. Each profile has its own home screen, and can pair with Swifty Home as a
+  display of its own (one hub address for the board, just a code each), so the
+  hub can share devices with each person differently. Until a profile exists,
+  nothing changes.
+- **Machine control**: in full mode, Glimdock restarts, shuts down or starts
+  the machines your collector allows, asking first; every action is audited.
 - **Widgets** move like icons, on any page, in two sizes, from a widget
   gallery. New ones: **weather** (Open-Meteo, for the network's location or a
   place you set), the date, the next reminder and the network.
@@ -47,6 +52,9 @@
   Swifty decides from a photo. Ready-made ones under **More** on the board.
 - **Lights**: **white** (warm, neutral, cool) next to the colours, where the hub
   can set it, and the colours show for a light that is white just now.
+- **Home** follows the hub's sharing per person and per display, and switches
+  the hub's own integrations where the owner allows it (Trinity mode, with a
+  tap to confirm), waiting up to three minutes for a slow one to finish.
 
 ## 1.2.0
 

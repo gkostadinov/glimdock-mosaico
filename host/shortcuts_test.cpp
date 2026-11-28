@@ -313,7 +313,7 @@ CHECK_EQ(error, "");
     const RunResult r = run(sc, env, false);
     CHECK(r.ok);
     CHECK(env.done.size() == 1 && env.done[0] == "lights_off all");
-    CHECK_EQ(r.log[0], "1 If it is 22:00\xE2\x80\x93" "06:00 and not it is the weekend: yes");
+    CHECK_EQ(r.log[0], "1 If it is 22:00\xE2\x80\x93" "06:00 and it isn't the weekend: yes");
 }
 {
     FakeEnv env;
