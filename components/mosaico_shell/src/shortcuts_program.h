@@ -57,21 +57,29 @@ struct Limits {
 
 enum class Do : uint8_t {
     // Actions (format 1's steps, wait aside): the engine runs these.
-    Home, Ir, BoardLights, Brightness, Open, Flashlight,
+    Home, Ir, BoardLights, Brightness, Open, Flashlight, Vpn, Photo, Ask,
     // The program's own.
     Wait, If, Repeat, Set, Add, Message, Run, Stop,
 };
+constexpr Do LAST_ACTION = Do::Ask;
+inline bool is_action(Do kind)
+{
+    return kind <= LAST_ACTION;
+}
+constexpr size_t MAX_QUESTION = 200;  // an ask step's question, a camera check's thing (bytes)
 
 // An action. home: verb, target, value. ir: value (the key). board_lights:
 // verb (the mode), value (the colour). open: verb (the app), value (a tool).
-// brightness: n percent. flashlight: n 1 on, 0 off.
+// brightness: n percent. flashlight: n 1 on, 0 off. vpn: n 1 on, 0 off, 2
+// toggle; verb "nowait" not to wait for the tunnel. photo: n photos (1-5).
+// ask: value the question, verb "photo" to ask about a photo taken first.
 struct Action {
     Do kind = Do::Home;
     std::string verb, target, value;
     int n = 0;
 };
 
-enum class Check : uint8_t { And, Or, Not, Time, Day, Home, Motion, Button, Light, Wifi, Vpn, Battery, Charging, Var };
+enum class Check : uint8_t { And, Or, Not, Time, Day, Home, Motion, Button, Light, Wifi, Vpn, Battery, Charging, Var, Camera };
 enum class Cmp : uint8_t { None, Above, Below, Equals, IsOn, IsOff };
 
 // A condition. time: a from, b to (minutes of the day; to before from runs
@@ -79,6 +87,8 @@ enum class Cmp : uint8_t { None, Above, Below, Equals, IsOn, IsOff };
 // (or room), cmp IsOn/IsOff or Above/Below num (a temperature). motion: a
 // seconds (0: now). button: name left, right or any (pressed now). light,
 // battery: Above/Below num percent. var: name, Equals/Above/Below num.
+// camera: name what it looks for (CAMERA_SEES), text the person (a profile's
+// name) or the thing (Swifty looks at a photo).
 struct Cond {
     Check kind = Check::Wifi;
     std::vector<Cond> kids;  // and, or: two or more; not: one
@@ -86,6 +96,7 @@ struct Cond {
     Cmp cmp = Cmp::None;
     float num = 0;
     int a = 0, b = 0;
+    std::string text;
 };
 
 struct Node;
@@ -109,7 +120,7 @@ struct Node {
     bool has_else = false;
 };
 
-enum class On : uint8_t { Tile, Time, Every, Boot, Motion, Button, Home, Sun };
+enum class On : uint8_t { Tile, Time, Every, Boot, Motion, Button, Home, Sun, Camera };
 
 // A trigger. time: at (minute of the day), days. every: n minutes from at to
 // to (minutes of the day; both -1: all day), days. boot: n seconds after
@@ -117,6 +128,8 @@ enum class On : uint8_t { Tile, Time, Every, Boot, Motion, Button, Home, Sun };
 // button: name left, right or any. home: name the device, cmp IsOn/IsOff
 // (or None: any change), or Above/Below num (crossing a temperature). sun:
 // name sunrise or sunset, n minutes after it (negative: before), days.
+// camera: name what it looks for (CAMERA_SEES), text the person or the thing,
+// n seconds before it can start the shortcut again, at seconds between looks.
 struct Trigger {
     On kind = On::Tile;
     int at = -1, to = -1, n = 0;
@@ -124,7 +137,14 @@ struct Trigger {
     std::string name;
     Cmp cmp = Cmp::None;
     float num = 0;
+    std::string text;
 };
+
+// What the camera looks for, in a camera trigger or check: movement, any
+// face, a face of an enrolled profile, a face matching none, one person (text:
+// their profile's name), or a thing (text, in words: Swifty looks at a photo).
+extern const char *const CAMERA_SEES[6];  // motion, face, known, stranger, person, thing
+constexpr int CAMERA_LOOK_S = 5;          // a camera trigger's default seconds between looks
 
 struct Shortcut {
     uint32_t id = 0;
@@ -148,7 +168,7 @@ struct Location {
 extern const char *const HOME_VERBS[17];
 extern const char *const IR_KEYS[14];
 extern const char *const BOARD_MODES[5];
-extern const char *const APPS[11];
+extern const char *const APPS[12];
 extern const char *const TOOLS[3];
 extern const char *const ICONS[24];
 extern const char *const ACCENTS[4];
@@ -185,7 +205,7 @@ std::string cond_text(const Cond &c);
 std::string trigger_text(const Trigger &t);
 // The steps as indented lines ("If ...", "  Lights off", "Otherwise").
 // action: the words for an action (nullptr: action_text).
-using ActionWords = std::string (*)(const Action &a);
+using ActionWords = std::string(*)(const Action &a);
 void steps_lines(const std::vector<Node> &steps, std::vector<std::string> &lines, ActionWords action = nullptr,
                  int indent = 0);
 // One line for a list: when it runs and how much it does.
@@ -193,7 +213,7 @@ std::string summary_text(const Shortcut &sc, ActionWords action = nullptr);
 
 // ---- running ---------------------------------------------------------------------------
 // Who started a run: shown in its log and handed to the action hook.
-enum class Source : uint8_t { Tile, Editor, Swifty, Web, Rpc, Test, Time, Every, Boot, Motion, Button, Home, Sun };
+enum class Source : uint8_t { Tile, Editor, Swifty, Web, Rpc, Test, Time, Every, Boot, Motion, Button, Home, Sun, Camera };
 const char *source_name(Source s);
 bool source_automatic(Source s);  // started by a trigger, nobody tapping
 
@@ -202,7 +222,7 @@ struct Env {
     virtual ~Env() = default;
     // Runs an action (dry: checked and logged, nothing sent). what: what it did.
     virtual bool act(const Action &a, bool dry, std::string &what, std::string &error) = 0;
-    // A reading: the leaves home, motion, button, light, wifi, vpn, battery and charging.
+    // A reading: the leaves home, motion, button, light, wifi, vpn, battery, charging and camera.
     virtual bool read(const Cond &leaf, bool &value, std::string &error) = 0;
     // Sleeps (false: the run was stopped meanwhile).
     virtual bool sleep(int ms) = 0;

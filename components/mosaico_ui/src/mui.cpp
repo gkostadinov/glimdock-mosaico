@@ -780,7 +780,11 @@ constexpr float pad_2[] = {5.6f, 11.5f, 9.4f, 11.5f};
 constexpr float pad_3[] = {16.5f, 10, 17.5f, 11, 16.5f, 12, 15.5f, 11, 16.5f, 10};
 constexpr float pad_4[] = {19, 11.6f, 20, 12.6f, 19, 13.6f, 18, 12.6f, 19, 11.6f};
 constexpr home_icons::Path gamepad_paths[] = {{pad_0, 15}, {pad_1, 2}, {pad_2, 2}, {pad_3, 5}, {pad_4, 5}};
-constexpr home_icons::Icon extra[] = {{"house", house_paths, 2}, {"sliders", slider_paths, 6}, {"folder", folder_paths, 1}, {"file", file_paths, 2}, {"image", image_paths, 3}, {"compass", compass_paths, 2}, {"level", level_paths, 4}, {"calc", calc_paths, 8}, {"torch", torch_paths, 3}, {"share", share_paths, 3}, {"trash", trash_paths, 5}, {"photos", photos_paths, 3}, {"webcam", webcam_paths, 4}, {"remote", remote_paths, 7}, {"gamepad", gamepad_paths, 5}};
+// Shortcuts: a tile in front of another, a bolt on it.
+constexpr float shortcut_0[] = {3, 9, 15, 9, 15, 21, 3, 21, 3, 9}, shortcut_1[] = {9, 9, 9, 3, 21, 3, 21, 15, 15, 15};
+constexpr float shortcut_2[] = {10, 11, 6.5f, 15.5f, 11, 15.5f, 8, 19.5f};
+constexpr home_icons::Path shortcut_paths[] = {{shortcut_0, 5}, {shortcut_1, 5}, {shortcut_2, 4}};
+constexpr home_icons::Icon extra[] = {{"house", house_paths, 2}, {"sliders", slider_paths, 6}, {"folder", folder_paths, 1}, {"file", file_paths, 2}, {"image", image_paths, 3}, {"compass", compass_paths, 2}, {"level", level_paths, 4}, {"calc", calc_paths, 8}, {"torch", torch_paths, 3}, {"share", share_paths, 3}, {"trash", trash_paths, 5}, {"photos", photos_paths, 3}, {"webcam", webcam_paths, 4}, {"remote", remote_paths, 7}, {"gamepad", gamepad_paths, 5}, {"shortcut", shortcut_paths, 3}};
 
 void draw_icon(lv_event_t *e)
 {

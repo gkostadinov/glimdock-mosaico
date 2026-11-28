@@ -60,6 +60,11 @@ inline Command light_hue(const std::string &t, int hue)
 {
     return make("light.hue", t, "hue", ((hue % 360) + 360) % 360);
 }
+// White at a colour temperature (Swifty Home 1.3: light.white; the catalog says which lights).
+inline Command light_white(const std::string &t, int kelvin)
+{
+    return make("light.white", t, "kelvin", kelvin);
+}
 inline Command lights_power(bool on)
 {
     return make("lights.power", ALL_LIGHTS, "on", on);

@@ -27,10 +27,12 @@
 #include "always_on.h"
 #include "board_wifi.h"
 #include "bsp/esp_mosaico.h"
+#include "camera_app.h"
 #include "esp_heap_caps.h"
 #include "esp_iris.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "face_id.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
 #include "freertos/task.h"
@@ -40,6 +42,7 @@
 #include "launcher_ui.h"
 #include "mui.h"
 #include "nvs.h"
+#include "profiles.h"
 #include "shortcuts_internal.h"
 #include "swifty_app.h"
 #include "tools_app.h"
@@ -70,6 +73,7 @@ std::map<uint32_t, RunStatus> statuses;  // 0: the last test of a shortcut not s
 std::vector<uint32_t> boot_ids;          // there at start-up, with a boot trigger
 std::atomic<bool> dry_all{false};        // RPC 55: every run is a dry run until a restart
 std::atomic<bool> starters_wanted{false};  // RPC 55 asked for them: the LVGL timer adds them
+std::map<uint32_t, int64_t> camera_yes;    // when Swifty last saw a camera trigger's thing (ms since start-up)
 ShortcutHooks H;
 
 DeserializationError read_json(JsonDocument &doc, const char *text, size_t length)
@@ -127,7 +131,7 @@ bool ask_screen(const std::string &title, const std::string &body, const std::st
     auto answer = std::make_shared<std::atomic<int>>(-1);
     if (!on_ui([&] {
     ui_ask(title, body, allow, ASK_S, [answer](bool yes) {
-            answer->store(yes ? 1 : 0);
+        answer->store(yes ? 1 : 0);
         });
     })) {
         return false;
@@ -339,7 +343,9 @@ std::string home_names(JsonArrayConst devices)
 {
     std::vector<std::string> names;
     for (JsonObjectConst d : devices) {
-        for (const char *key : {"name", "room"}) {
+        for (const char *key : {
+                    "name", "room"
+                }) {
             const std::string n = d[key] | "";
             if (!n.empty() && std::find(names.begin(), names.end(), n) == names.end() && names.size() < 12) {
                 names.push_back(n);
@@ -410,6 +416,238 @@ bool run_home(const Action &a, bool dry, bool ask, const std::string &shortcut, 
     return true;
 }
 
+// ---- the camera (a run's task) -----------------------------------------------------------
+// A photo's JPEG; keep false deletes it from the Gallery (and the NAS) once
+// copied: a check's photo is for Swifty's eyes only.
+bool take_jpeg(std::vector<uint8_t> &out, bool keep, std::string &error)
+{
+    on_ui([&] {
+        if (H.camera_ready) {
+            H.camera_ready();
+        }
+    });
+    const int index = camera_app_take_photo(15000);
+    uint8_t *jpeg = nullptr;
+    size_t size = 0;
+    if (index < 0 || !camera_app_photo_jpeg(index, &jpeg, &size)) {
+        error = camera_app_present() == 0 ? "no camera module" : "the camera did not take a photo";
+        return false;
+    }
+    out.assign(jpeg, jpeg + size);
+    heap_caps_free(jpeg);
+    if (!keep) {
+        camera_app_delete_photo(index);
+    }
+    return true;
+}
+
+// A profile's id by its name (any case); -1 none.
+int profile_named(const std::string &name)
+{
+    profile_t all[PROFILES_MAX + 1];
+    const int n = profiles_list(all, PROFILES_MAX + 1);
+    for (int i = 0; i < n; ++i)
+        if (!strcasecmp(all[i].name, name.c_str())) {
+            return all[i].id;
+        }
+    return -1;
+}
+
+// A look runs the camera's stream for a second or two, which takes about 10 KB
+// of internal memory, nearly all of it DMA-capable (the first start also
+// keeps ~9 KB for good). TLS (Swifty's speech and model, Home) and drawing
+// text need that memory too: looks while it was short broke both (text drawn
+// as boxes). So while a camera trigger watches, the shell lets Swifty's
+// speech connection go (shortcuts_camera_watching), as on the camera's screens,
+// and the AI key ends a look before it connects again; looks wait for room
+// (measured on the board: 55 KB internal and 23 KB DMA free between looks with
+// the connection down, 48 and 16 with it up) and skip while the screen needs
+// it (Swifty open) or Swifty listens or answers (LVGL task).
+constexpr size_t LOOK_INTERNAL_MIN = 48 * 1024, LOOK_DMA_MIN = 20 * 1024;
+
+bool room_for_a_look(std::string *why = nullptr)
+{
+    const size_t internal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    const size_t dma = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+    if (internal < LOOK_INTERNAL_MIN || dma < LOOK_DMA_MIN) {
+        if (why) {
+            *why = "the board is short of memory for the camera just now (" + std::to_string(internal / 1024) + " KB free)";
+        }
+        return false;
+    }
+    swifty_summary_t sw = {};
+    swifty_app_summary(&sw);
+    if (sw.busy || sw.listening || (H.camera_quiet && H.camera_quiet())) {
+        if (why) {
+            *why = "Swifty is busy; the camera waits";
+        }
+        return false;
+    }
+    return true;
+}
+
+// A look through the camera (face_id_look_start), waited for. The state is
+// shared with the callback, which may come after the wait gives up.
+struct LookState {
+    std::atomic<bool> done{false};
+    face_id_look_t look = {};
+};
+
+void look_finished(const face_id_look_t *look, void *user)
+{
+    auto *state = static_cast<std::shared_ptr<LookState> *>(user);
+    (*state)->look = *look;
+    (*state)->done = true;
+    delete state;
+}
+
+bool look_now(unsigned what, uint32_t ms, face_id_look_t &out, std::string &error)
+{
+    bool available = false;
+    on_ui([&] {
+        available = face_id_available();
+    });
+    if (!available) {
+        error = "no camera module";
+        return false;
+    }
+    auto state = std::make_shared<LookState>();
+    const int64_t start = esp_timer_get_time() / 1000;
+    bool started = false;
+    std::string short_of;
+    // Another look (a camera trigger's) or a sign-in may have the camera, or
+    // memory may be short for a moment: wait our turn.
+    while (!started && esp_timer_get_time() / 1000 - start < 8000) {
+        on_ui([&] {
+            short_of.clear();
+            if (!room_for_a_look(&short_of)) {
+                return;
+            }
+            auto *mine = new std::shared_ptr<LookState>(state);
+            started = face_id_look_start(ms, what, look_finished, mine);
+            if (!started)
+            {
+                delete mine;
+            }
+        });
+        if (!started) {
+            vTaskDelay(pdMS_TO_TICKS(250));
+        }
+    }
+    if (!started) {
+        error = short_of.empty() ? "the camera is busy" : short_of;
+        return false;
+    }
+    for (int waited = 0; !state->done && waited < int(ms) + 9000; waited += 50) {
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+    if (!state->done) {
+        error = "the camera did not answer";
+        return false;
+    }
+    out = state->look;
+    switch (out.result) {
+    case FACE_ID_OK:
+        return true;
+    case FACE_ID_NO_CAMERA:
+        error = "no camera module";
+        break;
+    case FACE_ID_BUSY:
+    case FACE_ID_CANCELLED:  // a sign-in took the camera
+        error = "the camera is in use";
+        break;
+    case FACE_ID_TIMEOUT:
+        error = "the camera did not start";
+        break;
+    default:
+        error = "the camera failed";
+        break;
+    }
+    return false;
+}
+
+// What a look found, for one target (CAMERA_SEES): false when the look
+// can't tell (a person nobody enrolled under that name).
+bool look_shows(const face_id_look_t &look, const std::string &name, const std::string &text, bool &value,
+                std::string &error)
+{
+    if (name == "motion") {
+        value = look.motion >= FACE_ID_MOTION_DEFAULT;
+    } else if (name == "face") {
+        value = look.faces > 0;
+    } else if (name == "known") {
+        value = look.profile >= 0;
+    } else if (name == "stranger") {
+        value = look.stranger;
+    } else if (name == "person") {
+        const int id = profile_named(text);
+        if (id < 0) {
+            error = "there is no profile named \"" + text + "\"";
+            return false;
+        }
+        value = look.profile == id;
+    } else {
+        value = look.motion >= FACE_ID_MOTION_DEFAULT;  // a thing: motion first, Swifty decides after
+    }
+    return true;
+}
+
+unsigned look_what(const std::string &name)
+{
+    return name == "known" || name == "stranger" || name == "person" ? FACE_ID_LOOK_IDENTIFY
+           : name == "face" ? FACE_ID_LOOK_FACES : 0u;
+}
+
+uint32_t look_ms(unsigned what)
+{
+    return what & FACE_ID_LOOK_IDENTIFY ? 2500 : what & FACE_ID_LOOK_FACES ? 1500 : 1000;
+}
+
+// Swifty looks at a photo for a thing ("a parcel by the door"): yes or no.
+bool camera_sees_thing(const std::string &thing, bool &value, std::string &answer, std::string &error)
+{
+    bool room = false;
+    on_ui([&] {
+        room = room_for_a_look(&error);  // a photo starts the same stream
+    });
+    if (!room) {
+        return false;
+    }
+    std::vector<uint8_t> jpeg;
+    if (!take_jpeg(jpeg, false, error)) {
+        return false;
+    }
+    const std::string question = "Answer only Yes or No: does this photo show " + thing + "?";
+    char reply[400];
+    if (!swifty_app_ask(question.c_str(), jpeg.data(), jpeg.size(), reply, sizeof(reply), 60000)) {
+        error = std::string("Swifty could not look: ") + reply;
+        return false;
+    }
+    answer = reply;
+    const std::string low = lowered(answer);
+    value = low.rfind("yes", 0) == 0;
+    if (!value && low.rfind("no", 0) != 0) {
+        error = "Swifty did not say yes or no (\"" + trimmed(answer, 60) + "\")";
+        return false;
+    }
+    return true;
+}
+
+bool read_camera(const std::string &name, const std::string &text, bool &value, std::string &error)
+{
+    if (name == "thing") {
+        std::string answer;
+        return camera_sees_thing(text, value, answer, error);
+    }
+    if (name == "person" && profile_named(text) < 0) {
+        error = "there is no profile named \"" + text + "\"";
+        return false;
+    }
+    face_id_look_t look;
+    const unsigned what = look_what(name);
+    return look_now(what, look_ms(what), look, error) && look_shows(look, name, text, value, error);
+}
+
 // ---- actions: the one way out (a run's task) ---------------------------------------------
 bool perform(const Action &a, bool dry, Source source, const std::string &shortcut, std::string &what, std::string &error)
 {
@@ -473,6 +711,77 @@ bool perform(const Action &a, bool dry, Source source, const std::string &shortc
             error = "no camera module";
         }
         return ok;
+    }
+    case Do::Vpn: {
+        vpn_summary_t v = {};
+        vpn_app_summary(&v);
+        const bool on = a.n == 2 ? !v.on : a.n != 0;
+        what = on ? "VPN on" : "VPN off";
+        if (on && !v.configured) {
+            error = "the VPN is not set up (Web settings, VPN)";
+            return false;
+        }
+        if (dry) {
+            return true;
+        }
+        vpn_app_connect(on);
+        if (!on || a.verb == "nowait") {
+            return true;
+        }
+        for (int i = 0; i < 200; ++i) {  // 20 s for the handshake
+            vpn_app_summary(&v);
+            if (v.state == VPN_CONNECTED) {
+                what = "VPN connected";
+                return true;
+            }
+            if (v.state == VPN_NOT_SET_UP) {
+                break;
+            }
+            vTaskDelay(pdMS_TO_TICKS(100));
+        }
+        error = std::string(v.state == VPN_NOT_SET_UP ? "the VPN is not set up" : "the VPN did not connect in 20 s") +
+                (v.error[0] ? ": " + std::string(v.error) : "");
+        return false;
+    }
+    case Do::Photo: {
+        if (dry) {
+            return true;
+        }
+        on_ui([&] {
+            if (H.camera_ready) {
+                H.camera_ready();
+            }
+        });
+        for (int i = 0; i < a.n; ++i) {
+            if (camera_app_take_photo(15000) < 0) {
+                error = i ? "took " + std::to_string(i) + " of " + std::to_string(a.n) + " photos"
+                        : camera_app_present() == 0 ? "no camera module" : "the camera did not take a photo";
+                return false;
+            }
+        }
+        what = a.n > 1 ? "Took " + std::to_string(a.n) + " photos" : "Took a photo";
+        return true;
+    }
+    case Do::Ask: {
+        if (dry) {
+            return true;
+        }
+        std::vector<uint8_t> jpeg;
+        if (a.verb == "photo" && !take_jpeg(jpeg, true, error)) {
+            return false;
+        }
+        std::string answer(600, '\0');
+        if (!swifty_app_ask(a.value.c_str(), jpeg.empty() ? nullptr : jpeg.data(), jpeg.size(), &answer[0], answer.size(),
+                            60000)) {
+            error = "Swifty: " + std::string(answer.c_str());
+            return false;
+        }
+        answer.resize(strlen(answer.c_str()));
+        what = "Swifty: " + answer;
+        on_ui([&] {
+            ui_message(shortcut, answer, 1, false, false);
+        });
+        return true;
     }
     default:
         return false;
@@ -572,6 +881,8 @@ public:
             value = c.kind == Check::Charging ? charging : c.cmp == Cmp::Above ? pct > c.num : pct < c.num;
             return true;
         }
+        case Check::Camera:
+            return read_camera(c.name, c.text, value, error);
         default:
             error = "nothing reads this";
             return false;
@@ -693,6 +1004,7 @@ struct Job {
     bool dry;
     Source source;
     std::shared_ptr<Outcome> outcome;
+    std::string gate;  // a thing the camera must show first (a camera trigger's): Swifty looks
 };
 struct Active {
     uint32_t key;
@@ -712,7 +1024,8 @@ bool busy_locked(uint32_t key)
 }
 
 // Queues a run. False: why not (it is running already, or too many wait).
-bool enqueue(Ptr sc, uint32_t key, bool dry, Source source, std::shared_ptr<Outcome> outcome, std::string *why)
+bool enqueue(Ptr sc, uint32_t key, bool dry, Source source, std::shared_ptr<Outcome> outcome, std::string *why,
+             const std::string &gate = std::string())
 {
     {
         std::lock_guard<std::mutex> g(lock);
@@ -728,7 +1041,7 @@ bool enqueue(Ptr sc, uint32_t key, bool dry, Source source, std::shared_ptr<Outc
             *why = "Too many shortcuts are running; try again in a moment.";
             return false;
         }
-        jobs.push_back({std::move(sc), key, dry, source, std::move(outcome)});
+        jobs.push_back({std::move(sc), key, dry, source, std::move(outcome), gate});
         statuses[key].running = true;
         ++rev;
     }
@@ -741,6 +1054,22 @@ bool enqueue(Ptr sc, uint32_t key, bool dry, Source source, std::shared_ptr<Outc
 void run_job(const Job &job, std::atomic<bool> &stop)
 {
     const Shortcut &sc = *job.sc;
+    if (!job.gate.empty()) {
+        // The camera moved: does Swifty see the thing? No (or no answer): the
+        // run never happened, quietly.
+        bool yes = false;
+        std::string answer, error;
+        const bool looked = camera_sees_thing(job.gate, yes, answer, error);
+        ESP_LOGI(TAG, "\"%s\": the camera moved; %s", sc.name.c_str(),
+                 looked ? (yes ? "Swifty sees it" : "Swifty doesn't see it") : error.c_str());
+        std::lock_guard<std::mutex> g(lock);
+        if (!looked || !yes) {
+            statuses[job.key].running = false;
+            ++rev;
+            return;
+        }
+        camera_yes[job.key] = esp_timer_get_time() / 1000;  // its cooldown starts
+    }
     const bool dry = job.dry || dry_all.load();
     // A run nobody tapped stays quiet unless it fails (its messages show anyway).
     const bool quiet = source_automatic(job.source);
@@ -749,7 +1078,8 @@ void run_job(const Job &job, std::atomic<bool> &stop)
         if (job.key) {
             tile_feedback(job.key, Feedback::Running);
         }
-        if (!quiet) {
+        if (!quiet)
+        {
             ui_toast(sc.name, sc.icon, sc.accent, Feedback::Running, dry ? "Test: nothing is sent" : "");
         }
     });
@@ -763,7 +1093,8 @@ void run_job(const Job &job, std::atomic<bool> &stop)
         if (job.key) {
             tile_feedback(job.key, r.ok ? Feedback::Done : Feedback::Failed);
         }
-        if (!quiet || !r.ok) {
+        if (!quiet || !r.ok)
+        {
             ui_toast(sc.name, sc.icon, sc.accent, r.ok ? Feedback::Done : Feedback::Failed,
                      r.ok && r.steps == 1 && !dry ? "" : r.message);
             ui_buzz(!r.ok);
@@ -1137,7 +1468,23 @@ struct {
     int64_t home_next = 0;
     std::map<std::string, float> home_seen;  // "<id>/<trigger>": last on (0, 1) or temperature
     uint32_t list_seen = 0;
+    // The camera triggers' looks
+    bool cam_looking = false, cam_have = false;
+    int64_t cam_next = 0;
+    face_id_look_t cam_look = {};
+    std::map<uint32_t, int64_t> cam_ran;      // a shortcut's last start by the camera
+    std::map<uint32_t, int64_t> cam_checked;  // a thing's last photo for Swifty
+    int64_t cam_paused_logged = -60000;
 } W;
+constexpr int64_t THING_GAP_MS = 20000;  // a thing's photos for Swifty: at most one each 20 s
+std::atomic<bool> camera_watching{false};
+
+void cam_look_done(const face_id_look_t *look, void *)
+{
+    W.cam_look = *look;
+    W.cam_have = true;
+    W.cam_looking = false;
+}
 
 void fire(const Ptr &p, Source source)
 {
@@ -1293,6 +1640,74 @@ void watch_triggers()
                     }
                     W.home_seen[key] = v;
                 }
+            }
+        }
+    }
+
+    // The camera: a look of a second or two every few seconds while a
+    // shortcut has a camera trigger; each target is checked against it.
+    bool want_cam = false;
+    unsigned what = 0;
+    int every_s = 600;
+    for (const Ptr &p : autos)
+        for (const Trigger &t : p->triggers)
+            if (t.kind == On::Camera) {
+                want_cam = true;
+                what |= look_what(t.name);
+                every_s = std::min(every_s, t.at);
+            }
+    camera_watching = want_cam;
+    {
+        std::lock_guard<std::mutex> g(lock);
+        for (const auto &[id, at] : camera_yes) {
+            W.cam_ran[id] = at;
+        }
+        camera_yes.clear();
+    }
+    if (W.cam_have) {
+        W.cam_have = false;
+        const face_id_look_t look = W.cam_look;
+        W.cam_next = now_ms + (look.result == FACE_ID_OK ? every_s * 1000LL
+                               : look.result == FACE_ID_NO_CAMERA ? 60000LL : std::max(every_s, 10) * 1000LL);
+        for (const Ptr &p : look.result == FACE_ID_OK ? autos : std::vector<Ptr>())
+            for (const Trigger &t : p->triggers) {
+                bool seen = false;
+                std::string why;
+                if (t.kind != On::Camera || !look_shows(look, t.name, t.text, seen, why) || !seen) {
+                    continue;
+                }
+                auto ran = W.cam_ran.find(p->id);
+                if (ran != W.cam_ran.end() && now_ms - ran->second < t.n * 1000LL) {
+                    continue;
+                }
+                if (t.name == "thing") {
+                    auto checked = W.cam_checked.find(p->id);
+                    if (checked != W.cam_checked.end() && now_ms - checked->second < THING_GAP_MS) {
+                        continue;
+                    }
+                    W.cam_checked[p->id] = now_ms;
+                    std::string why_not;
+                    if (!enqueue(p, p->id, false, Source::Camera, nullptr, &why_not, t.text)) {
+                        ESP_LOGI(TAG, "\"%s\" not asked: %s", p->name.c_str(), why_not.c_str());
+                    }
+                } else {
+                    W.cam_ran[p->id] = now_ms;
+                    fire(p, Source::Camera);
+                }
+                break;  // one start a shortcut a look
+            }
+    }
+    if (want_cam && !W.cam_looking && now_ms >= W.cam_next) {
+        const bool camera = face_id_available();
+        std::string why;
+        const bool room = camera && room_for_a_look(&why);
+        W.cam_looking = room && face_id_look_start(look_ms(what), what, cam_look_done, nullptr);
+        if (!W.cam_looking) {
+            // Busy (a sign-in) or short of memory: soon; no camera module: later.
+            W.cam_next = now_ms + (!camera ? 60000 : room ? 1000 : 3000);
+            if (camera && !room && now_ms - W.cam_paused_logged > 60000) {
+                W.cam_paused_logged = now_ms;
+                ESP_LOGI(TAG, "camera triggers wait: %s", why.c_str());
             }
         }
     }
@@ -1559,7 +1974,7 @@ void enable_tool(const char *args, char *out, size_t cap)
         return;
     }
     put(out, cap, "\"" + p->name + "\" is " + (on ? "on" : "off") + (p->automatic() ? (on ? ": it starts by itself (" + triggers_text(*p) + ")." :
-            ": only a tap or run_shortcut starts it.") : "."));
+                                                                                       ": only a tap or run_shortcut starts it.") : "."));
 }
 
 void delete_tool(const char *args, char *out, size_t cap)
@@ -1594,36 +2009,47 @@ void register_tools()
     R"("triggers":{"type":"array","description":"What starts it; default [{\"on\":\"tile\"}] (a tile to tap). )"
     R"(tile; time {at:\"07:30\",days}; every {minutes,from,to,days}; boot {delay s}; motion {cooldown s}; )"
     R"(button {button:left|right|any}; home {device,to:on|off|any} or {device,above|below:degrees}; )"
-    R"(sun {event:sunrise|sunset,offset:min,days}. days: [\"mon\",\"sat\"], \"weekdays\" or \"weekend\"; absent: every day.",)"
-    R"("items":{"type":"object","properties":{"on":{"type":"string","enum":["tile","time","every","boot","motion","button","home","sun"]}},"required":["on"]}},)"
+    R"(sun {event:sunrise|sunset,offset:min,days}; camera {sees:motion|face|known|stranger, or person:\"<profile name>\", )"
+    R"(or thing:\"<what, in words>\"; cooldown s (default 60); every s between looks (default 5)}: the camera module )"
+    R"(watches; for a thing (a parcel, the cat, an open door) it waits for movement, then you look at a photo and decide. )"
+    R"(days: [\"mon\",\"sat\"], \"weekdays\" or \"weekend\"; absent: every day.",)"
+    R"("items":{"type":"object","properties":{"on":{"type":"string","enum":["tile","time","every","boot","motion","button","home","sun","camera"]}},"required":["on"]}},)"
     R"("steps":{"type":"array","description":"Run in order, 48 in all at most. Actions: home {verb,target,value}; ir {key}; )"
-    R"(board_lights {mode,colour}; brightness {percent}; open {app,tool}; flashlight {on}. )"
+    R"(board_lights {mode,colour}; brightness {percent}; open {app,tool}; flashlight {on}; )"
+    R"(vpn {on:true|false|\"toggle\", wait (default true: until connected)}; photo {count 1-5} (into the Gallery); )"
+    R"(ask {question, photo:true to ask about a photo taken first} (you answer it later, on the screen). )"
     R"(wait {seconds|minutes, up to 60 min}; message {text,haptic,sound} ({n} in text shows variable n); )"
     R"(if {if:COND,then:[...],elif:[{if:COND,then:[...]}],else:[...]}; repeat {times:1-100,steps:[...]} or )"
     R"({while:COND,max:1-100,steps:[...]}; set {var,value}; add {var,value} (whole numbers); )"
     R"(run {shortcut: another's name}; stop. Ifs and repeats nest 4 deep. )"
     R"(COND: {check:time,from:\"22:00\",to:\"06:00\"} | {check:day,days} | {check:home,device,is:on|off} or above|below )"
     R"(| {check:motion,within:s} | {check:button,button} | {check:light,below:%} | {check:wifi} | {check:vpn} )"
-    R"(| {check:battery,below:%} | {check:charging} | {check:var,var,equals|above|below} | {and:[...]} | {or:[...]} | {not:COND}.",)"
+    R"(| {check:battery,below:%} | {check:charging} | {check:var,var,equals|above|below} )"
+    R"(| {check:camera,sees:motion|face|known|stranger} or {check:camera,person:\"<name>\"} or {check:camera,thing:\"<in words>\"} )"
+    R"((a look through the camera now; a thing: you look at a photo) | {and:[...]} | {or:[...]} | {not:COND}.",)"
     R"("items":{"type":"object","properties":{"do":{"type":"string","enum":["home","ir","board_lights","brightness","open",)"
-    R"("flashlight","wait","if","repeat","set","add","message","run","stop"]},)"
+    R"("flashlight","vpn","photo","ask","wait","if","repeat","set","add","message","run","stop"]},)"
     R"("verb":{"type":"string","description":"home: lights_on, lights_off, lights_toggle, brightness, color, scene, plug_on, plug_off, plug_toggle, tv_on, tv_off, tv_toggle, volume, play, pause, mute, unmute, or another of Swifty Home's commands"},)"
     R"("target":{"type":"string","description":"home: a room, light or plug by name, or all"},)"
     R"("value":{"description":"home: brightness or volume 0-100, a colour, a scene; set/add: a number"},)"
     R"("key":{"type":"string","description":"ir: power, volume_up, volume_down, mute, input, ok, up, down, left, right, back, home, channel_up, channel_down"},)"
-    R"("app":{"type":"string","description":"open: launcher, glimdock, home, camera, swifty, files, tools, gallery, webcam, interaction, calculator"}},)"
+    R"("app":{"type":"string","description":"open: launcher, glimdock, home, camera, swifty, files, tools, gallery, webcam, interaction, calculator, shortcuts"}},)"
     R"("required":["do"]}}},"required":["name","steps"]})";
     swifty_app_add_tool("add_shortcut",
                         "Make or change a shortcut: a small program the board runs, like Siri Shortcuts: on a tile tap, at "
                         "times, every N minutes, at start-up, sunrise or sunset, on the Interaction board's motion or "
-                        "buttons, or when a Swifty Home device changes. Steps: Home commands (home_status names the rooms "
-                        "and devices), waits, TV remote keys, the board's lights, brightness, apps, the flashlight, "
-                        "messages, ifs, repeats, variables and other shortcuts. The board checks it and says what to fix. "
+                        "buttons, when a Swifty Home device changes, or when the camera sees movement, someone, a "
+                        "particular person or a thing. Steps: Home commands (home_status names the rooms and devices), "
+                        "waits, TV remote keys, the board's lights, brightness, apps, the flashlight, the VPN, photos, "
+                        "questions to you (with a photo), messages, ifs (also on what the camera sees), repeats, "
+                        "variables and other shortcuts. The board checks it and says what to fix. "
                         "One that starts by itself needs the person to tap Allow on the board's screen; say so. "
                         "Example: {\"name\":\"Night\",\"triggers\":[{\"on\":\"time\",\"at\":\"23:00\",\"days\":\"weekdays\"}],"
                         "\"steps\":[{\"do\":\"if\",\"if\":{\"check\":\"home\",\"device\":\"TV\",\"is\":\"on\"},"
                         "\"then\":[{\"do\":\"message\",\"text\":\"TV still on\",\"sound\":true}],"
-                        "\"else\":[{\"do\":\"home\",\"verb\":\"lights_off\",\"target\":\"all\"}]}]}",
+                        "\"else\":[{\"do\":\"home\",\"verb\":\"lights_off\",\"target\":\"all\"}]}]}. "
+                        "Another: {\"name\":\"Door\",\"triggers\":[{\"on\":\"camera\",\"thing\":\"a parcel at the door\",\"cooldown\":600}],"
+                        "\"steps\":[{\"do\":\"photo\"},{\"do\":\"message\",\"text\":\"A parcel came\",\"sound\":true}]}",
                         add_schema.c_str(), add_tool);
     swifty_app_add_tool("list_shortcuts",
                         "The shortcuts: numbers (ids, kept when others are deleted), names, on or off, what starts them, "
@@ -2102,6 +2528,11 @@ bool shortcuts_editor_back()
     return ui_editor_back();
 }
 
+bool shortcuts_camera_watching()
+{
+    return shortcuts::camera_watching.load();
+}
+
 bool shortcuts_run(uint32_t id, bool dry_run)
 {
     return start(id, dry_run, Source::Tile);
@@ -2163,6 +2594,17 @@ std::string shortcuts_web_list()
     names_json(doc["tools"].to<JsonArray>(), TOOLS);
     names_json(doc["icons"].to<JsonArray>(), ICONS);
     names_json(doc["accents"].to<JsonArray>(), ACCENTS);
+    names_json(doc["camera_sees"].to<JsonArray>(), CAMERA_SEES);
+    // The camera's people: profiles with a face enrolled (names only).
+    JsonArray people = doc["people"].to<JsonArray>();
+    on_ui([&] {
+        profile_t all[PROFILES_MAX + 1];
+        const int n = profiles_list(all, PROFILES_MAX + 1);
+        for (int i = 0; i < n; ++i)
+            if (face_id_enrolled(all[i].id)) {
+                people.add(all[i].name);
+            }
+    });
     doc["max"] = MAX_COUNT;
     doc["max_steps"] = MAX_NODES;
     doc["max_depth"] = MAX_DEPTH;

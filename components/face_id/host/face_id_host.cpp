@@ -82,6 +82,13 @@ extern "C" bool face_id_identify_start(uint32_t, void (*)(face_id_match_t, void 
     return false;
 }
 
+extern "C" bool face_id_look_start(uint32_t, unsigned, void (*)(const face_id_look_t *, void *), void *)
+{
+    return false;
+}
+
+extern "C" void face_id_look_cancel(void) {}
+
 extern "C" void face_id_cancel(void) {}
 
 extern "C" bool face_id_enrolled(uint8_t)

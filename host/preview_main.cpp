@@ -779,10 +779,13 @@ void render_shortcuts()
     tap({240, 425});  // New shortcut
     run_for(300);
     save("shortcuts-new", display);
+    tap({392, 125});  // More: the board's own (the camera, the VPN, Swifty)
+    run_for(300);
+    save("shortcuts-new-more", display);
     shortcuts::ui_editor_back();
     shortcuts::ui_editor_back();
     shortcuts::ui_ask("Evening", "Swifty wants this to run by itself: 15 min before sunset; At 19:30 on weekdays.\n"
-                      "If Desk lamp is off:\n   Living room lights on\nRepeat 3 times:", "Allow", 60, [](bool) {});
+    "If Desk lamp is off:\n   Living room lights on\nRepeat 3 times:", "Allow", 60, [](bool) {});
     save("shortcuts-ask", display);
     tap({128, 72 + 262 + 25});  // Not now
     run_for(300);

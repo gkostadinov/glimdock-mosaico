@@ -41,6 +41,9 @@ bool shortcuts_action_allowed(const ShortcutActionInfo &action, std::string *why
         return refuse(why, "Running shortcuts is not allowed for this profile");
     }
     const char *k = action.kind;
+    if (is(k, "open") && is(action.verb, "shortcuts") && !profiles_can(PROFILE_CAP_SHORTCUTS_EDIT)) {
+        return refuse(why, "Editing shortcuts is not allowed for this profile");
+    }
     if (is(k, "home") && (!profiles_can(PROFILE_CAP_HOME_CONTROL) ||
                           profiles_app_access(ShellApp::Home) != PROFILE_ACCESS_FULL)) {
         return refuse(why, "Controlling the home is not allowed for this profile");
@@ -54,6 +57,16 @@ bool shortcuts_action_allowed(const ShortcutActionInfo &action, std::string *why
         if (app && app->open >= 0 && profiles_app_access(app->open) == PROFILE_ACCESS_HIDDEN) {
             return refuse(why, "That app is not available for this profile");
         }
+    }
+    if (is(k, "vpn") && profiles_app_access(ShellApp::Vpn) != PROFILE_ACCESS_FULL) {
+        return refuse(why, "The VPN is not available for this profile");
+    }
+    if ((is(k, "photo") || (is(k, "ask") && is(action.verb, "photo"))) &&
+            profiles_app_access(ShellApp::Camera) == PROFILE_ACCESS_HIDDEN) {
+        return refuse(why, "The camera is not available for this profile");
+    }
+    if (is(k, "ask") && profiles_app_access(ShellApp::Swifty) == PROFILE_ACCESS_HIDDEN) {
+        return refuse(why, "Swifty is not available for this profile");
     }
     return true;  // the screen's brightness, and anything newer
 }

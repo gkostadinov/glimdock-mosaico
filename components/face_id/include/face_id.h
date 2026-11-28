@@ -30,6 +30,34 @@ lv_obj_t *face_id_preview_create(lv_obj_t *parent, int x, int y, int size);  // 
 void face_id_init(void (*camera_ready)(void));
 // Require some head movement before a match counts (on by default; saved).
 void face_id_set_liveness(bool on);
+
+// A look through the camera, for shortcuts ("when the camera sees ..."): a
+// second or two of frames, then what was in them. Motion compares the view
+// with the previous look's (within ten minutes, the same side of the board)
+// and the frames with one another; faces runs the detector; identify also
+// measures a face and matches it against the enrolled profiles, without the
+// head-movement check (a look watches, it doesn't sign anyone in). Frames stay
+// on the board. Looks wait their turn: false while an enrollment or an
+// identification runs. done on the LVGL task; LVGL task.
+typedef struct {
+    face_id_result_t result;  // FACE_ID_OK: looked; NO_CAMERA, BUSY (another mode has the camera), ERROR
+    float motion;             // the largest share of the view (0..1) that changed
+    uint8_t faces;            // the most faces in one frame
+    int8_t profile;           // the enrolled profile recognised, -1 none
+    bool stranger;            // a face was measured and matched no profile
+    float similarity;         // the profile's, or the best seen
+    uint16_t frames, ms;
+} face_id_look_t;
+#define FACE_ID_LOOK_FACES 1u     // run the face detector
+#define FACE_ID_LOOK_IDENTIFY 2u  // and match faces against the profiles (implies faces)
+bool face_id_look_start(uint32_t duration_ms, unsigned what, void (*done)(const face_id_look_t *look, void *user),
+                        void *user);
+// Ends a look in progress (its done hears FACE_ID_CANCELLED) and gives the
+// camera's memory back: the AI key does, before Swifty's speech connects.
+void face_id_look_cancel(void);
+// The share of the view a look counts as motion: MOTION_DEFAULT, or less to
+// notice smaller things.
+#define FACE_ID_MOTION_DEFAULT 0.03f
 #ifdef __cplusplus
 }
 #endif

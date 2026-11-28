@@ -37,6 +37,7 @@ All of these are rendered from the desktop preview's demo data (`host/media.py`)
 | **Webcam** | The board as a USB webcam with its microphone (UVC MJPEG 1280 × 720 or 640 × 480, and a UAC2 48 kHz mic; on a Mac, [MosaicoCam](https://github.com/gkostadinov/mosaico-cam) adds filters, upscaling and voice clean-up). |
 | **Interaction** | The Interaction module: its buttons, PIR motion, light sensor, six LEDs and an IR remote for the TV. |
 | **Calculator** | A four-function calculator. |
+| **Shortcuts** | The shortcuts' editor (see [Shortcuts](#shortcuts)): every shortcut, its steps, starts and last run, and new ones in a few taps. |
 | **VPN** | A WireGuard client: while it is on, all of the board's internet traffic, DNS included, goes through your WireGuard server. A big switch, the connection's state in plain words, its address, last handshake and traffic, and connect at start-up. |
 | **Games** | Six retro 3D games drawn in software on one small engine, each with a title screen where it plays itself and a best score: **Ember Crypt**, a lantern-lit crawl through ray-cast crypts (gather the shards, keep the ember fed, flare the wisps away); **Starbore**, a flat-shaded neon tunnel flyer (thread the gates, sweep up orbs, pulse a gate away); **Skyglide**, a glider over voxel hills at golden hour (thread the hoops, keep your lift up, dodge the spires, crosswinds and downdrafts of each new stage); **Jellystorm**, a wave shooter against swarms of glowing space jellies (pearls for bigger guns, a pulse bomb, a mother jelly every fourth wave); **Lunar Flip**, a moonbase pinball table (bumpers, slingshots, lanes that raise the multiplier, drop targets, a ball save, nudge and tilt); **Ridge Rally**, a gravel stage through autumn pines against a clock that tightens at every checkpoint (rivals to pass, puddles, rocks and logs, a car that can be wrecked, a boost). About 30 frames a second on the board. Played by touch, or by tilting the board (accelerometer; levelled to however it is held during a short countdown, with a Flip switch for up and down), turning it to look around (gyroscope) and shaking it for each game's action; the Interaction module's buttons and lights join in when it is fitted. Short retro sound effects at Glimdock's sound volume. |
 | **Settings** | Profiles (who uses the board and what each may do), Wi-Fi (scan, join with a password, hidden networks, forget), weather (a place or the network's location, °C or °F), brightness, the home screen's hidden apps, the always-on display, haptics, auto-rotate, the panel's corner radius, time zone, camera options and Web settings (servers and keys from a browser). |
@@ -110,22 +111,32 @@ Small programs on the home screen, like Shortcuts on a phone: "All lights off",
 "Evening", or your own. A shortcut is a name, an icon, a colour, its steps and
 what starts it.
 
-- **Steps**: Swifty Home commands (lights, brightness, colour, scenes, switches,
-  the air conditioning, the TV, the speaker, feeding the pet), a **TV remote**
-  key from the Interaction module's infrared LED, the Interaction module's
-  **lights**, the **screen's brightness**, **open an app**, the
-  **flashlight**, **wait**, **show a message**, **run another shortcut** and
-  **stop**.
+- **Steps**: Swifty Home commands (lights, brightness, colour or white, scenes,
+  switches, the air conditioning, the TV, the speaker, feeding the pet), a
+  **TV remote** key from the Interaction module's infrared LED, the Interaction
+  module's **lights**, the **screen's brightness**, **open an app**, the
+  **flashlight**, the **VPN** on, off or the other way (waiting until it
+  connects), **take photos**, **ask Swifty** a question (about a photo it takes
+  first, if you like) and show the answer, **wait**, **show a message**, **run
+  another shortcut** and **stop**.
 - **Logic**: **if / else if / otherwise** on the time, the day, a device's state
   or temperature, motion or a button on the Interaction module, the light
-  level, the Wi-Fi, the VPN, the battery or a variable (with and, or, not);
-  **repeat** a number of times or while something holds; **variables** to count
-  with.
+  level, the Wi-Fi, the VPN, the battery, a variable, or **what the camera
+  sees** (with and, or, not); **repeat** a number of times or while something
+  holds; **variables** to count with.
 - **Starts**: a tap on its tile, a time on chosen days, every few minutes within
   hours you choose, sunrise or sunset (for a location set in Web settings), the
-  board starting, motion or a button on the Interaction module, or a Swifty
-  Home device turning on, off or past a temperature. A switch turns a
-  shortcut's automatic starts off.
+  board starting, motion or a button on the Interaction module, a Swifty Home
+  device turning on, off or past a temperature, or **the camera seeing
+  something**. A switch turns a shortcut's automatic starts off.
+- **The camera** (the camera module) can look for movement, anyone, someone it
+  knows (a profile with a face), someone it doesn't know, one particular person,
+  or a thing you describe in words ("a parcel at the door", "the cat on the
+  sofa"). As a start, it looks for a second or two every few seconds (you choose
+  how often, and how long before it may start the shortcut again); frames and
+  faces never leave the board. For a thing, it waits for movement, then Swifty
+  looks at a photo (deleted afterwards) and says yes or no; that photo goes to
+  your model server, nothing else does. A sign-in by face always comes first.
 
 A tap runs it: the tile shows a spinner, then a tick or a cross, and a toast
 says how it went or which step failed. Steps the hub asks to confirm (the TV's
@@ -137,9 +148,11 @@ Make and change them three ways:
 
 - **Web settings**: a block editor with nested ifs and repeats, triggers, and a
   dry-run **Test** that shows each step's log before you save.
-- **On the board**: the shortcuts sheet lists them, shows a shortcut's steps,
-  starts and last run in words, runs, tests and switches them, and makes the
-  common ones in two taps.
+- **On the board**: the **Shortcuts** app on the home screen lists them, shows a
+  shortcut's steps, starts and last run in words, runs, tests and switches
+  them, and makes the common ones in two taps: lights and scenes, or under
+  **More** the VPN on or off, a photo, a photo and a chime when someone is at
+  the camera, a stranger alert, and "What do you see?".
 - **Swifty**: "turn off the hall lights at 11 on weeknights" (its tools write,
   check, test, run and delete them). A shortcut that would start by itself asks
   you to allow it on the board first.
@@ -285,7 +298,8 @@ restart.
 
 The board only talks to the servers you configure: your Glimdock collector,
 Swifty Home hub, model and speech servers, Tavily, SMB shares and your WireGuard
-server. One exception:
+server (and, for a camera shortcut looking for a thing, the photo it asks your
+model server about). One exception:
 with the time zone set to **Automatic**, it asks `ipapi.co` for the time zone of
 its public IP address once Wi-Fi is up (and twice a day after that). Pick a time
 zone in Settings to turn that off.

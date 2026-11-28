@@ -11,6 +11,7 @@
 #include <math.h>
 #include <stdio.h>
 
+#include <algorithm>
 #include <random>
 #include <vector>
 
@@ -293,6 +294,48 @@ void test_tuning()
     t.agree = 0;
     CHECK(!face::tuning_valid(t));
 }
+
+// A synthetic scene (a gradient with a few shapes): exposure shifts and sensor
+// noise stay under the motion threshold; a person-sized shape walking in does not.
+void test_motion()
+{
+    constexpr int S = 240;
+    std::vector<uint8_t> scene(size_t(S) * S * 3), moved;
+    for (int y = 0; y < S; ++y)
+        for (int x = 0; x < S; ++x) {
+            uint8_t *p = &scene[(size_t(y) * S + x) * 3];
+            const int v = 40 + (x + y) / 4 + ((x / 60 + y / 80) % 2 ? 30 : 0);
+            p[0] = p[1] = p[2] = uint8_t(v);
+        }
+    auto thumb = [](const std::vector<uint8_t> &f) {
+        face::Thumb t;
+        face::thumb_from_bgr(f.data(), S, t);
+        return t;
+    };
+    const face::Thumb base = thumb(scene);
+    CHECK(base.valid);
+    CHECK(face::motion_level(base, base) == 0.0f);
+    // Exposure up by 25 levels everywhere, and noise of +-6.
+    std::uniform_int_distribution<int> noise(-6, 6);
+    moved = scene;
+    for (uint8_t &c : moved) {
+        c = uint8_t(std::min(255, c + 25 + noise(rng)));
+    }
+    CHECK(face::motion_level(thumb(moved), base) < 0.01f);
+    // A dark 50 x 120 figure: about a tenth of the view.
+    moved = scene;
+    for (int y = 100; y < 220; ++y)
+        for (int x = 90; x < 140; ++x) {
+            uint8_t *p = &moved[(size_t(y) * S + x) * 3];
+            p[0] = p[1] = p[2] = 10;
+        }
+    const float level = face::motion_level(thumb(moved), base);
+    CHECK(level > 0.05f && level < 0.2f);
+    face::Thumb none;
+    CHECK(face::motion_level(none, base) == 0.0f);
+    face::thumb_from_bgr(scene.data(), 250, none);  // not a multiple of the side
+    CHECK(!none.valid);
+}
 }  // namespace
 
 int main()
@@ -304,6 +347,7 @@ int main()
     test_nose_pose();
     test_liveness();
     test_tuning();
+    test_motion();
     if (failures) {
         printf("%d check(s) failed\n", failures);
         return 1;

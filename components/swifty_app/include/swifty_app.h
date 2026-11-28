@@ -80,6 +80,12 @@ void swifty_app_set_policy(const swifty_policy_t *policy);
 // A new conversation, as the + button: the chat and what the model was told
 // go (another person signed in). Stops a reply under way. LVGL task.
 void swifty_app_new_conversation(void);
+// One question to Swifty's model outside the chat (a shortcut's "ask" step
+// and its "sees" check), with a photo if jpeg is set: no tools, no history,
+// a short plain answer. Blocks (up to timeout_ms, 0: a minute): any task but
+// the LVGL task. False: answer holds why it failed instead.
+bool swifty_app_ask(const char *question, const uint8_t *jpeg, size_t jpeg_size, char *answer, size_t capacity,
+                    uint32_t timeout_ms);
 
 #ifdef __cplusplus
 }

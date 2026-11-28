@@ -722,6 +722,9 @@ void tile(lv_obj_t *root, float x, float y, float w, float h, bool lights)
         }
         G.drag.erase(key);
         dirty();
+        if (refused_read_only()) {
+            return;  // nothing leaned: the tile shows the hub's state again at once
+        }
         if (lights) {
             JsonObjectConst here = picked_room();
             for (const Item &b : room_bulbs(here)) {
@@ -1081,6 +1084,14 @@ struct Hue {
     int hue;
 };
 const Hue HUES[] = {{"Warm", 34}, {"Cool", 210}, {"Red", 0}, {"Orange", 28}, {"Yellow", 52}, {"Green", 120}, {"Blue", 225}, {"Purple", 270}, {"Pink", 320}};
+// White, where the hub can (light.white): the hue a white light reports back
+// (the hub's white_hue: warm 34, neutral 40, cool 210) marks the chip chosen.
+struct White {
+    const char *name;
+    int kelvin, hue;
+    uint32_t col;
+};
+const White WHITES[] = {{"Warm white", 2700, 34, 0xFFD9A0}, {"White", 4000, 40, 0xF6F3EC}, {"Cool white", 6500, 210, 0xD6E8FF}};
 
 // The hub's scenes as a row of pills: on All, the house's (Focus too, which
 // Home's bar leaves out); in a room, the scenes saved for it (room.scene).
@@ -1143,7 +1154,10 @@ void lights_page()
     y = scene_pills(sc, y, room);
     for (const Item &b : bulbs) {
         const float w = VIEW - 2 * PAD;
-        lv_obj_t *cardo = card(sc, PAD, y, w, b.color ? 128 : 96);
+        // The colour row by what the light can do (the catalog), not by whether it is in colour now.
+        const bool hues = hub.can("light.hue", b.target), whites = hub.can("light.white", b.target);
+        const bool palette = hues || whites;
+        lv_obj_t *cardo = card(sc, PAD, y, w, palette ? 128 : 96);
         text(cardo, b.name, 14, 10, w - 80, c.text, 12, semi());
         text(cardo, b.known ? (b.on ? std::to_string(b.bri) + "%" : "Off") : "Not reporting", 14, 28, w - 80, c.text2, 10);
         const std::string lower = lowered(b.name);
@@ -1196,26 +1210,58 @@ void lights_page()
                 act(cmd::light_power(target, false), name, lower);
             }
         });
-        if (b.color && hub.can("light.hue", target)) {
-            const float cw = (bw - 8 * 4) / 9;
-            for (int i = 0; i < 9; ++i) {
-                const Hue h = HUES[i];
-                const uint32_t col = !strcmp(h.name, "Warm") ? hsl(34, 80, 70) : !strcmp(h.name, "Cool") ? hsl(210, 60, 80) : hsl(h.hue, 80, 60);
+        if (palette) {
+            // Whites first (when the hub has them: they replace the warm and
+            // cool tints, which were colours), then the colours.
+            struct Chip {
+                int hue, kelvin;  // kelvin 0: a colour
+                uint32_t col;
+            };
+            std::vector<Chip> chips;
+            if (whites) {
+                for (const White &wh : WHITES) {
+                    chips.push_back({wh.hue, wh.kelvin, wh.col});
+                }
+            }
+            if (hues) {
+                for (const Hue &h : HUES) {
+                    const bool tint = !strcmp(h.name, "Warm") || !strcmp(h.name, "Cool");
+                    if (!(whites && tint)) {
+                        chips.push_back({h.hue, 0, !strcmp(h.name, "Warm") ? hsl(34, 80, 70) : !strcmp(h.name, "Cool") ? hsl(210, 60, 80) : hsl(h.hue, 80, 60)});
+                    }
+                }
+            }
+            const int n = int(chips.size());
+            const float cw = (bw - (n - 1) * 4) / n;
+            for (int i = 0; i < n; ++i) {
+                const Chip ch = chips[i];
                 BoxOpts chip_o;
-                chip_o.bg = col;
+                chip_o.bg = ch.col;
                 chip_o.bw = 0;
                 chip_o.radius = 13;
                 lv_obj_t *chip = pressable(box(cardo, 14 + i * (cw + 4), 90, cw, 26, chip_o));
-                if (b.on && abs(b.hue - h.hue) < 3) {
+                // Chosen: a white while the light is white, a colour while it is in colour.
+                if (b.on && (ch.kelvin ? !b.color || !whites : b.color || !whites) && abs(b.hue - ch.hue) < 3) {
                     lv_obj_set_style_outline_width(chip, 2, 0);
                     lv_obj_set_style_outline_pad(chip, 2, 0);
                     lv_obj_set_style_outline_color(chip, lv_color_hex(c.text), 0);
                 }
-                const int hue = h.hue;
-                click(chip, [ = ] { lean(target, "hue", hue); act(cmd::light_hue(target, hue), name, lower); });
+                if (ch.kelvin) {
+                    click(chip, [ = ] {
+                        lean(target, "color", 0);
+                        lean(target, "hue", ch.hue);
+                        act(cmd::light_white(target, ch.kelvin), name, lower);
+                    });
+                } else {
+                    click(chip, [ = ] {
+                        lean(target, "color", 1);
+                        lean(target, "hue", ch.hue);
+                        act(cmd::light_hue(target, ch.hue), name, lower);
+                    });
+                }
             }
         }
-        y += b.color ? 136 : 104;
+        y += palette ? 136 : 104;
     }
     if (bulbs.empty()) {
         text(sc, "No lights here yet.", PAD, y, 280, c.text2, 11);
@@ -2475,6 +2521,33 @@ bool plan_command(const std::string &verb, const std::string &target, const std:
         return fail("No room or light called \"" + target + "\".");
     }
     if (verb == "color") {
+        // White first ("warm white" also names warm): light.white where the hub has it.
+        static const struct {
+            const char *name;
+            int kelvin;
+        } WHITE_NAMES[] = {{"warm white", 2700}, {"cool white", 6500}, {"daylight", 6500}, {"neutral", 4000},
+            {"natural", 4000}, {"white", 4000}
+        };
+        int kelvin = 0;
+        const std::string want = lower(value);
+        for (const auto &n : WHITE_NAMES)
+            if (!kelvin && want.find(n.name) != std::string::npos) {
+                kelvin = n.kelvin;
+            }
+        if (kelvin) {
+            for (const Item &b : d.bulbs)
+                if ((bulb && &b == bulb) || (!bulb && !room.isNull() && room_of(b.target) == room) || (!bulb && room.isNull() && all))
+                    if (hub.can("light.white", b.target)) {
+                        plan.acts.push_back(planned(cmd::light_white(b.target, kelvin), b.name, "light"));
+                    }
+            if (plan.acts.empty()) {
+                return fail(hub.can("light.white") ? "No light that can be white matches \"" + target + "\"."
+                            : "This Swifty Home can't set lights to white yet (it needs an update).");
+            }
+            plan.resolved = bulb ? bulb->target : !room.isNull() ? std::string(room["id"] | "") : std::string("all");
+            plan.what = std::to_string(plan.acts.size()) + " light(s) to " + value;
+            return true;
+        }
         static const struct {
             const char *name;
             int hue;
@@ -2490,11 +2563,11 @@ bool plan_command(const std::string &verb, const std::string &target, const std:
             hue = number % 360;
         }
         if (hue < 0) {
-            return fail("Name a colour (warm, cool, red, orange, yellow, green, blue, purple, pink) or a hue.");
+            return fail("Name a colour (white, warm white, cool white, warm, cool, red, orange, yellow, green, blue, purple, pink) or a hue.");
         }
         for (const Item &b : d.bulbs)
             if ((bulb && &b == bulb) || (!bulb && !room.isNull() && room_of(b.target) == room) || (!bulb && room.isNull() && all))
-                if (b.color) {
+                if (hub.can("light.hue", b.target)) {  // can do colour (a white light is not in colour now)
                     plan.acts.push_back(planned(cmd::light_hue(b.target, hue), b.name, "light"));
                 }
         if (plan.acts.empty()) {
@@ -2992,7 +3065,9 @@ std::string home_app_states_json()
                 o["on"] = st["on"].as<bool>();
             }
             // The first temperature it reports: indoor (air conditioners), then a sensor's.
-            for (const char *key : {"indoor", "temperature", "temp", "current_temperature"}) {
+            for (const char *key : {
+                        "indoor", "temperature", "temp", "current_temperature"
+                    }) {
                 if (st[key].is<float>() || st[key].is<long>()) {
                     o["temp"] = st[key].as<float>();
                     break;

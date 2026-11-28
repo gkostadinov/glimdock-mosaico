@@ -20,8 +20,8 @@ const char *const IR_KEYS[14] = {"power", "volume_up", "volume_down", "mute", "i
                                  "right", "back", "home", "channel_up", "channel_down"
                                 };
 const char *const BOARD_MODES[5] = {"off", "react", "rainbow", "night", "colour"};
-const char *const APPS[11] = {"launcher", "glimdock", "home", "camera", "swifty", "files", "tools", "gallery",
-                              "webcam", "interaction", "calculator"
+const char *const APPS[12] = {"launcher", "glimdock", "home", "camera", "swifty", "files", "tools", "gallery",
+                              "webcam", "interaction", "calculator", "shortcuts"
                              };
 const char *const TOOLS[3] = {"torch", "level", "compass"};
 const char *const ICONS[24] = {"bulb", "power", "house", "rooms", "tv", "speaker", "play", "pause", "snow", "bell",
@@ -30,19 +30,20 @@ const char *const ICONS[24] = {"bulb", "power", "house", "rooms", "tv", "speaker
                               };
 const char *const ACCENTS[4] = {"violet", "cyan", "amber", "green"};
 const char *const DAY_NAMES[7] = {"sun", "mon", "tue", "wed", "thu", "fri", "sat"};
+const char *const CAMERA_SEES[6] = {"motion", "face", "known", "stranger", "person", "thing"};
 
 namespace {
 // The JSON names of the kinds, in their enums' order.
-const char *const DO_NAMES[] = {"home", "ir", "board_lights", "brightness", "open", "flashlight",
+const char *const DO_NAMES[] = {"home", "ir", "board_lights", "brightness", "open", "flashlight", "vpn", "photo", "ask",
                                 "wait", "if", "repeat", "set", "add", "message", "run", "stop"
                                };
 const char *const CHECK_NAMES[] = {"and", "or", "not", "time", "day", "home", "motion", "button", "light",
-                                   "wifi", "vpn", "battery", "charging", "var"
+                                   "wifi", "vpn", "battery", "charging", "var", "camera"
                                   };
-const char *const ON_NAMES[] = {"tile", "time", "every", "boot", "motion", "button", "home", "sun"};
+const char *const ON_NAMES[] = {"tile", "time", "every", "boot", "motion", "button", "home", "sun", "camera"};
 const char *const BUTTONS[] = {"left", "right", "any"};
 const char *const SOURCE_NAMES[] = {"tile", "editor", "swifty", "web", "rpc", "test", "time", "every", "boot",
-                                    "motion", "button", "home", "sun"
+                                    "motion", "button", "home", "sun", "camera"
                                    };
 
 template <size_t N> std::string joined(const char *const(&names)[N], size_t from = 0, size_t to = N)
@@ -219,6 +220,80 @@ void compare_json(Cmp cmp, float num, JsonObject o)
     }
 }
 
+// ---- the camera (a trigger's or a check's target) ------------------------------------------
+// sees: motion, face, known or stranger (or a word for one), anything else a
+// thing; or person (a profile's name) or thing (in words) on their own.
+bool parse_camera(JsonObjectConst o, std::string &name, std::string &text, std::string &error)
+{
+    name.clear();
+    text.clear();
+    const std::string person = trimmed(o["person"] | "", MAX_NAME);
+    const std::string thing = trimmed(o["thing"] | "", MAX_QUESTION);
+    const std::string said = trimmed(o["sees"] | "", MAX_QUESTION);
+    if (!person.empty()) {
+        name = "person", text = person;
+        return true;
+    }
+    if (!thing.empty()) {
+        name = "thing", text = thing;
+        return true;
+    }
+    static const struct {
+        const char *word, *kind;
+    } WORDS[] = {
+        {"motion", "motion"}, {"movement", "motion"}, {"moving", "motion"}, {"anything", "motion"},
+        {"face", "face"}, {"a face", "face"}, {"faces", "face"}, {"someone", "face"}, {"somebody", "face"},
+        {"anyone", "face"}, {"anybody", "face"}, {"person", "face"}, {"a person", "face"}, {"people", "face"},
+        {"known", "known"}, {"known face", "known"}, {"someone known", "known"}, {"family", "known"},
+        {"stranger", "stranger"}, {"a stranger", "stranger"}, {"unknown", "stranger"},
+        {"unknown face", "stranger"}, {"someone unknown", "stranger"},
+    };
+    const std::string sees = lower(said);
+    for (const auto &w : WORDS)
+        if (sees == w.word) {
+            name = w.kind;
+            return true;
+        }
+    if (sees.empty() || sees == "thing") {
+        error = "camera needs sees (motion, face, known or stranger), person (a profile's name) or thing "
+                "(what to look for, in words)";
+        return false;
+    }
+    name = "thing", text = said;  // "a parcel by the door": Swifty looks
+    return true;
+}
+
+void camera_json(const std::string &name, const std::string &text, JsonObject o)
+{
+    if (name == "person") {
+        o["person"] = text;
+    } else if (name == "thing") {
+        o["thing"] = text;
+    } else {
+        o["sees"] = name;
+    }
+}
+
+std::string camera_words(const std::string &name, const std::string &text)
+{
+    if (name == "motion") {
+        return "movement";
+    }
+    if (name == "face") {
+        return "someone";
+    }
+    if (name == "known") {
+        return "someone it knows";
+    }
+    if (name == "stranger") {
+        return "someone it doesn't know";
+    }
+    if (name == "person") {
+        return text;
+    }
+    return "\xE2\x80\x9C" + text + "\xE2\x80\x9D";
+}
+
 // ---- actions (format 1's steps) ----------------------------------------------------------
 bool parse_action(JsonObjectConst o, Do kind, Action &a, std::string &error)
 {
@@ -301,6 +376,40 @@ bool parse_action(JsonObjectConst o, Do kind, Action &a, std::string &error)
         }
         a.n = o["on"].as<bool>() ? 1 : 0;
         return true;
+    case Do::Vpn: {
+        JsonVariantConst on = o["on"].isNull() ? o["state"] : o["on"];
+        if (on.is<bool>()) {
+            a.n = on.as<bool>() ? 1 : 0;
+        } else {
+            const std::string w = lower(on | "");
+            a.n = w == "on" ? 1 : w == "off" ? 0 : w == "toggle" ? 2 : -1;
+        }
+        if (a.n < 0) {
+            error = "vpn needs on: true, false or \"toggle\"";
+            return false;
+        }
+        if (o["wait"].is<bool>() && !o["wait"].as<bool>()) {
+            a.verb = "nowait";
+        }
+        return true;
+    }
+    case Do::Photo:
+        a.n = o["count"] | 1;
+        if (a.n < 1 || a.n > 5) {
+            error = "photo count: 1 to 5";
+            return false;
+        }
+        return true;
+    case Do::Ask:
+        a.value = trimmed(o["question"] | (o["text"] | ""), MAX_QUESTION);
+        if (a.value.empty()) {
+            error = "ask needs question (what to ask Swifty)";
+            return false;
+        }
+        if (o["photo"] | false) {
+            a.verb = "photo";
+        }
+        return true;
     default:
         return false;
     }
@@ -340,6 +449,27 @@ void action_json(const Action &a, JsonObject o)
     case Do::Flashlight:
         o["on"] = a.n != 0;
         break;
+    case Do::Vpn:
+        if (a.n == 2) {
+            o["on"] = "toggle";
+        } else {
+            o["on"] = a.n != 0;
+        }
+        if (a.verb == "nowait") {
+            o["wait"] = false;
+        }
+        break;
+    case Do::Photo:
+        if (a.n > 1) {
+            o["count"] = a.n;
+        }
+        break;
+    case Do::Ask:
+        o["question"] = a.value;
+        if (a.verb == "photo") {
+            o["photo"] = true;
+        }
+        break;
     default:
         break;
     }
@@ -362,7 +492,9 @@ bool parse_cond(JsonVariantConst v, Cond &c, int depth, size_t &count, std::stri
         return false;
     }
     JsonObjectConst o = v.as<JsonObjectConst>();
-    for (const char *logic : {"and", "or", "all", "any"}) {
+    for (const char *logic : {
+                "and", "or", "all", "any"
+            }) {
         if (!o[logic].isNull()) {
             c.kind = !strcmp(logic, "or") || !strcmp(logic, "any") ? Check::Or : Check::And;
             JsonArrayConst kids = o[logic].as<JsonArrayConst>();
@@ -449,6 +581,8 @@ bool parse_cond(JsonVariantConst v, Cond &c, int depth, size_t &count, std::stri
             return false;
         }
         return true;
+    case Check::Camera:
+        return parse_camera(o, c.name, c.text, error);
     default:
         return true;  // wifi, vpn, charging: nothing more
     }
@@ -727,6 +861,21 @@ bool parse_trigger(JsonObjectConst o, Trigger &t, std::string &error)
         }
         return parse_days(o["days"], t.days, error);
     }
+    case On::Camera:
+        if (!parse_camera(o, t.name, t.text, error)) {
+            return false;
+        }
+        t.n = o["cooldown"] | 60;
+        if (t.n < 10 || t.n > 24 * 3600) {
+            error = "camera cooldown: seconds, 10 to 86400";
+            return false;
+        }
+        t.at = o["every"] | CAMERA_LOOK_S;
+        if (t.at < 2 || t.at > 600) {
+            error = "camera every: seconds between looks, 2 to 600";
+            return false;
+        }
+        return true;
     default:
         return true;
     }
@@ -839,7 +988,7 @@ bool parse_shortcut(JsonObjectConst o, Shortcut &sc, std::string &error)
     // An icon and a colour that suit the first action, when none is given.
     const Action *first = nullptr;
     each_node(sc.steps, [&](const Node & n) {
-        if (!first && n.kind <= Do::Flashlight) {
+        if (!first && is_action(n.kind)) {
             first = &n.act;
         }
     });
@@ -854,6 +1003,12 @@ bool parse_shortcut(JsonObjectConst o, Shortcut &sc, std::string &error)
             sc.accent = off ? 0 : v.rfind("tv", 0) == 0 ? 1 : 2;
         } else if (first->kind == Do::Ir) {
             sc.icon = "tv", sc.accent = 1;
+        } else if (first->kind == Do::Photo) {
+            sc.icon = "camera", sc.accent = 2;
+        } else if (first->kind == Do::Vpn) {
+            sc.icon = "lock", sc.accent = 0;
+        } else if (first->kind == Do::Ask) {
+            sc.icon = "mic", sc.accent = 1;
         }
     }
     const std::string icon = o["icon"] | "";
@@ -924,6 +1079,9 @@ void cond_json(const Cond &c, JsonObject o)
     case Check::Battery:
         compare_json(c.cmp, c.num, o);
         break;
+    case Check::Camera:
+        camera_json(c.name, c.text, o);
+        break;
     default:
         break;
     }
@@ -933,7 +1091,7 @@ void steps_json(const std::vector<Node> &steps, JsonArray a)
 {
     for (const Node &n : steps) {
         JsonObject o = a.add<JsonObject>();
-        if (n.kind <= Do::Flashlight) {
+        if (is_action(n.kind)) {
             action_json(n.act, o);
             continue;
         }
@@ -1033,6 +1191,13 @@ void trigger_json(const Trigger &t, JsonObject o)
             o["offset"] = t.n;
         }
         days_json(t.days, o);
+        break;
+    case On::Camera:
+        camera_json(t.name, t.text, o);
+        o["cooldown"] = t.n;
+        if (t.at != CAMERA_LOOK_S) {
+            o["every"] = t.at;
+        }
         break;
     default:
         break;
@@ -1152,6 +1317,13 @@ std::string action_text(const Action &a)
         return "Open " + a.verb + (a.value.empty() ? "" : " " + a.value);
     case Do::Flashlight:
         return a.n ? "Flashlight on" : "Flashlight off";
+    case Do::Vpn:
+        return a.n == 2 ? "VPN on or off" : a.n ? "VPN on" : "VPN off";
+    case Do::Photo:
+        return a.n > 1 ? "Take " + std::to_string(a.n) + " photos" : "Take a photo";
+    case Do::Ask:
+        return std::string(a.verb == "photo" ? "Take a photo and ask Swifty \xE2\x80\x9C" : "Ask Swifty \xE2\x80\x9C") + a.value +
+               "\xE2\x80\x9D";
     default:
         return "";
     }
@@ -1204,6 +1376,8 @@ std::string cond_text(const Cond &c)
         return "the board is charging";
     case Check::Var:
         return c.name + (c.cmp == Cmp::Equals ? " = " : c.cmp == Cmp::Above ? " > " : " < ") + number_text(c.num);
+    case Check::Camera:
+        return "the camera sees " + camera_words(c.name, c.text);
     }
     return "";
 }
@@ -1243,6 +1417,9 @@ std::string trigger_text(const Trigger &t)
         }
         return out + (t.days == 0x7F ? "" : " " + days_text(t.days));
     }
+    case On::Camera:
+        return "When the camera sees " + camera_words(t.name, t.text) + " (at most every " +
+               (t.n >= 60 && t.n % 60 == 0 ? std::to_string(t.n / 60) + " min)" : std::to_string(t.n) + " s)");
     }
     return "";
 }
@@ -1317,7 +1494,7 @@ std::string summary_text(const Shortcut &sc, ActionWords action)
         ++count;
     });
     std::string what;
-    if (count == 1 && sc.steps.front().kind <= Do::Flashlight) {
+    if (count == 1 && is_action(sc.steps.front().kind)) {
         what = action ? action(sc.steps.front().act) : action_text(sc.steps.front().act);
     } else {
         what = std::to_string(count) + " steps";

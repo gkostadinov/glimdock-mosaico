@@ -5,7 +5,8 @@
 // Triggers ("on"), any of: tile (a tile on the home screen to tap), time
 // {at "07:00", days}, every {minutes, from, to, days}, boot {delay s},
 // motion {cooldown s} and button {button left|right|any} on the Interaction
-// board, home {device, to on|off|any, or above/below a temperature}, sun
+// board, home {device, to on|off|any, or above/below a temperature}, camera
+// {sees|person|thing, cooldown s, every s}, sun
 // {event sunrise|sunset, offset min, days; needs the location set in Web
 // settings}. days: ["mon","fri"], "weekdays" or "weekend" (absent: every day).
 // Off, nothing but a tap (or Swifty, or the editor) starts it. Schedules
@@ -21,6 +22,9 @@
 //   brightness   percent: the screen's light
 //   open         app (and tool, for Tools)
 //   flashlight   on: the camera module's light
+//   vpn          on true|false|"toggle", wait (default true: until connected, 20 s at most)
+//   photo        count 1-5: photos into the Gallery (and the NAS, when set up)
+//   ask          question, photo: asks Swifty (about a photo just taken) and shows the answer
 //   wait         seconds (or minutes), up to an hour
 //   if           if COND, then [...], elif [{if, then}], else [...]
 //   repeat       times N (up to 100) or while COND (max rounds, up to 100), steps [...]
@@ -31,7 +35,8 @@
 // COND ("check"): time {from, to}, day {days}, home {device, is on|off, or
 // above/below}, motion {within s}, button {button}, light {above/below %},
 // wifi, vpn, battery {above/below %}, charging, var {var, equals/above/
-// below}; or {"and": [...]}, {"or": [...]}, {"not": {...}}.
+// below}, camera {sees|person|thing} (a fresh look; see below); or {"and":
+// [...]}, {"or": [...]}, {"not": {...}}.
 //
 // Limits: 24 shortcuts, 48 steps each in all, ifs and repeats four deep; a
 // run stops after 500 steps, 1000 loop rounds or two hours, and runs other
@@ -45,6 +50,14 @@
 // saved on the LVGL task. Made and changed in Web settings, on the board (the
 // editor), by Swifty (add_shortcut and its other tools; automatic triggers
 // need a tap on the board to allow them) and over ESP-Iris (RPC 55).
+//
+// The camera (a trigger and a check), on the camera module: sees motion,
+// face (anyone), known (an enrolled profile's face), stranger (a face matching
+// none), person "<profile name>" or thing "<in words>". The trigger looks for
+// a second or two every few seconds ("every", 5 by default) while a shortcut
+// with it is on; a thing is noticed as motion first, then Swifty looks at a
+// photo (deleted afterwards) and decides. Frames and faces stay on the board;
+// only a thing's photo goes to Swifty's model server.
 #pragma once
 
 #include <stddef.h>
@@ -58,11 +71,17 @@ struct ShortcutHooks {
     void (*brightness)(int percent);                      // the screen, saved (LVGL task)
     bool (*flashlight)(bool on);                          // false: no camera module (LVGL task)
     int (*battery)(bool *charging);                       // percent, -1 unknown (LVGL task; optional)
+    void (*camera_ready)();                               // the camera app started, for photos (LVGL task)
+    bool (*camera_quiet)();                               // the screen needs the memory a look takes (LVGL task; optional)
 };
 
 // Loads them, gives Swifty its tools, registers RPC 55 and starts the save,
 // tile and trigger timer (LVGL task, display lock held).
 void shortcuts_start(const ShortcutHooks &hooks);
+// Whether a shortcut with a camera trigger is on, so the camera looks every
+// few seconds: the shell then lets Swifty's speech connection go, as on the
+// camera's screens (both need the same internal memory). Any task.
+bool shortcuts_camera_watching();
 // Runs one, as a tap on its tile (any task). dry_run: Swifty Home is asked
 // nothing, the Interaction board sends nothing and waits are skipped; each
 // step is logged. False: no such shortcut, it is running, or too many runs wait.

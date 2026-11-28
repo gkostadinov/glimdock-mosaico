@@ -440,7 +440,8 @@ const ACCENT_COLOURS = { violet: "#8c73ff", cyan: "#6fe3f7", amber: "#f7ce7e", g
 const STEP_KINDS = [["home", "Swifty Home"], ["wait", "Wait"], ["message", "Show a message"], ["if", "If … then"],
   ["repeat", "Repeat"], ["set", "Set a variable"], ["add", "Add to a variable"], ["run", "Run another shortcut"],
   ["stop", "Stop"], ["ir", "TV remote (infrared)"], ["board_lights", "Interaction board lights"],
-  ["brightness", "Screen brightness"], ["open", "Open an app"], ["flashlight", "Flashlight"]];
+  ["brightness", "Screen brightness"], ["open", "Open an app"], ["flashlight", "Flashlight"], ["vpn", "VPN on or off"],
+  ["photo", "Take a photo"], ["ask", "Ask Swifty (with a photo)"]];
 const BLOCK_KINDS = ["if", "repeat"];
 const VERBS = { lights_on: "Lights on", lights_off: "Lights off", lights_toggle: "Lights on or off", brightness: "Brightness",
   color: "Colour", scene: "Scene", plug_on: "Plug on", plug_off: "Plug off", plug_toggle: "Plug on or off", tv_on: "TV on",
@@ -455,11 +456,38 @@ function verbPairs() {
 }
 const CHECKS = [["time", "Time is between"], ["day", "Day is"], ["home", "Home device"], ["motion", "Motion (Interaction)"],
   ["button", "Button held (Interaction)"], ["light", "Light level (Interaction)"], ["wifi", "On Wi-Fi"], ["vpn", "VPN is up"],
-  ["battery", "Battery"], ["charging", "Charging"], ["var", "Variable"], ["and", "All of these"], ["or", "Any of these"],
-  ["not", "Not"]];
+  ["battery", "Battery"], ["charging", "Charging"], ["var", "Variable"], ["camera", "The camera sees"],
+  ["and", "All of these"], ["or", "Any of these"], ["not", "Not"]];
 const TRIGGERS = [["tile", "Tap its tile on the home screen"], ["time", "At a time"], ["every", "Every few minutes"],
   ["boot", "At start-up"], ["motion", "Motion (Interaction)"], ["button", "A button (Interaction)"],
-  ["home", "A Home device changes"], ["sun", "Sunrise or sunset"]];
+  ["home", "A Home device changes"], ["sun", "Sunrise or sunset"], ["camera", "The camera sees …"]];
+// What the camera looks for, in a trigger or a check: sees (motion, face, known,
+// stranger), person (an enrolled profile) or thing (in words: Swifty looks at a photo).
+const CAMERA_TARGETS = [["motion", "Movement"], ["face", "Someone (any face)"], ["known", "Someone it knows"],
+  ["stranger", "Someone it doesn't know"], ["person", "A particular person"], ["thing", "A thing (Swifty looks at a photo)"]];
+function cameraKind(o) { return o.person !== undefined ? "person" : o.thing !== undefined ? "thing" : o.sees || "motion"; }
+function cameraWords(o) {
+  const k = cameraKind(o);
+  return k === "motion" ? "movement" : k === "face" ? "someone" : k === "known" ? "someone it knows" :
+    k === "stranger" ? "someone it doesn't know" : k === "person" ? o.person : "“" + o.thing + "”";
+}
+function cameraFields(o, f, redraw) {
+  const kind = cameraKind(o);
+  f.append(ctl("Sees", pick(CAMERA_TARGETS, kind, v => {
+    delete o.sees; delete o.person; delete o.thing;
+    if (v === "person") o.person = (shortcuts.people || [])[0] || "";
+    else if (v === "thing") o.thing = "";
+    else o.sees = v;
+    redraw();
+  })));
+  if (kind === "person") {
+    const people = (shortcuts.people || []).map(n => [n, n]);
+    f.append(ctl("Who (a profile with a face)", people.length ? pick(people, o.person, v => o.person = v) :
+      txt(o.person, "Add a face to a profile first", v => o.person = v)));
+  } else if (kind === "thing") {
+    f.append(ctl("What, in words", txt(o.thing, "a parcel at the door", v => o.thing = v)));
+  }
+}
 const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const DAY_LABELS = { mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu", fri: "Fri", sat: "Sat", sun: "Sun" };
 
@@ -572,6 +600,7 @@ function condWords(c) {
     case "battery": return "battery " + cmp(c) + "%";
     case "charging": return "charging";
     case "var": return c.var + " " + (c.equals !== undefined ? "= " + c.equals : c.above !== undefined ? "> " + c.above : "< " + c.below);
+    case "camera": return "the camera sees " + cameraWords(c);
   }
   return c.check || "?";
 }
@@ -586,6 +615,7 @@ function triggerWords(t) {
     case "home": return "When " + t.device + (t.to && t.to !== "any" ? " turns " + t.to : t.above !== undefined ? " goes above " + t.above + "°" :
       t.below !== undefined ? " goes below " + t.below + "°" : " changes");
     case "sun": return (t.offset ? Math.abs(t.offset) + " min " + (t.offset < 0 ? "before " : "after ") : "At ") + t.event + daysWords(t.days);
+    case "camera": return "When the camera sees " + cameraWords(t);
   }
   return t.on;
 }
@@ -603,6 +633,9 @@ function stepWords(s) {
     case "brightness": return "Screen " + s.percent + "%";
     case "open": return "Open " + s.app + (s.tool ? " (" + s.tool + ")" : "");
     case "flashlight": return "Flashlight " + (s.on ? "on" : "off");
+    case "vpn": return "VPN " + (s.on === "toggle" ? "on or off" : s.on ? "on" : "off");
+    case "photo": return s.count > 1 ? "Take " + s.count + " photos" : "Take a photo";
+    case "ask": return (s.photo ? "Take a photo and ask Swifty “" : "Ask Swifty “") + (s.question || "") + "”";
     case "message": return "Show “" + s.text + "”";
     case "set": return "Set " + s.var + " to " + s.value;
     case "add": return (s.value < 0 ? "Take " + -s.value + " from " : "Add " + (s.value ?? 1) + " to ") + s.var;
@@ -654,6 +687,9 @@ function newStep(kind) {
     case "brightness": return { do: "brightness", percent: 60 };
     case "open": return { do: "open", app: "home" };
     case "flashlight": return { do: "flashlight", on: true };
+    case "vpn": return { do: "vpn", on: true };
+    case "photo": return { do: "photo" };
+    case "ask": return { do: "ask", question: "What do you see?", photo: true };
   }
   return { do: kind };
 }
@@ -679,7 +715,7 @@ function stepFields(s, redraw) {
         if (!s.value) s.value = "50";
         f.append(ctl("Percent", num(s.value, 0, 100, 1, v => set("value", v === undefined ? undefined : String(v)))));
       } else if (s.verb === "color") {
-        f.append(ctl("Colour", txt(s.value || "", "warm, cool, red … or a hue", v => set("value", v))));
+        f.append(ctl("Colour", txt(s.value || "", "white, warm white, red … or a hue", v => set("value", v))));
       } else if (!VERBS[s.verb]) {  // a command this page does not know: Home checks it
         f.append(ctl("Which", txt(s.target, "a device or room", v => set("target", v), "sc-targets")));
         f.append(ctl("Value", txt(s.value, "if it takes one", v => set("value", v))));
@@ -726,6 +762,27 @@ function stepFields(s, redraw) {
     case "flashlight":
       f.append(ctl("Light", pick([["true", "On"], ["false", "Off"]], String(s.on !== false), v => s.on = v === "true")));
       break;
+    case "vpn": {
+      const now = s.on === "toggle" ? "toggle" : String(s.on !== false);
+      f.append(ctl("VPN", pick([["true", "On"], ["false", "Off"], ["toggle", "On or off (the other way)"]], now,
+        v => { s.on = v === "toggle" ? "toggle" : v === "true"; redraw(); })));
+      if (s.on !== false) {
+        const c = el("input", { type: "checkbox", checked: s.wait !== false });
+        c.onchange = () => { if (c.checked) delete s.wait; else s.wait = false; };
+        f.append(el("label", { className: "check" }, c, " Wait until it connects (20 s at most)"));
+      }
+      break;
+    }
+    case "photo":
+      f.append(ctl("Photos (1–5)", num(s.count || 1, 1, 5, 1, v => { if (v > 1) s.count = v; else delete s.count; })));
+      break;
+    case "ask": {
+      f.append(ctl("Question", txt(s.question, "What do you see?", v => s.question = v)));
+      const c = el("input", { type: "checkbox", checked: !!s.photo });
+      c.onchange = () => set("photo", c.checked || undefined);
+      f.append(el("label", { className: "check" }, c, " Take a photo first and ask about it"));
+      break;
+    }
   }
   return f;
 }
@@ -746,6 +803,7 @@ function newCond(type) {
     case "light": return { check: "light", below: 15 };
     case "battery": return { check: "battery", below: 20 };
     case "var": return { check: "var", var: "n", equals: 0 };
+    case "camera": return { check: "camera", sees: "face" };
   }
   return { check: type };
 }
@@ -817,6 +875,9 @@ function condEditor(c, replace, redraw, depth = 0) {
     case "var":
       head.append(ctl("Variable", txt(c.var, "n", v => c.var = v)));
       cmpPick(c, ["equals", "above", "below"], "Number");
+      break;
+    case "camera":
+      cameraFields(c, head, redraw);
       break;
   }
   return box;
@@ -904,6 +965,7 @@ function newTrigger(on) {
     case "button": return { on, button: "any" };
     case "home": return { on, device: ((shortcuts.devices || [])[0] || {}).name || "", to: "on" };
     case "sun": return { on, event: "sunset", offset: 0 };
+    case "camera": return { on, sees: "face", cooldown: 60 };
   }
   return { on };
 }
@@ -937,10 +999,18 @@ function triggerRow(t, list, i, redraw) {
       f.append(ctl("At", pick([["sunrise", "Sunrise"], ["sunset", "Sunset"]], t.event, v => t.event = v)));
       f.append(ctl("Minutes after (− before)", num(t.offset || 0, -180, 180, 1, v => t.offset = v || 0)));
       break;
+    case "camera":
+      cameraFields(t, f, redraw);
+      f.append(ctl("Again after (s)", num(t.cooldown ?? 60, 10, 86400, 1, v => t.cooldown = v ?? 60)));
+      f.append(ctl("Look every (s)", num(t.every ?? 5, 2, 600, 1, v => { if (v && v !== 5) t.every = v; else delete t.every; })));
+      break;
   }
   b.append(el("div", { className: "bh" }, f, del));
   if (["time", "every", "sun"].includes(t.on)) b.append(dayChips(t));
   if (t.on === "sun" && !shortcuts.location) b.append(el("p", { className: "msg err", textContent: "Set the location below for sunrise and sunset." }));
+  if (t.on === "camera") b.append(el("p", { className: "msg", textContent: cameraKind(t) === "thing" ?
+    "The camera waits for movement, then Swifty looks at a photo (deleted afterwards) and decides." :
+    "The camera module looks for a second or two every few seconds; frames and faces stay on the board." }));
   return b;
 }
 
@@ -955,6 +1025,7 @@ function problems(sc, ctx) {
     if (s.do === "repeat" && !(s.steps || []).length) out.push("Step " + p + ": a repeat needs a step inside.");
     if (s.do === "message" && !(s.text || "").trim()) out.push("Step " + p + ": the message needs text.");
     if (s.do === "run" && !s.shortcut && !s.id) out.push("Step " + p + ": choose a shortcut to run.");
+    if (s.do === "ask" && !(s.question || "").trim()) out.push("Step " + p + ": ask needs a question.");
     walk(s.then || [], p + "."); walk(s.else || [], p + "."); walk(s.steps || [], p + ".");
     (s.elif || []).forEach(e => walk(e.then || [], p + "."));
   });

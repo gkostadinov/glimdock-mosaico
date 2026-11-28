@@ -30,6 +30,13 @@
   address.
 - **The AI key is Back** on the home screen: it closes Wi-Fi, the shortcuts'
   sheet, editing and Settings one step at a time.
+- **Shortcuts app** on the home screen (it was only in the hidden apps' sheet),
+  and new steps and starts: the **VPN** on or off, **photos**, **ask Swifty**
+  (about a photo, too), and **the camera** as a start or a check: movement,
+  anyone, someone it knows or doesn't, one person, or a thing in words, which
+  Swifty decides from a photo. Ready-made ones under **More** on the board.
+- **Lights**: **white** (warm, neutral, cool) next to the colours, where the hub
+  can set it, and the colours show for a light that is white just now.
 
 ## 1.2.0
 

@@ -2776,7 +2776,7 @@ extern "C" camera_borrow_result_t camera_app_borrow(const camera_borrow_t *borro
         B.on = true;
     }
     ensure_capture_task();
-    ESP_LOGI(TAG, "face ID borrows the camera (%d px frames)", borrow->size);
+    ESP_LOGD(TAG, "face ID borrows the camera (%d px frames)", borrow->size);  // every look of a camera trigger
     return CAMERA_BORROW_OK;
 }
 
@@ -2792,7 +2792,7 @@ extern "C" void camera_app_borrow_end(void)
 {
     std::lock_guard<std::mutex> guard(B.lock);
     if (B.on) {
-        ESP_LOGI(TAG, "face ID returns the camera");
+        ESP_LOGD(TAG, "face ID returns the camera");
     }
     B.on = false;
     B.paused = false;

@@ -242,4 +242,51 @@ bool Enrollment::finish(float *out, int need, float min_cosine)
     return true;
 }
 
+// ---- motion --------------------------------------------------------------------------------
+void thumb_from_bgr(const uint8_t *bgr, int size, Thumb &out)
+{
+    out.valid = false;
+    if (!bgr || size < Thumb::SIDE || size % Thumb::SIDE) {
+        return;
+    }
+    const int block = size / Thumb::SIDE;
+    // Every other pixel of every other row: plenty for a block's average.
+    const int step = block >= 4 ? 2 : 1;
+    for (int by = 0; by < Thumb::SIDE; ++by)
+        for (int bx = 0; bx < Thumb::SIDE; ++bx) {
+            uint32_t sum = 0, n = 0;
+            for (int y = by * block; y < (by + 1) * block; y += step) {
+                const uint8_t *p = bgr + (size_t(y) * size + size_t(bx) * block) * 3;
+                for (int x = 0; x < block; x += step, p += 3 * step) {
+                    sum += p[0] + 2u * p[1] + p[2];  // B + 2G + R: roughly luma
+                    ++n;
+                }
+            }
+            out.v[by * Thumb::SIDE + bx] = uint8_t(sum / (4 * n));
+        }
+    out.valid = true;
+}
+
+float motion_level(const Thumb &a, const Thumb &b, int delta)
+{
+    if (!a.valid || !b.valid) {
+        return 0;
+    }
+    constexpr int CELLS = Thumb::SIDE * Thumb::SIDE;
+    int sum_a = 0, sum_b = 0;
+    for (int i = 0; i < CELLS; ++i) {
+        sum_a += a.v[i];
+        sum_b += b.v[i];
+    }
+    const int shift = (sum_a - sum_b) / CELLS;  // a's mean over b's
+    int changed = 0;
+    for (int i = 0; i < CELLS; ++i) {
+        const int d = int(a.v[i]) - int(b.v[i]) - shift;
+        if (d > delta || d < -delta) {
+            ++changed;
+        }
+    }
+    return float(changed) / float(CELLS);
+}
+
 }  // namespace face

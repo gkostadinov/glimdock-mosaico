@@ -124,6 +124,21 @@ private:
     int frames_ = 0;
 };
 
+// Motion, for a look (face_id_look_start): a frame shrunk to a small grey
+// thumbnail (block averages), and the share of blocks that changed between
+// two of them. Each thumbnail's own mean is taken out first, so the camera's
+// exposure settling, or a lamp turned up, doesn't count as movement.
+struct Thumb {
+    static constexpr int SIDE = 24;  // blocks across (10 x 10 pixels of a 240 frame each)
+    uint8_t v[SIDE * SIDE] = {};
+    bool valid = false;
+};
+// A square BGR888 frame (size a multiple of Thumb::SIDE) into out.
+void thumb_from_bgr(const uint8_t *bgr, int size, Thumb &out);
+// The share (0..1) of blocks whose brightness, against each thumbnail's mean,
+// moved by more than delta (0..255). 0 when either is not valid.
+float motion_level(const Thumb &a, const Thumb &b, int delta = 22);
+
 // Enrollment: several embeddings of one face, averaged. Samples far from the
 // average (another face, a bad crop) are dropped and more are taken.
 class Enrollment {

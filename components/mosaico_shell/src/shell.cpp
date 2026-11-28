@@ -661,6 +661,12 @@ void ai_key_down(void *, void *)
         }, nullptr);
         bsp_display_unlock();
     }
+    if (shortcuts_camera_watching() && bsp_display_lock(1000)) {
+        lv_async_call([](void *) {
+            face_id_look_cancel();  // the camera's memory back before the speech connection's
+        }, nullptr);
+        bsp_display_unlock();
+    }
     swifty_app_prewarm(true);
 }
 
@@ -718,6 +724,14 @@ const char *shell_app_name(ShellApp app)
 static bool camera_screen()
 {
     return shell.current == ShellApp::Camera || shell.current == ShellApp::Gallery || usb_webcam_owns_usb();
+}
+
+// Swifty's speech connection kept ready, except where the camera needs the
+// internal memory its task holds: the camera's screens, webcam mode, and while
+// a camera shortcut watches (its looks; the AI key connects on its press then).
+static bool speech_ready_wanted()
+{
+    return !camera_screen() && !shortcuts_camera_watching();
 }
 
 void shell_show(ShellApp app)
@@ -804,7 +818,7 @@ void shell_show(ShellApp app)
     }
     ESP_LOGI(TAG, "showing %s (saving it %lld ms, opening %lld ms)", shell_app_name(app), (long long)((t1 - t0) / 1000),
              (long long)((esp_timer_get_time() - t1) / 1000));
-    swifty_app_prewarm(!camera_screen());  // at once: a press right after leaving the camera finds it ready sooner
+    swifty_app_prewarm(speech_ready_wanted());  // at once: a press right after leaving the camera finds it ready sooner
     always_on_wake();  // opened while the always-on clock was up (a tool, an RPC): shown at full light
 }
 
@@ -1859,6 +1873,12 @@ extern "C" esp_err_t mosaico_shell_start(void)
         };
         sh.open_app = [](const char *app, const char *tool) {
             static const char *const TOOL_NAMES[] = {"torch", "level", "compass"};
+            if (!strcmp(app, "shortcuts")) {  // the editor, over whatever is shown
+                lv_async_call([](void *) {
+                    shortcuts_editor_open();
+                }, nullptr);
+                return true;
+            }
             for (int i = 0; i < SHELL_APPS; ++i)
                 if (!strcmp(app, shell_app_name(ShellApp(i)))) {
                     for (int t = 0; t < 3 && i == int(ShellApp::Tools) && tool && *tool; ++t)
@@ -1877,10 +1897,19 @@ extern "C" esp_err_t mosaico_shell_start(void)
             camera_app_start(shell.camera_screen);
             return camera_app_torch(on);
         };
-        sh.battery = [](bool *charging) {
+        sh.battery = [](bool * charging) {
             read_battery();
             *charging = battery.charging;
             return battery.pct;
+        };
+        sh.camera_ready = [] {
+            camera_app_start(shell.camera_screen);
+        };
+        sh.camera_quiet = [] {
+            // Swifty keeps its speech connection (TLS) up while shown; the
+            // Camera and the webcam have the camera anyway.
+            return shell.current == ShellApp::Swifty || shell.current == ShellApp::Camera ||
+            shell.current == ShellApp::Webcam;
         };
         shortcuts_start(sh);
     }
@@ -1913,7 +1942,7 @@ extern "C" esp_err_t mosaico_shell_start(void)
     // sessions). Let go in the camera apps and webcam mode, which need the
     // internal memory its task holds. shell_show switches it at once too.
     lv_timer_create([](lv_timer_t *) {
-        swifty_app_prewarm(!camera_screen());
+        swifty_app_prewarm(speech_ready_wanted());
     }, 20000, nullptr);
     lv_timer_create([](lv_timer_t *) {
         if (PairRequest *r = pending_pair.exchange(nullptr)) {

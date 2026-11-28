@@ -22,6 +22,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <algorithm>
 #include <atomic>
 #include <mutex>
 #include <new>
@@ -63,13 +64,20 @@ constexpr uint8_t RPC_FACE = 62;  // the sub-command of RPC 54 (iris_ext.h)
 constexpr const char *NVS_NAMESPACE = "face_id";
 constexpr uint8_t TUNING_VERSION = 1;
 
-enum class Op : uint8_t { None, Enroll, Identify };
+enum class Op : uint8_t { None, Enroll, Identify, Look };
+
+// Looks (face_id_look_start): how long, and how long the camera may take to
+// send its first frame (it starts again for each look).
+constexpr uint32_t LOOK_MIN_MS = 300, LOOK_MAX_MS = 10000, LOOK_START_MS = 6000;
+constexpr int LOOK_WARMUP = 3;              // frames the exposure settles over, not compared
+constexpr int64_t LOOK_REF_US = 600000000;  // a previous look's view is compared within ten minutes
 
 struct Request {  // LVGL task -> worker
     uint32_t gen = 0;
     Op op = Op::None;
     uint8_t profile = 0;
     uint32_t timeout_ms = 0;
+    uint8_t what = 0;  // a look's FACE_ID_LOOK_* bits
 };
 
 struct Outcome {  // worker -> LVGL task; gen 0: nothing posted
@@ -78,6 +86,9 @@ struct Outcome {  // worker -> LVGL task; gen 0: nothing posted
     int profile = -1;
     float similarity = 0, best = -1, spread = 0;
     int frames = 0;  // frames measured (detector run)
+    float motion = 0;  // a look's
+    int faces = 0;
+    bool stranger = false;
 };
 
 struct Last {  // the last finished operation (RPC 54 · 62)
@@ -106,6 +117,8 @@ struct Core {
         uint8_t profile = 0;
         void (*enroll_done)(face_id_result_t, void *) = nullptr;
         void (*identify_done)(face_id_match_t, void *) = nullptr;
+        void (*look_done)(const face_id_look_t *, void *) = nullptr;
+        uint8_t what = 0;
         void *user = nullptr;
         face_id_result_t pending = FACE_ID_ERROR;
         int64_t started_us = 0;
@@ -113,6 +126,8 @@ struct Core {
     bool borrowed = false, preview_visible = false;
     int64_t borrow_retry_us = 0, borrowed_at_us = 0, final_until_us = 0;
     Last last;
+    face_id_look_t last_look = {};  // RPC 54 · 62
+    bool looked = false;
 
     // Shared, under lock
     std::mutex lock;
@@ -144,6 +159,9 @@ struct Core {
     HumanFaceFeat *feat = nullptr;
     face::Enrollment enrollment;
     float query[face::MAX_FEAT];
+    face::Thumb look_ref;  // the last look's final view
+    int64_t look_ref_us = 0;
+    bool look_ref_rear = false;
 };
 Core *C = nullptr;
 
@@ -301,10 +319,20 @@ void on_lost(void *)
 }
 
 // ---- the worker ------------------------------------------------------------------------------
+// The worker's frame buffer: all a look for motion needs.
+bool ensure_work()
+{
+    std::lock_guard<std::mutex> guard(C->frame_lock);
+    if (!C->work) {
+        C->work = static_cast<uint8_t *>(heap_caps_aligned_alloc(16, FRAME_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    }
+    return C->work != nullptr;
+}
+
 bool load_models()
 {
     if (C->detect && C->feat) {
-        return true;
+        return ensure_work();
     }
     // The weights stay where the app image already is (PSRAM, XIP); this is
     // the models' working memory.
@@ -313,13 +341,7 @@ bool load_models()
                  unsigned(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM)));
         return false;
     }
-    {
-        std::lock_guard<std::mutex> guard(C->frame_lock);
-        if (!C->work) {
-            C->work = static_cast<uint8_t *>(heap_caps_aligned_alloc(16, FRAME_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-        }
-    }
-    if (!C->work) {
+    if (!ensure_work()) {
         return false;
     }
     const size_t before = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
@@ -348,6 +370,7 @@ bool load_models()
 
 void unload_models()
 {
+    const bool had = C->detect != nullptr;
     delete C->detect;
     delete C->feat;
     C->detect = nullptr;
@@ -356,7 +379,7 @@ void unload_models()
     C->want_frame = false;
     heap_caps_free(C->work);
     C->work = nullptr;
-    ESP_LOGI(TAG, "models unloaded while idle");
+    ESP_LOGI(TAG, "%s while idle", had ? "models unloaded" : "frame buffer freed");
 }
 
 uint32_t average(std::atomic<uint32_t> &avg, int64_t sample)
@@ -378,6 +401,15 @@ struct Run {
     int frames = 0, measured = 0;
     bool saw_face = false, last_many = false;
     float best = -1;
+    // A look's
+    uint8_t what = 0;
+    uint32_t duration_ms = 0;
+    bool started = false;  // its first frame came (the deadline runs from it)
+    float motion = 0;
+    int faces = 0, matched = -1;
+    float match_similarity = 0;
+    bool stranger = false;
+    face::Thumb prev;
 };
 
 void post(const Run &run, face_id_result_t result, int profile, float similarity)
@@ -394,11 +426,17 @@ void post(const Run &run, face_id_result_t result, int profile, float similarity
     o.best = run.best;
     o.spread = run.liveness.spread();
     o.frames = run.frames;
+    o.motion = run.motion;
+    o.faces = run.faces;
+    o.stranger = run.stranger;
 }
 
 // What a run that ran out of time found most.
 face_id_result_t timed_out(const Run &run)
 {
+    if (run.op == Op::Look) {
+        return run.frames ? FACE_ID_OK : FACE_ID_TIMEOUT;  // it looked for its time (or the camera never sent)
+    }
     if (run.op == Op::Identify && run.agreement.count() >= run.tuning.agree) {
         return FACE_ID_TIMEOUT;    // matched, never moved
     }
@@ -408,9 +446,109 @@ face_id_result_t timed_out(const Run &run)
     return run.last_many ? FACE_ID_MANY_FACES : run.saw_face ? FACE_ID_TIMEOUT : FACE_ID_NO_FACE;
 }
 
+// One frame of a look; true when it has seen enough (outcome posted).
+bool process_look(Run &run)
+{
+    const int64_t now_us = esp_timer_get_time();
+    if (!run.started) {
+        run.started = true;  // the camera is up: the look's time starts now
+        run.deadline_us = now_us + int64_t(run.duration_ms) * 1000;
+    }
+    ++run.frames;
+    face::Thumb view;
+    face::thumb_from_bgr(C->work, FRAME, view);
+    const bool settled = run.frames > LOOK_WARMUP;
+    if (settled && view.valid) {
+        const bool rear = C->rear;
+        if (!run.prev.valid && C->look_ref.valid && C->look_ref_rear == rear && now_us - C->look_ref_us < LOOK_REF_US) {
+            run.motion = fmaxf(run.motion, face::motion_level(view, C->look_ref));  // since the last look
+        }
+        if (run.prev.valid) {
+            run.motion = fmaxf(run.motion, face::motion_level(view, run.prev));  // during this one
+        }
+        run.prev = view;
+        C->look_ref = view;
+        C->look_ref_us = now_us;
+        C->look_ref_rear = rear;
+    }
+    const bool compared = run.frames > LOOK_WARMUP + 1;
+    if (!(run.what & FACE_ID_LOOK_FACES)) {
+        if ((settled && run.motion >= FACE_ID_MOTION_DEFAULT) || run.frames >= LOOK_WARMUP + 6) {
+            post(run, FACE_ID_OK, -1, 0);
+            return true;
+        }
+        return false;
+    }
+    dl::image::img_t img = {};
+    img.data = C->work;
+    img.width = FRAME;
+    img.height = FRAME;
+    img.pix_type = dl::image::DL_IMAGE_PIX_TYPE_BGR888;
+    int64_t t0 = esp_timer_get_time();
+    std::list<dl::detect::result_t> &found = C->detect->run(img);
+    average(C->detect_us, esp_timer_get_time() - t0);
+    run.faces = std::max(run.faces, int(found.size()));
+    if (found.empty()) {
+        run.agreement.reset();
+    } else if (run.what & FACE_ID_LOOK_IDENTIFY) {
+        // The nearest face (the widest eyes) that is whole and big enough.
+        const dl::detect::result_t *pick = nullptr;
+        float widest = 0;
+        face::Landmarks marks = {};
+        for (const dl::detect::result_t &f : found) {
+            if (f.keypoint.size() != 10 || f.box[0] <= 1 || f.box[1] <= 1 || f.box[2] >= FRAME - 2 || f.box[3] >= FRAME - 2) {
+                continue;
+            }
+            const face::Landmarks l = face::landmarks_from(f.keypoint.data());
+            const float eyes = face::eye_distance(l);
+            if (eyes >= MIN_EYES_IDENTIFY && eyes > widest) {
+                widest = eyes, pick = &f, marks = l;
+            }
+        }
+        if (pick) {
+            t0 = esp_timer_get_time();
+            dl::TensorBase *embedding = C->feat->run(img, pick->keypoint);
+            average(C->embed_us, esp_timer_get_time() - t0);
+            const int n = C->feat_len;
+            if (embedding && embedding->get_size() == n) {
+                memcpy(C->query, embedding->data, sizeof(float) * size_t(n));
+                ++run.measured;
+                face::Match m;
+                {
+                    std::lock_guard<std::mutex> guard(C->lock);
+                    const float *templates[face::PROFILES] = {};
+                    for (int p = 0; p < face::PROFILES; ++p) {
+                        templates[p] = C->enrolled[p] && C->lengths[p] == n ? C->templates[p] : nullptr;
+                    }
+                    m = face::best_match(C->query, n, templates, run.tuning);
+                }
+                run.best = fmaxf(run.best, m.best);
+                // Watching asks less than signing in: one frame fewer must agree.
+                if (run.agreement.push(m.profile, m.best, std::max(1, run.tuning.agree - 1))) {
+                    run.matched = run.agreement.profile();
+                    run.match_similarity = run.agreement.mean_similarity();
+                    run.stranger = false;
+                    post(run, FACE_ID_OK, run.matched, run.match_similarity);
+                    return true;
+                }
+                if (m.profile < 0 && run.measured >= 2 && run.agreement.count() == 0) {
+                    run.stranger = true;  // measured twice, nobody it knows (still looking for a match)
+                }
+            }
+        }
+    } else if (compared) {
+        post(run, FACE_ID_OK, -1, 0);  // faces seen, motion measured: enough
+        return true;
+    }
+    return false;
+}
+
 // One frame of an operation; true when it is finished (outcome posted).
 bool process(Run &run)
 {
+    if (run.op == Op::Look) {
+        return process_look(run);
+    }
     dl::image::img_t img = {};
     img.data = C->work;
     img.width = FRAME;
@@ -533,7 +671,7 @@ void worker_task(void *)
     bool waiting = false;
     int64_t idle_since = esp_timer_get_time();
     for (;;) {
-        const bool loaded = C->detect != nullptr;
+        const bool loaded = C->detect != nullptr || C->work != nullptr;  // both only change here
         const TickType_t wait = run.op != Op::None ? pdMS_TO_TICKS(100) : loaded ? pdMS_TO_TICKS(5000) : portMAX_DELAY;
         ulTaskNotifyTake(pdTRUE, wait);
         Request r;
@@ -547,17 +685,21 @@ void worker_task(void *)
             run.gen = r.gen;
             run.op = r.op;
             run.profile = r.profile;
+            run.what = r.what;
+            run.duration_ms = r.timeout_ms;
             {
                 std::lock_guard<std::mutex> guard(C->lock);
                 run.tuning = C->tuning;
             }
             waiting = false;
             if (run.op != Op::None) {
-                if (!load_models()) {
+                const bool motion_only = run.op == Op::Look && !(run.what & FACE_ID_LOOK_FACES);
+                if (!(motion_only ? ensure_work() : load_models())) {
                     post(run, FACE_ID_ERROR, -1, 0);
                     run.op = Op::None;
                 } else {
-                    run.deadline_us = now + int64_t(r.timeout_ms) * 1000;
+                    // A look's own time starts at its first frame (process_look).
+                    run.deadline_us = now + int64_t(run.op == Op::Look ? LOOK_START_MS : r.timeout_ms) * 1000;
                     C->enrollment.reset(C->feat_len);
                     C->want_frame = true;
                     waiting = true;
@@ -612,7 +754,7 @@ Status final_status(Op kind, face_id_result_t r)
     case FACE_ID_NO_CAMERA: return Status::NoCamera;
     case FACE_ID_ERROR: return Status::Error;
     case FACE_ID_CANCELLED: return Status::Idle;
-    default: return kind == Op::Identify ? Status::NotRecognised : Status::Look;
+    default: return kind == Op::Identify ? Status::NotRecognised : kind == Op::Look ? Status::Idle : Status::Look;
     }
 }
 
@@ -627,6 +769,7 @@ void finish(face_id_result_t result, int profile, float similarity, const Outcom
     const int64_t started_us = C->op.started_us;
     auto *enroll_done = C->op.enroll_done;
     auto *identify_done = C->op.identify_done;
+    auto *look_done = C->op.look_done;
     void *user = C->op.user;
     C->op = {};
     {
@@ -648,6 +791,28 @@ void finish(face_id_result_t result, int profile, float similarity, const Outcom
         }
     }
     const int64_t now = esp_timer_get_time();
+    if (kind == Op::Look) {
+        face_id_look_t l = {};
+        l.result = result;
+        l.profile = -1;
+        if (o && result == FACE_ID_OK) {
+            l.motion = o->motion;
+            l.faces = uint8_t(std::min(o->faces, 255));
+            l.profile = int8_t(profile);
+            l.stranger = o->stranger;
+            l.similarity = profile >= 0 ? similarity : fmaxf(o->best, 0.0f);
+            l.frames = uint16_t(o->frames);
+        }
+        l.ms = uint16_t(std::min<int64_t>((now - started_us) / 1000, 65535));
+        C->last_look = l;
+        C->looked = true;
+        set_status(Status::Idle);
+        ESP_LOGD(TAG, "look: %s, motion %.3f, %d faces, profile %d", result_name(result), double(l.motion), l.faces, l.profile);
+        if (look_done) {
+            look_done(&l, user);
+        }
+        return;
+    }
     C->last.op = kind;
     C->last.result = result;
     C->last.profile = result == FACE_ID_OK ? (kind == Op::Enroll ? enroll_profile : profile) : -1;
@@ -761,7 +926,7 @@ void pump_tick(lv_timer_t *)
     }
 }
 
-bool start(Op kind, uint8_t profile, uint32_t timeout_ms)
+bool start(Op kind, uint8_t profile, uint32_t timeout_ms, uint8_t what = 0)
 {
     const int64_t now = esp_timer_get_time();
     C->op.active = true;
@@ -777,13 +942,16 @@ bool start(Op kind, uint8_t profile, uint32_t timeout_ms)
         C->request.op = kind;
         C->request.profile = profile;
         C->request.timeout_ms = timeout_ms;
+        C->request.what = what;
         C->outcome.gen = 0;
         for (bool e : C->enrolled) {
             any = any || e;
         }
     }
     C->final_until_us = 0;
-    set_status(C->borrowed && C->frames > 0 ? Status::Look : Status::Starting);
+    if (kind != Op::Look) {
+        set_status(C->borrowed && C->frames > 0 ? Status::Look : Status::Starting);
+    }
     ensure_pump();
     if (kind == Op::Identify && !any) {
         C->op.pending = FACE_ID_NO_MATCH;  // nobody to match
@@ -800,10 +968,19 @@ bool can_start()
     return C && !C->op.active && !C->model_failed;
 }
 
+// An enrollment or a sign-in comes first: a look that is watching for a
+// shortcut gives way (its done hears FACE_ID_CANCELLED).
+void yield_look()
+{
+    if (C && C->op.active && C->op.kind == Op::Look) {
+        finish(FACE_ID_CANCELLED, -1, 0, nullptr);
+    }
+}
+
 // ---- RPC 54 · 62 (ESP-Iris task) -------------------------------------------------------------
 // The payload after iris_ext's sub-command byte: 00 (or nothing) status; 01 p enroll; 02 [u32 ms] identify; 03 cancel;
 // 04 p forget; 05 tuning (u16 threshold, u16 margin in thousandths, u8 agree,
-// u8 liveness, u16 spread in thousandths). The reply is the status as JSON,
+// u8 liveness, u16 spread in thousandths); 06 look (u16 ms, u8 FACE_ID_LOOK_* bits). The reply is the status as JSON,
 // before the change; only results, similarities and timings, never face data.
 size_t status_json(char *out, size_t cap)
 {
@@ -820,7 +997,7 @@ size_t status_json(char *out, size_t cap)
         }
     }
     const Last &l = C->last;
-    static const char *const OPS[] = {"idle", "enroll", "identify"};
+    static const char *const OPS[] = {"idle", "enroll", "identify", "look"};
     const int len = snprintf(
                         out, cap,
                         "{\"available\":%s,\"camera\":%d,\"borrowed\":%s,\"frames\":%" PRIu32 ",\"model\":%s,\"embedding\":%d,"
@@ -828,14 +1005,19 @@ size_t status_json(char *out, size_t cap)
                         "\"tuning\":{\"threshold\":%.3f,\"margin\":%.3f,\"agree\":%d,\"liveness\":%s,\"spread\":%.3f},"
                         "\"ms\":{\"detect\":%.1f,\"embed\":%.1f},"
                         "\"last\":{\"op\":\"%s\",\"result\":\"%s\",\"profile\":%d,\"similarity\":%.3f,\"best\":%.3f,"
-                        "\"spread\":%.3f,\"frames\":%d,\"ms\":%" PRIu32 "}}",
+                        "\"spread\":%.3f,\"frames\":%d,\"ms\":%" PRIu32 "},"
+                        "\"look\":{\"result\":\"%s\",\"motion\":%.3f,\"faces\":%d,\"profile\":%d,\"stranger\":%s,"
+                        "\"similarity\":%.3f,\"frames\":%d,\"ms\":%d}}",
                         face_id_available() ? "true" : "false", camera_app_present(), C->borrowed ? "true" : "false",
                         C->frames.load(), C->detect ? "true" : "false", C->feat_len.load(), C->model_bytes.load() / 1024,
                         OPS[int(C->op.active ? C->op.kind : Op::None)], face_core::status_text(current_status()), enrolled,
                         double(t.threshold), double(t.margin), t.agree, t.liveness ? "true" : "false", double(t.live_spread),
                         C->detect_us.load() / 1000.0, C->embed_us.load() / 1000.0, OPS[int(l.op)],
                         l.op == Op::None ? "none" : result_name(l.result), l.profile, double(l.similarity), double(l.best),
-                        double(l.spread), l.frames, l.ms);
+                        double(l.spread), l.frames, l.ms, C->looked ? result_name(C->last_look.result) : "none",
+                        double(C->last_look.motion), C->last_look.faces, C->last_look.profile,
+                        C->last_look.stranger ? "true" : "false", double(C->last_look.similarity), C->last_look.frames,
+                        C->last_look.ms);
     return len < 0 ? 0 : size_t(len) < cap ? size_t(len) : cap - 1;
 }
 
@@ -846,6 +1028,7 @@ struct RpcCall {
 };
 
 void rpc_identify_done(face_id_match_t, void *) {}
+void rpc_look_done(const face_id_look_t *, void *) {}
 void rpc_enroll_done(face_id_result_t, void *) {}
 
 void rpc_apply(void *arg)
@@ -868,6 +1051,14 @@ void rpc_apply(void *arg)
     case 4:
         face_id_forget(c->data[0]);
         break;
+    case 6: {
+        uint16_t look_ms = 1500;
+        if (c->size >= 2) {
+            memcpy(&look_ms, c->data, 2);
+        }
+        face_id_look_start(look_ms, c->size >= 3 ? c->data[2] : 0, rpc_look_done, nullptr);
+        break;
+    }
     case 5: {
         uint16_t thr, margin, spread;
         memcpy(&thr, c->data, 2);
@@ -900,7 +1091,7 @@ esp_err_t rpc(const esp_iris_rpc_request_t *request, uint8_t *out, size_t cap, s
     const uint8_t op = request->payload_size ? request->payload[0] : 0;
     const size_t args = request->payload_size ? request->payload_size - 1 : 0;
     const bool needs_profile = op == 1 || op == 4;
-    if (op > 5 || (needs_profile && (args < 1 || request->payload[1] >= face::PROFILES)) || (op == 5 && args < 8)) {
+    if (op > 6 || (needs_profile && (args < 1 || request->payload[1] >= face::PROFILES)) || (op == 5 && args < 8)) {
         return ESP_ERR_INVALID_ARG;
     }
     if (!bsp_display_lock(1000)) {
@@ -994,17 +1185,20 @@ extern "C" bool face_id_available(void)
 
 extern "C" bool face_id_enroll_start(uint8_t profile, void (*done)(face_id_result_t, void *user), void *user)
 {
+    yield_look();
     if (!can_start() || profile >= face::PROFILES || !done) {
         return false;
     }
     C->op.enroll_done = done;
     C->op.identify_done = nullptr;
+    C->op.look_done = nullptr;
     C->op.user = user;
     return start(Op::Enroll, profile, ENROLL_TIMEOUT_MS);
 }
 
 extern "C" bool face_id_identify_start(uint32_t timeout_ms, void (*done)(face_id_match_t, void *user), void *user)
 {
+    yield_look();
     if (!can_start() || !done) {
         return false;
     }
@@ -1014,8 +1208,31 @@ extern "C" bool face_id_identify_start(uint32_t timeout_ms, void (*done)(face_id
     timeout_ms = timeout_ms < 1000 ? 1000 : timeout_ms > IDENTIFY_MAX_MS ? IDENTIFY_MAX_MS : timeout_ms;
     C->op.enroll_done = nullptr;
     C->op.identify_done = done;
+    C->op.look_done = nullptr;
     C->op.user = user;
     return start(Op::Identify, 0, timeout_ms);
+}
+
+extern "C" bool face_id_look_start(uint32_t duration_ms, unsigned what, void (*done)(const face_id_look_t *, void *),
+                                   void *user)
+{
+    if (!can_start() || !done) {
+        return false;
+    }
+    if (what & FACE_ID_LOOK_IDENTIFY) {
+        what |= FACE_ID_LOOK_FACES;
+    }
+    duration_ms = std::clamp(duration_ms, LOOK_MIN_MS, LOOK_MAX_MS);
+    C->op.enroll_done = nullptr;
+    C->op.identify_done = nullptr;
+    C->op.look_done = done;
+    C->op.user = user;
+    return start(Op::Look, 0, duration_ms, uint8_t(what & 3));
+}
+
+extern "C" void face_id_look_cancel(void)
+{
+    yield_look();
 }
 
 extern "C" void face_id_cancel(void)

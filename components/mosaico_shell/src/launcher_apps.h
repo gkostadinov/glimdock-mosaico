@@ -9,6 +9,7 @@
 
 // What an app icon opens besides a ShellApp.
 constexpr int LAUNCHER_OPEN_SETTINGS = -1;  // the Settings sheet over the home screen
+constexpr int LAUNCHER_OPEN_SHORTCUTS = -2;  // the shortcuts' editor (LauncherHooks::shortcuts)
 
 struct LauncherApp {
     // Stable and unique: saved in the layout (NVS), so never rename one. Up to

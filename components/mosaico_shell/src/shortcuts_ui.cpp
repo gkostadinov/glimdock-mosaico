@@ -120,7 +120,7 @@ struct {
     lv_obj_t *root = nullptr, *page = nullptr, *targets = nullptr, *scroll = nullptr;
     Page go_page = Page::List;
     uint32_t go_id = 0, delete_armed = 0;
-    int kind = 0;           // New: 0 lights off, 1 on, 2 toggle, 3 a scene
+    int kind = 0;           // New: 0 lights off, 1 on, 2 toggle, 3 a scene, 4 more (the board's)
     uint32_t shown_rev = 0;  // the revision the page shows
 } E;
 
@@ -385,9 +385,66 @@ void detail_page(uint32_t id)
     }, LV_EVENT_CLICKED, user);
 }
 
-// New: what (lights off, on, toggled, a scene), then which.
-const char *const KIND_LABELS[] = {"Off", "On", "Toggle", "Scene"};
+// New: what (lights off, on, toggled, a scene, or one of the board's own), then which.
+const char *const KIND_LABELS[] = {"Off", "On", "Toggle", "Scene", "More"};
 std::vector<std::string> target_keys;  // the rows' user data (kept while they are shown)
+
+// More: ready-made shortcuts for the board itself (the camera, the VPN,
+// Swifty), as their JSON; Web settings and Swifty change them afterwards.
+struct Preset {
+    const char *glyph, *title, *detail, *json;
+};
+const Preset PRESETS[] = {
+    {
+        "lock", "VPN on", "A tile that connects the VPN",
+        R"({"name":"VPN on","icon":"lock","accent":"violet","steps":[{"do":"vpn","on":true}]})"
+    },
+    {
+        "lock", "VPN off", "A tile that disconnects it",
+        R"({"name":"VPN off","icon":"lock","accent":"violet","steps":[{"do":"vpn","on":false}]})"
+    },
+    {
+        "camera", "Take a photo", "A tile: a photo into the Gallery",
+        R"({"name":"Take a photo","icon":"camera","accent":"amber","steps":[{"do":"photo"}]})"
+    },
+    {
+        "camera", "Someone at the camera", "When it sees a face: a photo and a chime",
+        R"({"name":"Someone at the camera","icon":"person","accent":"amber","triggers":[{"on":"camera","sees":"face","cooldown":120}],)"
+        R"("steps":[{"do":"photo"},{"do":"message","text":"Someone is at the camera","sound":true}]})"
+    },
+    {
+        "person", "Stranger alert", "A face it doesn't know: photo, buzz, chime",
+        R"({"name":"Stranger alert","icon":"bell","accent":"amber","triggers":[{"on":"camera","sees":"stranger","cooldown":300}],)"
+        R"("steps":[{"do":"photo"},{"do":"message","text":"Someone the board doesn't know is here","haptic":true,"sound":true}]})"
+    },
+    {
+        "mic", "What do you see?", "A tile: Swifty describes a photo",
+        R"({"name":"What do you see?","icon":"mic","accent":"cyan","steps":[{"do":"ask","question":"What do you see? Two short sentences.","photo":true}]})"
+    },
+};
+
+void preset_tapped(lv_event_t *e)
+{
+    const Preset &pr = PRESETS[uintptr_t(lv_event_get_user_data(e))];
+    JsonDocument doc;
+    deserializeJson(doc, pr.json);
+    Shortcut sc;
+    std::string error;
+    if (!parse_shortcut(doc.as<JsonObjectConst>(), sc, error)) {
+        ui_toast(pr.title, pr.glyph, 0, Feedback::Failed, error);
+        return;
+    }
+    if (name_taken(sc.name)) {
+        ui_toast(sc.name, sc.icon, sc.accent, Feedback::Failed, "There is one with that name");
+        return;
+    }
+    if (!add_made(sc, error)) {
+        ui_toast(sc.name, sc.icon, sc.accent, Feedback::Failed, error);
+        return;
+    }
+    ui_toast(sc.name, sc.icon, sc.accent, Feedback::Done, sc.tile() ? "Added to the home screen" : "Added: it watches now");
+    editor_go(Page::List);
+}
 
 void target_tapped(lv_event_t *e)
 {
@@ -442,6 +499,16 @@ void fill_targets()
     target_keys.clear();
     std::vector<std::pair<std::string, std::string>> choices;  // target, title
     std::string note;
+    if (E.kind == 4) {
+        int y = 0;
+        for (size_t i = 0; i < sizeof(PRESETS) / sizeof(PRESETS[0]); ++i) {
+            const Preset &pr = PRESETS[i];
+            row(E.targets, y, pr.glyph, i < 2 ? VIOLET : i == 5 ? CYAN : AMBER, pr.title, pr.detail, preset_tapped,
+                reinterpret_cast<void *>(i));
+            y += 74;  // rows with a line under the title are 66 high
+        }
+        return;
+    }
     JsonDocument doc;
     deserializeJson(doc, home_choices());
     if (!(doc["ready"] | false)) {
@@ -483,7 +550,7 @@ void fill_targets()
 void new_page()
 {
     lv_obj_t *p = page_frame("New shortcut", true);
-    lv_obj_t *c = capsule(p, 40, 102, PANEL - 80, 46, KIND_LABELS, 4, E.kind, VIOLET, 16);
+    lv_obj_t *c = capsule(p, 34, 102, PANEL - 68, 46, KIND_LABELS, 5, E.kind, VIOLET, 15);
     lv_obj_add_event_cb(c, [](lv_event_t *e) {
         E.kind = capsule_selected(lv_event_get_current_target_obj(e));
         fill_targets();

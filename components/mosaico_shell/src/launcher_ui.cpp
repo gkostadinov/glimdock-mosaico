@@ -179,6 +179,10 @@ void open_app(int app)
 {
     if (app == LAUNCHER_OPEN_SETTINGS) {
         open_settings();
+    } else if (app == LAUNCHER_OPEN_SHORTCUTS) {
+        if (ui.hooks.shortcuts) {
+            ui.hooks.shortcuts();
+        }
     } else if (app >= 0 && ui.hooks.open) {
         ui.hooks.open(ShellApp(app));
     }

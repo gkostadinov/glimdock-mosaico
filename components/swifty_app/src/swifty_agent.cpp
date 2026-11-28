@@ -161,6 +161,8 @@ std::string model(const Config &c, std::string *error)
     if (!c.llm_model.empty()) {
         return c.llm_model;
     }
+    static std::mutex model_lock;  // the chat and a shortcut's question can both ask
+    std::lock_guard<std::mutex> g(model_lock);
     if (model_revision == config_revision() && !model_cache.empty()) {
         return model_cache;
     }
@@ -801,7 +803,137 @@ void agent_reset()
     ++conversation;
 }
 
+// ---- one question, outside the chat (swifty_app_ask) -----------------------------------------
+namespace {
+const char ASK_SYSTEM[] =
+    "You are Swifty, the assistant on a small wall display, answering a question from one of the "
+    "person's shortcuts (an automation), not a chat. Answer in at most two short sentences, plain text, "
+    "no markdown, no mood tags. When the question asks for yes or no, start with Yes or No.";
+
+std::string strip_thinking(std::string text)
+{
+    const size_t open = text.find("<think>");
+    if (open != std::string::npos) {
+        const size_t close = text.find("</think>", open);
+        text.erase(open, close == std::string::npos ? std::string::npos : close + 8 - open);
+    }
+    take_mood(text);
+    const size_t a = text.find_first_not_of(" \n\r\t");
+    if (a == std::string::npos) {
+        return "";
+    }
+    return text.substr(a, text.find_last_not_of(" \n\r\t") - a + 1);
+}
+}  // namespace
+
+bool ask_once(const std::string &question, const Jpeg &photo, std::string &answer, std::string &error, int timeout_ms)
+{
+    static std::mutex one_at_a_time;  // a photo's data URL is ~150 KB: never two in memory
+    std::lock_guard<std::mutex> g(one_at_a_time);
+    const Config c = config();
+    if (!c.llm_ready()) {
+        error = "Swifty is not set up yet.";
+        return false;
+    }
+    const std::string name = model(c, &error);
+    if (name.empty()) {
+        return false;
+    }
+    JsonDocument doc;
+    doc["model"] = name;
+    doc["stream"] = false;
+    doc["temperature"] = 0.2;
+    doc["max_tokens"] = 400;
+    JsonArray messages = doc["messages"].to<JsonArray>();
+    JsonObject sys = messages.add<JsonObject>();
+    sys["role"] = "system";
+    sys["content"] = ASK_SYSTEM;
+    JsonObject user = messages.add<JsonObject>();
+    user["role"] = "user";
+    const bool image = photo && photo->size() > 4 && (*photo)[0] == 0xFF && (*photo)[1] == 0xD8;
+    if (image) {
+        JsonArray parts = user["content"].to<JsonArray>();
+        JsonObject text = parts.add<JsonObject>();
+        text["type"] = "text";
+        text["text"] = question + " (The photo was just taken by the display's camera.)";
+        JsonObject img = parts.add<JsonObject>();
+        img["type"] = "image_url";
+        img["image_url"]["url"] = "@@SWIFTY_IMAGE_0@@";
+    } else {
+        user["content"] = question;
+    }
+    std::string body;
+    serializeJson(doc, body);
+    if (image) {
+        const std::string mark = "@@SWIFTY_IMAGE_0@@";
+        const size_t at = body.find(mark);
+        if (at != std::string::npos) {
+            body.replace(at, mark.size(), data_url(photo));
+        }
+    }
+    esp_http_client_handle_t h = client_for(base_url(c) + "/chat/completions", c, HTTP_METHOD_POST, timeout_ms);
+    if (!h) {
+        error = "Out of memory.";
+        return false;
+    }
+    esp_http_client_set_header(h, "Content-Type", "application/json");
+    bool ok = esp_http_client_open(h, int(body.size())) == ESP_OK;
+    for (size_t at = 0; ok && at < body.size();) {
+        const int n = esp_http_client_write(h, body.data() + at, int(std::min<size_t>(4096, body.size() - at)));
+        if (n <= 0) {
+            ok = false;
+        } else {
+            at += size_t(n);
+        }
+    }
+    body.clear();
+    body.shrink_to_fit();
+    if (!ok || esp_http_client_fetch_headers(h) < 0) {
+        esp_http_client_cleanup(h);
+        error = "Swifty's model server is unreachable.";
+        return false;
+    }
+    const int status = esp_http_client_get_status_code(h);
+    std::string raw;
+    char buf[1024];
+    int n;
+    while ((n = esp_http_client_read(h, buf, sizeof(buf))) > 0 && raw.size() < 65536) {
+        raw.append(buf, size_t(n));
+    }
+    esp_http_client_cleanup(h);
+    JsonDocument reply;
+    const bool parsed = deserializeJson(reply, raw) == DeserializationError::Ok;
+    if (status != 200) {
+        const char *message = parsed ? (reply["error"]["message"] | (const char *)nullptr) : nullptr;
+        error = message ? message : "Swifty's model server refused the question (HTTP " + std::to_string(status) + ").";
+        return false;
+    }
+    answer = strip_thinking(parsed ? (reply["choices"][0]["message"]["content"] | "") : "");
+    if (answer.empty()) {
+        error = "Swifty gave no answer.";
+        return false;
+    }
+    return true;
+}
+
 }  // namespace swifty
+
+extern "C" bool swifty_app_ask(const char *question, const uint8_t *jpeg, size_t jpeg_size, char *answer, size_t capacity,
+                               uint32_t timeout_ms)
+{
+    if (!question || !answer || !capacity) {
+        return false;
+    }
+    swifty::Jpeg photo;
+    if (jpeg && jpeg_size) {
+        photo = std::make_shared<std::vector<uint8_t>>(jpeg, jpeg + jpeg_size);
+    }
+    std::string text, error;
+    const bool ok = swifty::ask_once(question, photo, text, error,
+                                     int(timeout_ms ? std::min<uint32_t>(timeout_ms, 120000) : 60000));
+    snprintf(answer, capacity, "%s", ok ? text.c_str() : error.c_str());
+    return ok;
+}
 
 extern "C" void swifty_app_set_policy(const swifty_policy_t *p)
 {

@@ -213,7 +213,7 @@ Derived build()
             item.on = leaned(target, "on", st["on"] == true) != 0;
             item.bri = int(leaned(target, "bri", number_or(st["bri"], 0)));
             item.hue = int(leaned(target, "hue", number_or(st["hue"], 30)));
-            item.color = st["color"] == true;
+            item.color = leaned(target, "color", st["color"] == true ? 1 : 0) != 0;  // in colour now (white: false)
             d.bulbs.push_back(item);
         } else if (c == "speaker" && !d.speaker) {
             item.vol = int(leaned(target, "vol", number_or(st["vol"], 0)));

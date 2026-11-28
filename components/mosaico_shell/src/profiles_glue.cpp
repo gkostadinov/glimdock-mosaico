@@ -203,6 +203,9 @@ const char *parse_profile(JsonObjectConst o, profile_t &p)
             if (!a || level < 0) {
                 return "apps: {\"home\": \"hidden\" | \"read\" | \"full\", ...}";
             }
+            if (a->open == LAUNCHER_OPEN_SHORTCUTS) {
+                continue;  // the editor follows the shortcuts_edit capability
+            }
             p.apps[slot_of(*a)] = uint8_t(level);
         }
     }
@@ -557,6 +560,9 @@ bool profiles_key_visible(const char *key)
         return profiles_can(PROFILE_CAP_SHORTCUTS_RUN);  // shortcut tiles
     }
     const LauncherApp *a = launcher_app(key);
+    if (a && a->open == LAUNCHER_OPEN_SHORTCUTS) {
+        return profiles_can(PROFILE_CAP_SHORTCUTS_EDIT);  // the editor: a capability, not an app slot
+    }
     return !a || profiles_app_access(slot_of(*a)) != PROFILE_ACCESS_HIDDEN;
 }
 
