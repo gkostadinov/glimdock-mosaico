@@ -197,8 +197,10 @@ off until you set it up there); the board decides who may ask: only a profile
 signed in to full mode with **Restart machines** ticked, and never
 without profiles.
 
-- A machine the collector allows shows a power symbol: on its card in
-  **Guests**, and as a **Power** card at the end of a host's **Overview**. A tap
+- Pick the host first (the system picker at the top): **All systems** shows no
+  power buttons. A machine the collector allows shows a power symbol: on its
+  card in **Guests**, and as a **Power** card at the end of a host's
+  **Overview**. A tap
   offers what fits its state (restart and shut down while it runs, start while
   it is stopped), then asks **Restart Lab VM?** before anything is sent.
 - A protected machine (the node that runs the collector, or one its operator
@@ -215,6 +217,8 @@ without profiles.
 
   with `tools/mosaico-config.py --config-file` (both files mode 0600). It
   applies at once, without a restart.
+- More machines are added on the collector, not on the board (its
+  `collector-rs/docs/CONTROL.md`, "Add or remove a machine later").
 
 ### Paseo agents
 
