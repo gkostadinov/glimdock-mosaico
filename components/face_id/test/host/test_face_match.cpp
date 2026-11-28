@@ -277,9 +277,12 @@ void test_liveness()
     }
     printf("liveness at %.2f: head turned +-15 deg passes %d/%d; a photo held still %d/%d, waved and tilted to 35 deg %d/%d\n",
            double(threshold), live_pass, runs, still_pass, runs, waved_pass, runs);
+    // 0.10 since the board measured a real owner's turn at 0.08 against 0.12:
+    // a still photo stays out, a waved and tilted one passes now and then
+    // (the straight-to-side template switch is the stronger sign: face_id.cpp).
     CHECK(live_pass >= runs * 90 / 100);
     CHECK(still_pass <= runs / 50);
-    CHECK(waved_pass <= runs / 50);
+    CHECK(waved_pass <= runs * 8 / 100);
     // Noise-free: a still face never passes, however many frames.
     CHECK(run_spread(true, 0, 40, 0, 20) < 1e-4f);
 }

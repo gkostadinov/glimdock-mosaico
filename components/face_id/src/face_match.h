@@ -61,7 +61,10 @@ struct Tuning {
     float margin = 0.06f;     // ... and its lead over the second-best profile
     int agree = 3;            // consecutive frames on the same profile
     bool liveness = true;     // the nose must move against the face's plane
-    float live_spread = 0.12f;  // how far (a or b of NosePose, smoothed) over the agreeing frames
+    // How far (a or b of NosePose, smoothed) the tracked face must move. A turn
+    // that also moves the best match between the straight template and a side
+    // one (a set of poses) needs only LIVE_SPREAD_POSES: a flat photo can't.
+    float live_spread = 0.10f;
 };
 bool tuning_valid(const Tuning &t);
 
@@ -69,7 +72,9 @@ struct Match {
     int profile = -1;  // -1: no profile passes threshold and margin
     int best_profile = -1;
     float best = -1.0f, second = -1.0f;
+    int best_look = -1;  // best_match_looks: which of best_profile's templates scored best
 };
+constexpr float LIVE_SPREAD_POSES = 0.06f;
 // templates[p] points at profile p's unit vector (nullptr: not enrolled).
 Match best_match(const float *query, int n, const float *const templates[PROFILES], const Tuning &tuning);
 // The same over several templates a profile: its score is its best template's.

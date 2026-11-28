@@ -143,6 +143,7 @@ Match best_match_looks(const float *query, int n, const float *const looks[PROFI
 {
     float score[PROFILES] = {};
     bool present[PROFILES] = {};
+    int which[PROFILES] = {};
     for (int p = 0; p < PROFILES; ++p) {
         for (int k = 0; k < counts[p] && k < LOOKS; ++k) {
             if (!looks[p][k]) {
@@ -151,11 +152,16 @@ Match best_match_looks(const float *query, int n, const float *const looks[PROFI
             const float s = dot(query, looks[p][k], n);
             if (!present[p] || s > score[p]) {
                 score[p] = s;
+                which[p] = k;
             }
             present[p] = true;
         }
     }
-    return decide(score, present, tuning);
+    Match m = decide(score, present, tuning);
+    if (m.best_profile >= 0) {
+        m.best_look = which[m.best_profile];
+    }
+    return m;
 }
 
 void Agreement::reset()

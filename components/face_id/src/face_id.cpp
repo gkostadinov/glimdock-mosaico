@@ -104,6 +104,7 @@ struct Outcome {  // worker -> LVGL task; gen 0: nothing posted
     int faces = 0;
     bool stranger = false;
     int poses = 0;  // an enrollment's poses taken (the set is padded from the last)
+    uint8_t poses_seen = 0;  // a sign-in's: straight (1) and side (2) templates matched best
 };
 
 struct Last {  // the last finished operation (RPC 54 · 62)
@@ -482,6 +483,9 @@ struct Run {
     // measured for, and whether frames ever agreed on a profile
     int lost = 0, live_profile = -1;
     bool agreed_once = false;
+    // Which of the matched profile's templates came out best: bit 0 a straight
+    // one, bit 1 a side one (both: the head turned, as a photo can't)
+    uint8_t poses_seen = 0;
     // A look's
     uint8_t what = 0;
     uint32_t duration_ms = 0;
@@ -511,6 +515,7 @@ void post(const Run &run, face_id_result_t result, int profile, float similarity
     o.faces = run.faces;
     o.stranger = run.stranger;
     o.poses = run.op == Op::Enroll ? std::min(run.pose, face::POSES) : 0;
+    o.poses_seen = run.poses_seen;
 }
 
 // What a run that ran out of time found most.
@@ -771,17 +776,31 @@ bool process(Run &run)
     run.agreed_once = run.agreed_once || agreed;
     // The movement belongs to the profile matched: it starts over only for
     // another profile (or once the face is gone), not when a frame misses.
+    // Every frame of the tracked face counts, matched or not: the far end of a
+    // turn matches least well and moves most.
     if (m.profile >= 0 && m.profile != run.live_profile) {
         run.liveness.reset();
         run.live_profile = m.profile;
+        run.poses_seen = 0;
     }
-    if (m.profile >= 0 && m.profile == run.live_profile) {
+    if (run.live_profile >= 0) {
         run.liveness.push(marks);
+    }
+    if (m.profile >= 0 && m.profile == run.live_profile && m.best_look >= 0) {
+        int set_size;
+        {
+            std::lock_guard<std::mutex> guard(C->lock);
+            set_size = C->looks[m.profile];
+        }
+        if (set_size >= face::POSES) {  // a set of poses (a single old template can't tell)
+            run.poses_seen |= (m.best_look % face::POSES) == 0 ? 1 : 2;
+        }
     }
     ESP_LOGD(TAG, "best %d %.3f second %.3f, run %d x%d, spread %.3f", m.best_profile, double(m.best),
              double(m.second), run.agreement.profile(), run.agreement.count(), double(run.liveness.spread()));
     if (agreed) {
-        if (!run.tuning.liveness || run.liveness.passed(run.tuning.live_spread)) {
+        const bool turned = run.poses_seen == 3 && run.liveness.passed(face::LIVE_SPREAD_POSES);
+        if (!run.tuning.liveness || run.liveness.passed(run.tuning.live_spread) || turned) {
             post(run, FACE_ID_OK, run.agreement.profile(), run.agreement.mean_similarity());
             return true;
         }
@@ -956,9 +975,12 @@ void finish(face_id_result_t result, int profile, float similarity, const Outcom
     set_status(final_status(kind, result));
     C->final_until_us = now + FINAL_STATUS_US;
     // Similarities and movement only (never face data): why a sign-in failed shows in the log.
-    ESP_LOGI(TAG, "%s: %s%s (best %.2f, movement %.2f, %d frames, %u ms)", kind == Op::Enroll ? "enroll" : "identify",
-             result_name(result), result == FACE_ID_OK && kind == Op::Identify ? ", a profile matched" : "",
-             double(C->last.best), double(C->last.spread), C->last.frames, unsigned(C->last.ms));
+    const uint8_t seen = o ? o->poses_seen : 0;
+    ESP_LOGI(TAG, "%s: %s%s (best %.2f, movement %.2f, poses matched %s, %d frames, %u ms)",
+             kind == Op::Enroll ? "enroll" : "identify", result_name(result),
+             result == FACE_ID_OK && kind == Op::Identify ? ", a profile matched" : "", double(C->last.best),
+             double(C->last.spread), seen == 3 ? "straight+side" : seen == 2 ? "side" : seen == 1 ? "straight" : "-",
+             C->last.frames, unsigned(C->last.ms));
     if (kind == Op::Enroll && enroll_done) {
         enroll_done(result, user);
     } else if (kind == Op::Identify && identify_done) {
