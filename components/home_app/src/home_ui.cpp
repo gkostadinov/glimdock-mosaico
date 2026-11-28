@@ -1924,6 +1924,9 @@ void edit_field(const std::string &title, const std::string &value, bool upper, 
 void pair_page()
 {
     const float w = VIEW - 2 * PAD;
+    if (G.pair.hub.empty()) {
+        G.pair.hub = hub.hub_url();  // the board's address: only the code is new
+    }
     text(G.root, "Swifty Home", PAD + 2, 14, w, c.text, 20, semi());
     text(G.root, hub.slot() >= 0 ? "Pair this profile with your hub, as a display of its own." : "Pair this display with your hub.",
          PAD + 2, 42, w, c.text2, 11);
@@ -1934,18 +1937,32 @@ void pair_page()
         icon(b, "chev", w - 28, 18, 16, c.tint_soft, 1.6f);
         click(pressable(b), std::move(fn));
     };
-    field(66, "Hub address", G.pair.hub.empty() ? "https://\xE2\x80\xA6" : G.pair.hub,
-          [] { edit_field("Hub address", G.pair.hub, false, 200, [](const std::string & t)
-    {
-        G.pair.hub = t;
-    });
-             });
-    field(126, "Pairing code", G.pair.code.empty() ? "From the owner's More \xE2\x86\x92 Passkeys \xE2\x86\x92 Wall displays" : G.pair.code,
-          [] { edit_field("Pairing code", G.pair.code, true, 12, [](const std::string & t)
-    {
-        G.pair.code = t;
-    });
-             });
+    const bool known = !hub.hub_url().empty() && G.pair.hub == hub.hub_url();
+    auto edit_hub = [] {
+        edit_field("Hub address", G.pair.hub, false, 200, [](const std::string & t) {
+            G.pair.hub = t;
+        });
+    };
+    if (known) {
+        // The board already knows the hub: the code is all that's asked.
+        field(66, "Pairing code", G.pair.code.empty() ? "From the owner's More \xE2\x86\x92 Passkeys \xE2\x86\x92 Wall displays" : G.pair.code,
+              [] { edit_field("Pairing code", G.pair.code, true, 12, [](const std::string & t)
+        {
+            G.pair.code = t;
+        });
+                 });
+        lv_obj_t *where = text(G.root, "Hub: " + G.pair.hub + "  \xC2\xB7  Change", PAD + 2, 132, w, c.text3, 10);
+        lv_obj_add_flag(where, LV_OBJ_FLAG_CLICKABLE);
+        click(where, edit_hub);
+    } else {
+        field(66, "Hub address", G.pair.hub.empty() ? "https://\xE2\x80\xA6" : G.pair.hub, edit_hub);
+        field(126, "Pairing code", G.pair.code.empty() ? "From the owner's More \xE2\x86\x92 Passkeys \xE2\x86\x92 Wall displays" : G.pair.code,
+              [] { edit_field("Pairing code", G.pair.code, true, 12, [](const std::string & t)
+        {
+            G.pair.code = t;
+        });
+                 });
+    }
     if (!G.pair.message.empty()) {
         text(G.root, G.pair.message, PAD + 2, 188, w, G.pair.ok ? c.ok : c.red, 10, wrapped());
     }
@@ -2357,7 +2374,7 @@ std::string pairing_note;  // the last pairing started from home_app_pair
 extern "C" void home_app_pair(const char *hub_url, const char *code)
 {
     using namespace home;
-    const std::string h = hub_url ? hub_url : "";
+    const std::string h = hub_url && *hub_url ? std::string(hub_url) : hub.hub_url();  // none given: the board's
     std::string clean;
     for (const char *c = code ? code : ""; *c; ++c)
         if (*c != ' ' && *c != '-') {

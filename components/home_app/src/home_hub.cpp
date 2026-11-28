@@ -424,6 +424,9 @@ void Hub::pair(const std::string &hub_url, const std::string &code, std::functio
             if (slot_ >= 0) {
                 own_ = true;  // this profile's own from now on; the board's stays
             }
+            if (shared_.hub.empty() || slot_ < 0) {
+                shared_.hub = base;  // the board's address: the next profile pairs by code alone
+            }
             drop_data();
             save();
             refresh();

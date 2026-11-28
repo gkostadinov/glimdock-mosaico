@@ -61,7 +61,8 @@ void home_app_set_exit_handler(void (*exit_to_launcher)(void));
 void home_app_set_read_only(bool read_only);
 
 // Pairs with a Swifty Home hub using a one-time display code, as the Pair
-// page does (LVGL task; Home must be started). The outcome shows in
+// page does (LVGL task; Home must be started); an empty hub_url uses the
+// board's (one address for every profile). The outcome shows in
 // home_app_pairing_info: "pairing", "paired as NAME" or "failed: WHY".
 void home_app_pair(const char *hub_url, const char *code);
 typedef struct {

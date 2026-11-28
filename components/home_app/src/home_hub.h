@@ -88,6 +88,12 @@ public:
     {
         return slot_;
     }
+    // The hub's address, one for the board: every profile pairs with it by
+    // code alone (empty until the first pairing, or set on the Pair page).
+    std::string hub_url() const
+    {
+        return !cfg.hub.empty() ? cfg.hub : shared_.hub;
+    }
     bool own_pairing() const
     {
         return slot_ >= 0 && own_;
