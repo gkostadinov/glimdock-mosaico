@@ -77,7 +77,21 @@ public:
     }
 
     void pair(const std::string &hub_url, const std::string &code, std::function<void(bool, const std::string &)> done);
+    // A profile's own pairing goes; it is back on the board's. Without one,
+    // the board's pairing goes.
     void unpair();
+    // Whose pairing this is (the shell's profiles): slot -1 the board's;
+    // a profile's own otherwise, on the board's until that profile pairs (it
+    // then pairs as label). Another slot drops what the last one loaded.
+    void use_profile(int slot, const std::string &label);
+    int slot() const
+    {
+        return slot_;
+    }
+    bool own_pairing() const
+    {
+        return slot_ >= 0 && own_;
+    }
     void execute(const std::string &action, const std::string &target, JsonDocument params, RunHandler done);
     void prepare(const std::string &action, const std::string &target, JsonDocument params, RunHandler done);
     void confirm(const DocPtr &prepared, RunHandler done);
@@ -103,6 +117,12 @@ private:
     void bump(const std::string &message = std::string(), int connected = -1);
     std::string request_id();
 
+    void drop_data();
+    void select_pairing();
+    int slot_ = -1;
+    bool own_ = false, started_ = false;
+    std::string label_;
+    Config shared_;  // the board's pairing
     bool active_ = true, state_inflight_ = false;
     uint32_t next_state_ = 0, next_lists_ = 0, next_id_ = 0, rid_ = 0;
     // The body of the response being handled, hashed: lists and state only

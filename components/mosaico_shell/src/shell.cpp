@@ -1603,6 +1603,14 @@ static void apply_profile()
     const uint8_t now = profiles_current();
     const bool someone_else = now != applied;
     applied = now;
+    {
+        // Home: the profile's own Swifty Home pairing (Guest and no profiles: the board's).
+        profile_t who{};
+        const bool someone = profiles_configured() && now != PROFILE_GUEST && profiles_get(now, &who);
+        char label[48];
+        snprintf(label, sizeof(label), "Mosaico \xC2\xB7 %s", someone ? who.name : "");
+        home_app_set_profile(someone ? int(now) : -1, someone ? label : "Mosaico");
+    }
     if (now != layout_profile) {
         // Their own home screen (set_layout saves it under their key: the same text).
         static char layout[1024];

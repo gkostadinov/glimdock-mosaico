@@ -191,6 +191,54 @@ void prefs_save(const std::string &hub, const std::string &token, const std::str
     nvs_close(handle);
 }
 
+namespace {
+struct SlotKeys {
+    char hub[8], token[8], name[8];
+};
+SlotKeys slot_keys(int slot)
+{
+    SlotKeys k;
+    snprintf(k.hub, sizeof(k.hub), "hub%d", slot & 15);
+    snprintf(k.token, sizeof(k.token), "tok%d", slot & 15);
+    snprintf(k.name, sizeof(k.name), "dn%d", slot & 15);
+    return k;
+}
+}  // namespace
+
+bool pairing_load(int slot, std::string &hub, std::string &token, std::string &name)
+{
+    nvs_handle_t handle;
+    if (slot < 0 || nvs_open("swifty", NVS_READONLY, &handle) != ESP_OK) {
+        return false;
+    }
+    const SlotKeys k = slot_keys(slot);
+    hub = nvs_string(handle, k.hub);
+    token = nvs_string(handle, k.token);
+    name = nvs_string(handle, k.name);
+    nvs_close(handle);
+    return !hub.empty() && !token.empty();
+}
+
+void pairing_save(int slot, const std::string &hub, const std::string &token, const std::string &name)
+{
+    nvs_handle_t handle;
+    if (slot < 0 || nvs_open("swifty", NVS_READWRITE, &handle) != ESP_OK) {
+        return;
+    }
+    const SlotKeys k = slot_keys(slot);
+    if (token.empty()) {
+        nvs_erase_key(handle, k.hub);
+        nvs_erase_key(handle, k.token);
+        nvs_erase_key(handle, k.name);
+    } else {
+        nvs_set_str(handle, k.hub, hub.c_str());
+        nvs_set_str(handle, k.token, token.c_str());
+        nvs_set_str(handle, k.name, name.c_str());
+    }
+    nvs_commit(handle);
+    nvs_close(handle);
+}
+
 int prefs_clock_zone()
 {
     nvs_handle_t handle;

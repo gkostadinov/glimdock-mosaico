@@ -1866,16 +1866,34 @@ void settings_page()
     text(corners, "Launcher (AI key) \xE2\x86\x92 Settings \xE2\x86\x92 Corners.", 14, 30, w - 28, c.text2, 10);
     y += 64;
     lv_obj_t *info = card(sc, PAD, y, w, 76);
-    text(info, "Paired with", 14, 10, w - 28, c.text2, 10);
+    // With profiles, whose pairing this is: the profile's own, or the board's.
+    text(info, hub.slot() < 0 ? "Paired with" : hub.own_pairing() ? "This profile's own pairing with" : "The board's pairing with",
+         14, 10, w - 28, c.text2, 10);
     text(info, hub.cfg.hub, 14, 26, w - 28, c.text, 12, semi());
     text(info, "As " + (hub.cfg.name.empty() ? std::string("Wall display") : hub.cfg.name) + " \xC2\xB7 " +
          (hub.status.connected ? std::string("connected") : hub.status.message), 14, 48, w - 28, c.text2, 10);
     y += 84;
     text(sc, "The owner can remove this display from the web app: More \xE2\x86\x92 Passkeys \xE2\x86\x92 Wall displays.", PAD + 2, y, w, c.text3, 9, wrapped());
     y += 30;
+    if (hub.slot() >= 0 && !hub.own_pairing()) {
+        // On the board's pairing: pair this profile as a display of its own,
+        // so the hub can share devices with it differently.
+        PillOpts own;
+        own.on = true;
+        pill(sc, PAD, y, w, 40, "Pair this profile separately", [] {
+            if (refused_read_only()) {
+                return;
+            }
+            G.pair.hub = hub.cfg.hub;
+            G.pair.message.clear();
+            open(Page::Pair);
+        }, own);
+        y += 48;
+    }
     PillOpts red;
     red.color = c.red;
-    pill(sc, PAD, y, w, 40, G.confirm_unpair ? "Tap again to unpair" : "Unpair this display", [] {
+    pill(sc, PAD, y, w, 40, G.confirm_unpair ? "Tap again to unpair"
+    : hub.own_pairing() ? "Unpair this profile (back to the board's)" : "Unpair this display", [] {
         if (G.confirm_unpair && !refused_read_only()) {
             G.confirm_unpair = false;
             hub.unpair();
@@ -1907,7 +1925,8 @@ void pair_page()
 {
     const float w = VIEW - 2 * PAD;
     text(G.root, "Swifty Home", PAD + 2, 14, w, c.text, 20, semi());
-    text(G.root, "Pair this display with your hub.", PAD + 2, 42, w, c.text2, 11);
+    text(G.root, hub.slot() >= 0 ? "Pair this profile with your hub, as a display of its own." : "Pair this display with your hub.",
+         PAD + 2, 42, w, c.text2, 11);
     auto field = [&](float y, const char *label, const std::string & value, std::function<void()> fn) {
         lv_obj_t *b = card(G.root, PAD, y, w, 52, 14);
         text(b, label, 14, 8, w - 28, c.text2, 10);
@@ -1966,6 +1985,13 @@ void pair_page()
         });
         dirty();
     }, go);
+    if (hub.paired()) {
+        // Opened from Settings to pair this profile on its own: back keeps the board's.
+        pill(G.root, PAD, 288, w, 40, "Back", [] {
+            G.pair.message.clear();
+            open(Page::Settings);
+        });
+    }
 }
 
 // Typing: a text field and the shared Mosaico keyboard, built once (the page
@@ -2368,11 +2394,31 @@ extern "C" void home_app_pair(const char *hub_url, const char *code)
     });
 }
 
+extern "C" void home_app_set_profile(int slot, const char *label)
+{
+    using namespace home;
+    if (slot != hub.slot()) {
+        G.pair.busy = false;  // a pairing started for the last profile never answers now
+        G.pair.message.clear();
+        G.confirm_unpair = false;
+    }
+    hub.use_profile(slot, label ? label : "");
+    if (G.built) {
+        if (!hub.paired() && G.page != Page::Pair) {
+            open(Page::Pair);
+        } else if (hub.paired() && G.page == Page::Pair) {
+            open(Page::Home);
+        }
+        dirty();
+    }
+}
+
 extern "C" void home_app_pairing_info(home_pairing_info_t *out)
 {
     using namespace home;
     memset(out, 0, sizeof(*out));
     out->paired = hub.paired();
+    out->own = hub.own_pairing();
     strlcpy(out->hub, hub.cfg.hub.c_str(), sizeof(out->hub));
     strlcpy(out->name, hub.cfg.name.c_str(), sizeof(out->name));
     strlcpy(out->note, pairing_note.c_str(), sizeof(out->note));

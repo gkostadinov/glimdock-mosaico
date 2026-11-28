@@ -84,9 +84,52 @@ std::string trim_slashes(std::string url)
 }
 }  // namespace
 
+// The profile's own pairing, else the board's.
+void Hub::select_pairing()
+{
+    Config own;
+    own_ = slot_ >= 0 && pairing_load(slot_, own.hub, own.token, own.name);
+    cfg = own_ ? own : shared_;
+}
+
+void Hub::drop_data()
+{
+    state.reset();
+    me.reset();
+    devices.reset();
+    rooms.reset();
+    scenes.reset();
+    catalog_doc.reset();
+    catalog.clear();
+    seen_.clear();
+    pending_.clear();  // answers still on the way are for the last pairing: ignored (poll)
+    timers_.clear();
+    state_inflight_ = false;
+    status.connected = false;
+}
+
+void Hub::use_profile(int slot, const std::string &label)
+{
+    label_ = label;
+    if (slot == slot_) {
+        return;
+    }
+    slot_ = slot;
+    if (!started_) {
+        return;  // start() picks it
+    }
+    std::fill(cfg.token.begin(), cfg.token.end(), '\0');
+    drop_data();
+    select_pairing();
+    bump(paired() ? "Connecting to your home" : "Not paired", 0);
+    refresh();
+}
+
 void Hub::start()
 {
-    prefs_load(cfg.hub, cfg.token, cfg.name, prefs.theme, prefs.room);
+    prefs_load(shared_.hub, shared_.token, shared_.name, prefs.theme, prefs.room);
+    select_pairing();
+    started_ = true;
     if (!worker_started) {
         worker_started = true;
 #ifdef ESP_PLATFORM
@@ -109,8 +152,14 @@ void Hub::start()
 
 void Hub::save()
 {
-    // NVS writes in place: the token survives a sudden reset.
-    prefs_save(cfg.hub, cfg.token, cfg.name, prefs.theme, prefs.room);
+    // NVS writes in place: the token survives a sudden reset. A profile's own
+    // pairing goes beside the board's, which stays as it was.
+    if (own_pairing()) {
+        pairing_save(slot_, cfg.hub, cfg.token, cfg.name);
+    } else {
+        shared_ = cfg;
+    }
+    prefs_save(shared_.hub, shared_.token, shared_.name, prefs.theme, prefs.room);
 }
 
 void Hub::bump(const std::string &message, int connected)
@@ -365,13 +414,17 @@ void Hub::pair(const std::string &hub_url, const std::string &code, std::functio
     const std::string base = trim_slashes(hub_url);
     JsonDocument body;
     body["code"] = code;
-    body["name"] = "Mosaico";
+    body["name"] = label_.empty() ? std::string("Mosaico") : label_;  // "Mosaico · Partner": the hub's sharing tells them apart
     request("POST", "/auth/display/exchange", &body,
     [this, base, done](int status_code, const DocPtr & doc, const std::string & error) {
         if (status_code == 200 && doc && (*doc)["token"].is<const char *>()) {
             cfg.hub = base;
             cfg.token = (*doc)["token"].as<const char *>();
             cfg.name = (*doc)["display"]["name"] | "Wall display";
+            if (slot_ >= 0) {
+                own_ = true;  // this profile's own from now on; the board's stays
+            }
+            drop_data();
             save();
             refresh();
             bump("Paired as " + cfg.name, 0);
@@ -392,16 +445,17 @@ void Hub::pair(const std::string &hub_url, const std::string &code, std::functio
 void Hub::unpair()
 {
     std::fill(cfg.token.begin(), cfg.token.end(), '\0');
+    drop_data();
+    if (own_pairing()) {
+        pairing_save(slot_, "", "", "");  // erased: back on the board's pairing
+        own_ = false;
+        cfg = shared_;
+        bump(paired() ? "Back on the board's pairing" : "Not paired", 0);
+        refresh();
+        return;
+    }
     cfg.token.clear();
     cfg.name.clear();
-    state.reset();
-    me.reset();
-    devices.reset();
-    rooms.reset();
-    scenes.reset();
-    catalog_doc.reset();
-    catalog.clear();
-    seen_.clear();
     save();
     bump("Not paired", 0);
 }

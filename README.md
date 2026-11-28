@@ -182,6 +182,10 @@ it may change the network or the profiles.
 - **Each profile has its own home screen**: what one moves, hides or adds
   stays theirs. A profile starts from the board's home screen as it was
   before profiles.
+- **Each profile can pair with Swifty Home on its own** (Home, Settings,
+  "Pair this profile separately"), as a display named "Mosaico · <name>", so
+  the hub can share devices with each person differently. Until then a
+  profile uses the board's pairing, as Guest does.
 - **Guest** is what the board shows when nobody is signed in: by default Home
   and Swifty read-only, Tools, the Calculator and Games. The board goes back to
   it after five minutes unused (two in full mode).

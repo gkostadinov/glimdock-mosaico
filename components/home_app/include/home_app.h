@@ -66,9 +66,15 @@ void home_app_set_read_only(bool read_only);
 void home_app_pair(const char *hub_url, const char *code);
 typedef struct {
     bool paired;
+    bool own;  // the signed-in profile's own pairing (not the board's)
     char hub[160], name[64], note[128];
 } home_pairing_info_t;
 void home_app_pairing_info(home_pairing_info_t *out);
+// Whose pairing Home uses (the shell's profiles, LVGL task): slot -1 the
+// board's; a profile's own (0-15) otherwise, on the board's until that profile
+// pairs, as label ("Mosaico · Partner", so the hub's sharing can set it apart).
+// Another slot drops what the last pairing loaded and loads again.
+void home_app_set_profile(int slot, const char *label);
 
 #ifdef __cplusplus
 }

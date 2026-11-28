@@ -43,6 +43,11 @@ void prefs_load(std::string &hub, std::string &token, std::string &name, int &th
     room.clear();
 }
 void prefs_save(const std::string &, const std::string &, const std::string &, int, const std::string &) {}
+bool pairing_load(int, std::string &, std::string &, std::string &)
+{
+    return false;  // the preview: every profile on the board's pairing
+}
+void pairing_save(int, const std::string &, const std::string &, const std::string &) {}
 int prefs_clock_zone()
 {
     return 0;
