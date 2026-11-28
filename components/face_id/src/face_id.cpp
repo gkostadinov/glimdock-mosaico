@@ -76,7 +76,7 @@ constexpr int64_t NO_FRAMES_US = 4000000, BUSY_RETRY_US = 1000000, NO_CAMERA_RET
 constexpr size_t MODEL_HEADROOM = 1536 * 1024;  // PSRAM the two models' arenas need, with room to spare
 constexpr uint8_t RPC_FACE = 62;  // the sub-command of RPC 54 (iris_ext.h)
 constexpr const char *NVS_NAMESPACE = "face_id";
-constexpr uint8_t TUNING_VERSION = 1;
+constexpr uint8_t TUNING_VERSION = 2;  // 2: liveness off and 2 frames by default; earlier saved tunings are dropped
 
 enum class Op : uint8_t { None, Enroll, Identify, Look };
 
@@ -105,6 +105,7 @@ struct Outcome {  // worker -> LVGL task; gen 0: nothing posted
     bool stranger = false;
     int poses = 0;  // an enrollment's poses taken (the set is padded from the last)
     uint8_t poses_seen = 0;  // a sign-in's: straight (1) and side (2) templates matched best
+    int measured = 0, matched = 0;  // a sign-in's frames measured (embedded) and matched
 };
 
 struct Last {  // the last finished operation (RPC 54 · 62)
@@ -481,7 +482,7 @@ struct Run {
     int64_t pose_started_us = 0;
     // A sign-in's: frames in a row without a face, the profile the movement is
     // measured for, and whether frames ever agreed on a profile
-    int lost = 0, live_profile = -1;
+    int lost = 0, live_profile = -1, matched_frames = 0;  // frames that passed threshold and margin
     bool agreed_once = false;
     // Which of the matched profile's templates came out best: bit 0 a straight
     // one, bit 1 a side one (both: the head turned, as a photo can't)
@@ -516,6 +517,8 @@ void post(const Run &run, face_id_result_t result, int profile, float similarity
     o.stranger = run.stranger;
     o.poses = run.op == Op::Enroll ? std::min(run.pose, face::POSES) : 0;
     o.poses_seen = run.poses_seen;
+    o.measured = run.measured;
+    o.matched = run.matched_frames;
 }
 
 // What a run that ran out of time found most.
@@ -772,7 +775,12 @@ bool process(Run &run)
         m = face::best_match_looks(C->query, n, table, counts, run.tuning);
     }
     run.best = fmaxf(run.best, m.best);
-    const bool agreed = run.agreement.push(m.profile, m.best, run.tuning.agree);
+    if (m.profile >= 0) {
+        ++run.matched_frames;
+    }
+    // A strong single frame decides by itself; otherwise frames must agree.
+    const bool agreed = run.agreement.push(m.profile, m.best, run.tuning.agree) ||
+                        (m.profile >= 0 && m.best >= face::STRONG_MATCH && m.profile == run.agreement.profile());
     run.agreed_once = run.agreed_once || agreed;
     // The movement belongs to the profile matched: it starts over only for
     // another profile (or once the face is gone), not when a frame misses.
@@ -976,11 +984,12 @@ void finish(face_id_result_t result, int profile, float similarity, const Outcom
     C->final_until_us = now + FINAL_STATUS_US;
     // Similarities and movement only (never face data): why a sign-in failed shows in the log.
     const uint8_t seen = o ? o->poses_seen : 0;
-    ESP_LOGI(TAG, "%s: %s%s (best %.2f, movement %.2f, poses matched %s, %d frames, %u ms)",
+    ESP_LOGI(TAG, "%s: %s%s (best %.2f, %d of %d measured frames matched, movement %.2f, poses %s, %d frames, %u ms)",
              kind == Op::Enroll ? "enroll" : "identify", result_name(result),
              result == FACE_ID_OK && kind == Op::Identify ? ", a profile matched" : "", double(C->last.best),
-             double(C->last.spread), seen == 3 ? "straight+side" : seen == 2 ? "side" : seen == 1 ? "straight" : "-",
-             C->last.frames, unsigned(C->last.ms));
+             o ? o->matched : 0, o ? o->measured : 0, double(C->last.spread),
+             seen == 3 ? "straight+side" : seen == 2 ? "side" : seen == 1 ? "straight" : "-", C->last.frames,
+             unsigned(C->last.ms));
     if (kind == Op::Enroll && enroll_done) {
         enroll_done(result, user);
     } else if (kind == Op::Identify && identify_done) {

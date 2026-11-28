@@ -59,8 +59,10 @@ bool dequantize(const Template &t, size_t bytes, float *out, int n);
 struct Tuning {
     float threshold = 0.55f;  // cosine similarity a match needs (ESP-DL's recogniser uses 0.5)
     float margin = 0.06f;     // ... and its lead over the second-best profile
-    int agree = 3;            // consecutive frames on the same profile
-    bool liveness = true;     // the nose must move against the face's plane
+    int agree = 2;            // consecutive frames on the same profile
+    // The nose must move against the face's plane (keeps a photo out). Off by
+    // default: the owner wants a glance to sign in; face_id_set_liveness turns it on.
+    bool liveness = false;
     // How far (a or b of NosePose, smoothed) the tracked face must move. A turn
     // that also moves the best match between the straight template and a side
     // one (a set of poses) needs only LIVE_SPREAD_POSES: a flat photo can't.
@@ -75,6 +77,10 @@ struct Match {
     int best_look = -1;  // best_match_looks: which of best_profile's templates scored best
 };
 constexpr float LIVE_SPREAD_POSES = 0.06f;
+// One frame this close to a profile (with the margin) is enough on its own:
+// the owner's frames reach 0.84-0.92 on the board, other people's faces
+// hardly ever pass 0.70 with this model.
+constexpr float STRONG_MATCH = 0.70f;
 // templates[p] points at profile p's unit vector (nullptr: not enrolled).
 Match best_match(const float *query, int n, const float *const templates[PROFILES], const Tuning &tuning);
 // The same over several templates a profile: its score is its best template's.
