@@ -98,6 +98,15 @@ CONFIG_BOOTLOADER_LOG_LEVEL_ERROR=y
 # internal or DMA memory asks for it (heap_caps_malloc).
 CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=0
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+# Few static Wi-Fi receive buffers (internal RAM, taken when Wi-Fi starts):
+# ESP-IDF's 16 cost ~22 KB more than these, enough to leave TLS and font
+# drawing short once an app is open. Boards have run these values; they were
+# only in a local build's sdkconfig, so fresh checkouts built with the defaults.
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=2
+CONFIG_ESP_WIFI_RX_BA_WIN=2
+CONFIG_WIFI_RMT_STATIC_RX_BUFFER_NUM=10
+CONFIG_WIFI_RMT_RX_BA_WIN=6
+CONFIG_LWIP_TCP_OOSEQ_MAX_PBUFS=4
 # TLS buffers in PSRAM: two apps keep sessions open, and the display needs
 # internal DMA memory for every SPI transfer.
 CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
