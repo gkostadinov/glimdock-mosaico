@@ -13,6 +13,9 @@ std::unique_ptr<Game> make_skyglide();
 std::unique_ptr<Game> make_jellystorm();
 std::unique_ptr<Game> make_pinball();
 std::unique_ptr<Game> make_rally();
+std::unique_ptr<Game> make_tiltway();
+std::unique_ptr<Game> make_siege();
+std::unique_ptr<Game> make_echo();
 
 int64_t (*clock_us)() = nullptr;
 
@@ -29,8 +32,14 @@ std::unique_ptr<Game> make_game(int index)
         return make_jellystorm();
     case 4:
         return make_pinball();
-    default:
+    case 5:
         return make_rally();
+    case 6:
+        return make_tiltway();
+    case 7:
+        return make_siege();
+    default:
+        return make_echo();
     }
 }
 
@@ -74,7 +83,10 @@ float value_noise(float x, float y, int period, uint32_t seed)
     return mixf(mixf(a, b, fx), mixf(c, d, fx), fy);
 }
 
-void fill_poly(uint16_t *fb, const P2 *pts, int n, uint16_t color, bool transposed)
+namespace {
+// The rows of a convex polygon: span(y, x1, x2) for each, clipped to the frame.
+template <class Span>
+inline void scan_poly(const P2 *pts, int n, Span span)
 {
     if (n < 3) {
         return;
@@ -108,9 +120,16 @@ void fill_poly(uint16_t *fb, const P2 *pts, int n, uint16_t color, bool transpos
             }
         }
         const int x1 = std::max(0, int(ceilf(xl - 0.5f))), x2 = std::min(W - 1, int(floorf(xr - 0.5f)));
-        if (x1 > x2) {
-            continue;
+        if (x1 <= x2) {
+            span(y, x1, x2);
         }
+    }
+}
+}  // namespace
+
+void fill_poly(uint16_t *fb, const P2 *pts, int n, uint16_t color, bool transposed)
+{
+    scan_poly(pts, n, [&](int y, int x1, int x2) {
         if (!transposed) {
             std::fill_n(fb + y * W + x1, x2 - x1 + 1, color);
         } else {
@@ -118,7 +137,21 @@ void fill_poly(uint16_t *fb, const P2 *pts, int n, uint16_t color, bool transpos
                 fb[x * H + y] = color;
             }
         }
+    });
+}
+
+void tint_poly(uint16_t *fb, const P2 *pts, int n, uint16_t color, int k, bool transposed)
+{
+    if (k <= 0) {
+        return;
     }
+    const uint32_t add = spread(color) * uint32_t(std::min(k, 32)), keep = uint32_t(32 - std::min(k, 32));
+    scan_poly(pts, n, [&](int y, int x1, int x2) {
+        for (int x = x1; x <= x2; ++x) {
+            uint16_t &p = fb[at(x, y, transposed)];
+            p = unspread((spread(p) * keep + add) >> 5);
+        }
+    });
 }
 
 void line(uint16_t *fb, float x0, float y0, float x1, float y1, uint16_t color, bool transposed)

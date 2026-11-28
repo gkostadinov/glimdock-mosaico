@@ -32,9 +32,8 @@ bool Camera::screen(V3 world, P2 *out, float *depth) const
     return true;
 }
 
-void Camera::poly(uint16_t *fb, const V3 *v, int n, uint16_t color) const
+int Camera::clip(const V3 *v, int n, P2 *out) const
 {
-    P2 out[16];
     int m = 0;
     for (int i = 0; i < n && m < 15; ++i) {
         const V3 &a = v[i], &b = v[(i + 1) % n];
@@ -47,7 +46,24 @@ void Camera::poly(uint16_t *fb, const V3 *v, int n, uint16_t color) const
             out[m++] = project({a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, near});
         }
     }
-    fill_poly(fb, out, m, color, transposed);
+    return m;
+}
+
+void Camera::poly(uint16_t *fb, const V3 *v, int n, uint16_t color) const
+{
+    P2 out[16];
+    fill_poly(fb, out, clip(v, n, out), color, transposed);
+}
+
+void Camera::tint_world(uint16_t *fb, const V3 *world, int n, uint16_t color, int k) const
+{
+    V3 c[16];
+    n = std::min(n, 16);
+    for (int i = 0; i < n; ++i) {
+        c[i] = to_cam(world[i]);
+    }
+    P2 out[16];
+    tint_poly(fb, out, clip(c, n, out), color, k, transposed);
 }
 
 void Camera::poly_world(uint16_t *fb, const V3 *world, int n, uint16_t color) const
@@ -142,6 +158,89 @@ void draw_mesh(uint16_t *fb, const Camera &cam, const Mesh &mesh, const Pose &po
             cam.edge(fb, b, d, trim);
             cam.edge(fb, d, a, trim);
         }
+    }
+}
+
+void draw_faces(uint16_t *fb, const Camera &cam, const FaceMesh &mesh, const Pose &pose, const FaceStyle &style)
+{
+    V3 c[32];
+    const int nv = std::min(mesh.nverts, 32);
+    V3 middle{0, 0, 0};
+    for (int i = 0; i < nv; ++i) {
+        c[i] = cam.to_cam(pose_point(pose, mesh.verts[i]));
+        middle = middle + c[i] * (1.0f / float(nv));
+    }
+    struct Face {
+        float z;
+        int i;
+    } order[32];
+    const int nf = std::min(mesh.nfaces, 32);
+    for (int i = 0; i < nf; ++i) {
+        const uint8_t *f = mesh.faces[i];
+        order[i] = {c[f[0]].z + c[f[1]].z + c[f[2]].z + c[f[3]].z, i};
+    }
+    std::sort(order, order + nf, [](const Face & a, const Face & b) {
+        return a.z > b.z;
+    });
+    const V3 light = norm(style.light);
+    const uint16_t flat = hex(style.fill);
+    for (int k = 0; k < nf; ++k) {
+        const uint8_t *f = mesh.faces[order[k].i];
+        const int n = f[3] == f[2] ? 3 : 4;
+        V3 v[4];
+        bool any = false;
+        for (int i = 0; i < n; ++i) {
+            v[i] = c[f[i]];
+            any = any || v[i].z >= cam.near;
+        }
+        if (!any) {
+            continue;
+        }
+        V3 nrm = norm(cross(v[1] - v[0], v[2] - v[0]));
+        V3 g = v[0] + v[1] + v[2];
+        if (n == 4) {
+            g = g + v[3];
+        }
+        g = g * (1.0f / float(n));
+        if (dot(nrm, g - middle) < 0) {
+            nrm = nrm * -1;
+        }
+        if (dot(nrm, g) >= 0) {
+            continue;  // turned away
+        }
+        const uint16_t color = style.ambient >= 1 ? flat : shade(style.fill, style.ambient + (1 - style.ambient) * fabsf(dot(nrm, light)));
+        cam.poly(fb, v, n, color);
+        if (style.edges) {
+            for (int i = 0; i < n; ++i) {
+                cam.edge(fb, v[i], v[(i + 1) % n], style.edge);
+            }
+        }
+    }
+}
+
+void draw_box(uint16_t *fb, const Camera &cam, V3 lo, V3 hi, uint32_t color, float ambient, uint32_t fog, float f, V3 light)
+{
+    light = norm(light);
+    const auto face = [&](V3 a, V3 b, V3 c, V3 d, V3 n) {
+        const V3 nc{dot(n, cam.right), dot(n, cam.up), dot(n, cam.fwd)};
+        const V3 w[4] = {a, b, c, d};
+        cam.poly_world(fb, w, 4, shade(color, ambient + (1 - ambient) * fabsf(dot(nc, light)), fog, f));
+    };
+    const V3 &p = cam.pos;
+    if (p.z < lo.z) {
+        face({lo.x, lo.y, lo.z}, {hi.x, lo.y, lo.z}, {hi.x, hi.y, lo.z}, {lo.x, hi.y, lo.z}, {0, 0, -1});
+    } else if (p.z > hi.z) {
+        face({lo.x, lo.y, hi.z}, {hi.x, lo.y, hi.z}, {hi.x, hi.y, hi.z}, {lo.x, hi.y, hi.z}, {0, 0, 1});
+    }
+    if (p.x < lo.x) {
+        face({lo.x, lo.y, lo.z}, {lo.x, lo.y, hi.z}, {lo.x, hi.y, hi.z}, {lo.x, hi.y, lo.z}, {-1, 0, 0});
+    } else if (p.x > hi.x) {
+        face({hi.x, lo.y, lo.z}, {hi.x, lo.y, hi.z}, {hi.x, hi.y, hi.z}, {hi.x, hi.y, lo.z}, {1, 0, 0});
+    }
+    if (p.y > hi.y) {
+        face({lo.x, hi.y, lo.z}, {hi.x, hi.y, lo.z}, {hi.x, hi.y, hi.z}, {lo.x, hi.y, hi.z}, {0, 1, 0});
+    } else if (p.y < lo.y) {
+        face({lo.x, lo.y, lo.z}, {hi.x, lo.y, lo.z}, {hi.x, lo.y, hi.z}, {lo.x, lo.y, hi.z}, {0, -1, 0});
     }
 }
 

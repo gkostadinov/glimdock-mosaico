@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Helpers the three games share: RGB565 colour maths, a small random number
+// Helpers the games share: RGB565 colour maths, a small random number
 // generator, value noise and a flat polygon and line rasterizer.
 #pragma once
 
@@ -157,6 +157,9 @@ struct P2 {
 };
 // A convex polygon (screen pixels), filled flat; clipped to the frame.
 void fill_poly(uint16_t *fb, const P2 *pts, int n, uint16_t color, bool transposed = false);
+// The same, see-through: what is under it mixed towards color by k (0..32):
+// shadows (towards black), glass and panels.
+void tint_poly(uint16_t *fb, const P2 *pts, int n, uint16_t color, int k, bool transposed = false);
 // A line, clipped to the frame.
 void line(uint16_t *fb, float x0, float y0, float x1, float y1, uint16_t color, bool transposed = false);
 // A glowing dot: colour added with a soft falloff over radius r, solid core.

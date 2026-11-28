@@ -68,7 +68,8 @@ What the measurements taught so far:
   40 MHz QSPI link's limit.
 - **The games share one engine** (`components/games_app/src/games_3d.h`): a
   camera with near-plane clipping, flat-shaded meshes drawn far faces first,
-  and particles, over the frame and raster helpers of `games_common.h`. A new
+  faced solids drawn with hidden lines (Grid Siege's vector look), lit boxes,
+  see-through shapes (shadows, glass) and particles, over the frame and raster helpers of `games_common.h`. A new
   game draws through it; a ray caster or voxel terrain draws its world only
   where that is faster, with the engine's meshes on top.
 - **Games are bound by PSRAM bandwidth, not the CPU.** Each game draws a
@@ -78,7 +79,7 @@ What the measurements taught so far:
   and the voxel terrain draw column by column into a transposed frame, so
   their writes run along memory, and the voxel map keeps height and colour
   side by side. The 10-second `games:` log line gives each game's drawing time
-  by section; all six run at about 30 fps.
+  by section; all nine run at about 30 fps.
 
 ## Checks
 
@@ -91,9 +92,9 @@ pre-commit run --all-files
 The project hooks run the ESP-Mosaico toolkit's checks from the workspace
 (`../../submodule/esp-mosaico-utils`).
 
-Skyglide's and Ridge Rally's difficulty curves have a simulation on the
-computer (fixed seeds, scripted input, each game's own pilot playing real
-runs): after changing either game's tuning, check that a run still gets
+The difficulty curves of Skyglide, Ridge Rally, Tiltway, Grid Siege and Echo
+Court have a simulation on the computer (fixed seeds, scripted input, each
+game's own pilot playing real runs): after changing one of these games' tuning, check that a run still gets
 through the gentle start, lasts a few minutes and can end each way.
 
 ```sh
@@ -119,7 +120,7 @@ The shell registers RPCs on service `0x4744` (18244), callable with
 | 15 | seconds (starts) / none (result) | Time spent in every LVGL timer callback, by address (symbolise with `addr2line`). |
 | 16 | none | Internal and DMA memory (free, largest block, lowest, blocks) and every task whose stack is in internal RAM, with its unused bytes. |
 | 24 | none | Camera facing and why. |
-| 30 | app (`00` launcher … `07` Gallery, `08` Webcam, `09` Interaction, `0A` Calculator, `0B` VPN, `0C` Games), then a Tools tab (`00` torch, `01` level, `02` compass; the old `03`–`05` open Calculator, Interaction and Webcam), a Glimdock page (`00` Systems, `01` Clock, … `0A` Agents) or a game's title screen (`00` Ember Crypt … `05` Ridge Rally, `FF` the picker) | Opens an app. |
+| 30 | app (`00` launcher … `07` Gallery, `08` Webcam, `09` Interaction, `0A` Calculator, `0B` VPN, `0C` Games), then a Tools tab (`00` torch, `01` level, `02` compass; the old `03`–`05` open Calculator, Interaction and Webcam), a Glimdock page (`00` Systems, `01` Clock, … `0A` Agents) or a game's title screen (`00` Ember Crypt … `05` Ridge Rally, `06` Tiltway, `07` Grid Siege, `08` Echo Court, `FF` the picker) | Opens an app. |
 | 40 | op `00` status; `01` begin (u32 size), `02` chunk, `03` commit, `04` abort; `05` status from an offset (u32) | The board configuration that `tools/mosaico-config.py` reads and writes. The status is longer than one reply: read it with `05` a page at a time until an empty page. |
 | 41, 42 | text / `01`, `00` | Swifty says something / listens. |
 | 43 | seconds, `01` (encode with no computer watching), rotation ÷ 90 + 1, `02` (YUV420) | A timed USB webcam session that ends by itself. |

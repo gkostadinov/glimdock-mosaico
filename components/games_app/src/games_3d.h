@@ -68,6 +68,11 @@ struct Camera {
     void edge(uint16_t *fb, V3 a, V3 b, uint16_t color) const;
     // A world-space shape.
     void poly_world(uint16_t *fb, const V3 *world, int n, uint16_t color) const;
+    // A see-through world-space shape: what is under it mixed towards color
+    // by k (0..32): shadows, glass, panels.
+    void tint_world(uint16_t *fb, const V3 *world, int n, uint16_t color, int k) const;
+    // Camera-space corners clipped at the near plane, on the screen; the count.
+    int clip(const V3 *cam, int n, P2 *out) const;
     void edge_world(uint16_t *fb, V3 a, V3 b, uint16_t color) const
     {
         edge(fb, to_cam(a), to_cam(b), color);
@@ -102,6 +107,28 @@ struct MeshStyle {
 void draw_mesh(uint16_t *fb, const Camera &cam, const Mesh &mesh, const Pose &pose, const MeshStyle &style = {});
 // A model-space point of a posed mesh, in the world.
 V3 pose_point(const Pose &pose, V3 model);
+
+// A convex solid of flat faces (quads, or triangles that repeat their last
+// corner), drawn with hidden lines: the faces turned to the camera filled,
+// then their edges, with no triangle diagonals. The vector look, and blocks.
+struct FaceMesh {
+    const V3 *verts;
+    int nverts;
+    const uint8_t (*faces)[4];
+    int nfaces;
+};
+struct FaceStyle {
+    uint32_t fill = 0x000000;  // 0xRRGGBB
+    float ambient = 1;          // 1: flat fill; less: lit (MeshStyle's light)
+    V3 light{0.4f, 0.9f, -0.3f};
+    bool edges = true;
+    uint16_t edge = 0xFFFF;
+};
+void draw_faces(uint16_t *fb, const Camera &cam, const FaceMesh &mesh, const Pose &pose, const FaceStyle &style = {});
+// An upright box from lo to hi (world), its faces turned to the camera lit
+// (light in camera space) and mixed towards fog by f.
+void draw_box(uint16_t *fb, const Camera &cam, V3 lo, V3 hi, uint32_t color, float ambient = 0.45f, uint32_t fog = 0, float f = 0,
+              V3 light = {0.4f, 0.9f, -0.3f});
 
 // Sparks, dust and debris: points that fly, fall and fade, drawn as glows.
 class Particles {

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// Games for the ESP-Mosaico shell: six retro 3D games on one small engine
+// Games for the ESP-Mosaico shell: nine retro 3D games on one small engine
 // (Ember Crypt, a lantern-lit maze crawl; Starbore, a neon tunnel flyer;
 // Skyglide, a glider over voxel hills; Jellystorm, a wave shooter; Lunar
-// Flip, pinball; Ridge Rally, a road racer), a picker, title screens and best
-// scores kept in NVS.
+// Flip, pinball; Ridge Rally, a road racer; Tiltway, a marble run; Grid
+// Siege, a vector tank battle; Echo Court, a tunnel paddle duel), a picker,
+// title screens and best scores kept in NVS.
 // Played by touch, or by tilting and turning the board (accelerometer and
 // gyroscope), with the Interaction sub-board's buttons and lights when one is
 // fitted. UI calls run on the LVGL task (or with its lock held).
@@ -58,7 +59,8 @@ void games_app_set_active(bool active);
 // A game is being played (not paused): the always-on display waits.
 bool games_app_playing(void);
 // Straight to a game's title screen (0 Ember Crypt, 1 Starbore, 2 Skyglide,
-// 3 Jellystorm, 4 Lunar Flip, 5 Ridge Rally), -1 the picker.
+// 3 Jellystorm, 4 Lunar Flip, 5 Ridge Rally, 6 Tiltway, 7 Grid Siege, 8 Echo
+// Court), -1 the picker.
 void games_app_select(int game);
 
 #ifdef __cplusplus

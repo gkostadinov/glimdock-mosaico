@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Skyglide and Ridge Rally get harder as a run goes on, and runs end: a
+// Skyglide, Ridge Rally, Tiltway, Grid Siege and Echo Court get harder as a
+// run goes on, and runs end: a
 // simulation at 30 steps a second with fixed seeds (CMakeLists.txt says how
 // to build it). Each game's own pilot, the title screen's playing a real
 // run, stands in for a good player: it should get through the gentle first
@@ -22,7 +23,7 @@ using games::Hud;
 using games::Input;
 
 constexpr float DT = 1.0f / 30;
-constexpr int SKYGLIDE = 2, RALLY = 5;
+constexpr int SKYGLIDE = 2, RALLY = 5, TILTWAY = 6, SIEGE = 7, ECHO = 8;
 int failures = 0;
 bool verbose = false;
 
@@ -80,7 +81,7 @@ void pilots(int game, const char *name, int runs, float first, float least, floa
         all.push_back(play(game, seed, 900, nullptr, verbose && i < 2));
         const Run &r = all.back();
         printf("    seed %5u  %6.1f s  stage %2d  score %7d  %s\n", unsigned(seed), double(r.seconds), r.stage, r.score,
-               r.ending.empty() ? "(still flying at the limit)" : r.ending.c_str());
+               r.ending.empty() ? "(still going at the limit)" : r.ending.c_str());
     }
     std::vector<float> times;
     int ended = 0, best_stage = 0, by_stage[32] = {};
@@ -151,6 +152,26 @@ int main(int argc, char **argv)
         in.x = 1, in.y = 1;
         return in;
     }, "Wrecked");
+    pilots(TILTWAY, "Tiltway", 24, 30, 90, 420, 6);
+    printf("Tiltway, scripted:\n");
+    scripted(TILTWAY, "standing still", 60, [](float, const Hud &) {
+        return Input{};
+    }, "Out of time");
+    scripted(TILTWAY, "rolling off the side", 30, [](float, const Hud &) {
+        Input in;
+        in.x = 1;
+        return in;
+    }, "Out of marbles");
+    pilots(SIEGE, "Grid Siege", 24, 30, 90, 420, 5);
+    printf("Grid Siege, scripted:\n");
+    scripted(SIEGE, "sitting still", 90, [](float, const Hud &) {
+        return Input{};
+    }, "Knocked out");
+    pilots(ECHO, "Echo Court", 24, 30, 90, 420, 5);
+    printf("Echo Court, scripted:\n");
+    scripted(ECHO, "never moving", 120, [](float, const Hud &) {
+        return Input{};
+    }, "Out of balls");
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

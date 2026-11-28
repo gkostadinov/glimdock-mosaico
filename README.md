@@ -3,7 +3,7 @@
 A full-screen shell for the [ESP-Mosaico](https://github.com/esp-mosaico) board
 (ESP32-S31, 480 × 480 AMOLED): a home screen like a phone's, with a homelab
 dashboard, a smart-home wall display, an AI assistant, a camera, a file browser,
-a USB webcam, a WireGuard VPN, a set of tools and six retro 3D games, all
+a USB webcam, a WireGuard VPN, a set of tools and nine retro 3D games, all
 native ESP-IDF and LVGL.
 
 It runs as an ordinary ESP-Mosaico Idea: it installs into the application slot
@@ -15,7 +15,7 @@ their settings alone.
 
 | Launcher | Glimdock | Swifty | Home | Tools | Games |
 | :---: | :---: | :---: | :---: | :---: | :---: |
-| ![The launcher, Settings and Web settings](docs/media/launcher.gif) | ![A tour of Glimdock's pages](docs/media/glimdock.gif) | ![Swifty listening, thinking and answering](docs/media/swifty.gif) | ![Home's rooms, lights and music](docs/media/home.gif) | ![The spirit level](docs/media/level.gif) | ![The six games: Ember Crypt, Starbore, Skyglide, Jellystorm, Lunar Flip and Ridge Rally](docs/media/games.gif) |
+| ![The launcher, Settings and Web settings](docs/media/launcher.gif) | ![A tour of Glimdock's pages](docs/media/glimdock.gif) | ![Swifty listening, thinking and answering](docs/media/swifty.gif) | ![Home's rooms, lights and music](docs/media/home.gif) | ![The spirit level](docs/media/level.gif) | ![The nine games: Ember Crypt, Starbore, Skyglide, Jellystorm, Lunar Flip, Ridge Rally, Tiltway, Grid Siege and Echo Court](docs/media/games.gif) |
 
 | Home screen and shortcuts | Wi-Fi and VPN |
 | :---: | :---: |
@@ -39,7 +39,7 @@ All of these are rendered from the desktop preview's demo data (`host/media.py`)
 | **Calculator** | A four-function calculator. |
 | **Shortcuts** | The shortcuts' editor (see [Shortcuts](#shortcuts)): every shortcut, its steps, starts and last run, and new ones in a few taps. |
 | **VPN** | A WireGuard client: while it is on, all of the board's internet traffic, DNS included, goes through your WireGuard server. A big switch, the connection's state in plain words, its address, last handshake and traffic, and connect at start-up. |
-| **Games** | Six retro 3D games drawn in software on one small engine, each with a title screen where it plays itself and a best score: **Ember Crypt**, a lantern-lit crawl through ray-cast crypts (gather the shards, keep the ember fed, flare the wisps away); **Starbore**, a flat-shaded neon tunnel flyer (thread the gates, sweep up orbs, pulse a gate away); **Skyglide**, a glider over voxel hills at golden hour (thread the hoops, keep your lift up, dodge the spires, crosswinds and downdrafts of each new stage); **Jellystorm**, a wave shooter against swarms of glowing space jellies (pearls for bigger guns, a pulse bomb, a mother jelly every fourth wave); **Lunar Flip**, a moonbase pinball table (bumpers, slingshots, lanes that raise the multiplier, drop targets, a ball save, nudge and tilt); **Ridge Rally**, a gravel stage through autumn pines against a clock that tightens at every checkpoint (rivals to pass, puddles, rocks and logs, a car that can be wrecked, a boost). About 30 frames a second on the board. Played by touch, or by tilting the board (accelerometer; levelled to however it is held during a short countdown, with a Flip switch for up and down), turning it to look around (gyroscope) and shaking it for each game's action; the Interaction module's buttons and lights join in when it is fitted. Short retro sound effects at Glimdock's sound volume. |
+| **Games** | Nine retro 3D games drawn in software on one small engine, each with a title screen where it plays itself and a best score: **Ember Crypt**, a lantern-lit crawl through ray-cast crypts (gather the shards, keep the ember fed, flare the wisps away); **Starbore**, a flat-shaded neon tunnel flyer (thread the gates, sweep up orbs, pulse a gate away); **Skyglide**, a glider over voxel hills at golden hour (thread the hoops, keep your lift up, dodge the spires, crosswinds and downdrafts of each new stage); **Jellystorm**, a wave shooter against swarms of glowing space jellies (pearls for bigger guns, a pulse bomb, a mother jelly every fourth wave); **Lunar Flip**, a moonbase pinball table (bumpers, slingshots, lanes that raise the multiplier, drop targets, a ball save, nudge and tilt); **Ridge Rally**, a gravel stage through autumn pines against a clock that tightens at every checkpoint (rivals to pass, puddles, rocks and logs, a car that can be wrecked, a boost); **Tiltway**, a glass marble rolled along floating stone tiles at dusk, gate to gate against the clock (ramps, bridges, gaps to hop, crumbling tiles, ice, boost pads, bumpers and moving platforms; the world leans with the board); **Grid Siege**, a tank battle in glowing vector lines with hidden lines (rival tanks from every side on the radar, blocks for cover, skimmers and darts in later stages; turn the board to turn the tank); **Echo Court**, a paddle duel down a neon tunnel (the ball's depth rings the walls, bounces echo across them, and moving or twisting the board as you hit curves the ball past a rival that speeds up each stage). About 30 frames a second on the board. Played by touch, or by tilting the board (accelerometer; levelled to however it is held during a short countdown, with a Flip switch for up and down), turning it to look around (gyroscope) and shaking it for each game's action; the Interaction module's buttons and lights join in when it is fitted. Short retro sound effects at Glimdock's sound volume. |
 | **Settings** | Profiles (who uses the board and what each may do), Wi-Fi (scan, join with a password, hidden networks, forget), weather (a place or the network's location, °C or °F), brightness, the home screen's hidden apps, the always-on display, haptics, auto-rotate, the panel's corner radius, time zone, camera options and Web settings (servers and keys from a browser). |
 
 Every app works from the board's own settings; nothing points at a particular
@@ -54,6 +54,9 @@ server until you configure it.
 | **Jellystorm** | **Lunar Flip** | **Ridge Rally** |
 | ![Jellystorm: a wave shooter against space jellies](docs/media/games/jellystorm.gif) | ![Lunar Flip: moonbase pinball](docs/media/games/pinball.gif) | ![Ridge Rally: a gravel stage against the clock](docs/media/games/rally.gif) |
 | Hold back the glowing swarm, wave after wave | Light the lanes and drop the targets | Gravel, pines and hairpins against the clock |
+| **Tiltway** | **Grid Siege** | **Echo Court** |
+| ![Tiltway: a glass marble on floating stones](docs/media/games/tiltway.gif) | ![Grid Siege: a tank battle in vector lines](docs/media/games/siege.gif) | ![Echo Court: a paddle duel down a neon tunnel](docs/media/games/echo.gif) |
+| Roll the marble gate to gate before time runs out | Tank against tank, a radar and blocks for cover | Curve the ball past a rival that keeps getting quicker |
 
 ### Home screen
 
@@ -381,7 +384,7 @@ sends video, and reads its microphone, only while a computer has that stream ope
 | `components/files_app` | NAND and SMB file browser. |
 | `components/tools_app` | Tools (torch, level, compass) and the Calculator, Interaction and Webcam apps on the same screen. |
 | `components/vpn_app` | The VPN: WireGuard ([esphome/wireguard](https://github.com/esphome-libs/wireguard), BSD-3-Clause) with the routing around it, its screen and settings. |
-| `components/games_app` | The Games app: the picker and title screens, and six games on one engine (`games_3d.h`: camera, clipping, flat-shaded meshes, particles; plus a ray caster and voxel terrain where those draw a world faster) into a 240 × 240 frame shown doubled. |
+| `components/games_app` | The Games app: the picker and title screens, and nine games on one engine (`games_3d.h`: camera, clipping, flat-shaded meshes, faced solids with hidden lines, boxes, see-through shapes, particles; plus a ray caster and voxel terrain where those draw a world faster) into a 240 × 240 frame shown doubled. |
 | `components/usb_webcam` | USB webcam mode (UVC camera and UAC2 microphone), taking USB over from ESP-Iris while it runs. |
 | `components/board_mic` | Who has the board's one microphone: Swifty's speech or the webcam's USB microphone. |
 | `components/mosaico_storage` | Mounts Vibe Mode's NAND volume read-write without ever formatting it. |

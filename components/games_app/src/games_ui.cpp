@@ -50,7 +50,7 @@ using games::H;
 using games::W;
 const char *TAG = "games";
 
-// ---- the three games: names, words and colours -------------------------------------------------
+// ---- the games: names, words and colours -------------------------------------------------
 struct Info {
     const char *name, *tagline, *touch_hint, *tilt_hint, *flipped_hint;
     Accent accent;
@@ -92,6 +92,24 @@ const Info INFO[games::GAME_COUNT] = {
         "Tilt to steer, back to speed up, away to brake  ·  shake for a boost",
         "Tilt to steer, away to speed up, back to brake  ·  shake for a boost",
         {0xFFC48A, 0xE8501E, 0xFF8040, 0x2A0E04, 0x3A1A0C, 0x1A0A04}
+    },
+    {
+        "Tiltway", "Roll a glass marble along the floating stones, gate to gate.", "Drag to roll the marble  ·  tap to hop",
+        "Tilt to roll: back rolls ahead, to the side steers  ·  tap or shake to hop",
+        "Tilt to roll: away rolls ahead, to the side steers  ·  tap or shake to hop",
+        {0xFFD6B0, 0x3A6AE8, 0x7AB4FF, 0x0A1430, 0x23305A, 0x0C1228}
+    },
+    {
+        "Grid Siege", "Tank against tank on a plain of glowing lines.", "Drag to drive and turn  ·  tap to fire",
+        "Turn the board to turn the tank, tilt back to drive  ·  tap or shake to fire",
+        "Turn the board to turn the tank, tilt away to drive  ·  tap or shake to fire",
+        {0xB8FFC8, 0x2AB050, 0x5CFF7A, 0x04200C, 0x0E3A1A, 0x061A0C}
+    },
+    {
+        "Echo Court", "A paddle duel down a neon tunnel: curve it past the rival.", "Drag to move the paddle  ·  tap to serve or smash",
+        "Tilt to place the paddle: back for up  ·  move or twist as you hit to curve it  ·  tap to serve",
+        "Tilt to place the paddle: away for up  ·  move or twist as you hit to curve it  ·  tap to serve",
+        {0xB0F8FF, 0x7A3CFF, 0x5AF0FF, 0x0C0A30, 0x22185A, 0x0A0826}
     },
 };
 constexpr int THUMB = 104, FRAME_MS = 33;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Games app's three retro 3D games, drawn in software into a 240 x 240
+// The Games app's retro 3D games, drawn in software into a 240 x 240
 // RGB565 frame that the app shows doubled on the 480 x 480 panel. No ESP-IDF
 // or LVGL here, so the host preview renders the same frames.
 #pragma once
@@ -11,7 +11,8 @@
 namespace games {
 
 constexpr int W = 240, H = 240;  // the game's frame
-constexpr int GAME_COUNT = 6;    // 0 Ember Crypt, 1 Starbore, 2 Skyglide, 3 Jellystorm, 4 Lunar Flip, 5 Ridge Rally
+// 0 Ember Crypt, 1 Starbore, 2 Skyglide, 3 Jellystorm, 4 Lunar Flip, 5 Ridge Rally, 6 Tiltway, 7 Grid Siege, 8 Echo Court
+constexpr int GAME_COUNT = 9;
 
 // What happened during a step, for sounds and haptics (take_events()).
 enum : uint32_t {
@@ -88,7 +89,8 @@ public:
     }
     // Tests and tuning: the title screen's pilot plays a real run, one that
     // ends as a played run does (a demo never ends). Call before reset().
-    // Skyglide and Ridge Rally have one; the other games ignore it.
+    // Skyglide, Ridge Rally, Tiltway, Grid Siege and Echo Court have one; the
+    // other games ignore it.
     void set_bot(bool on)
     {
         bot_ = on;

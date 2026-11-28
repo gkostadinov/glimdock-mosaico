@@ -27,6 +27,14 @@
 - **Games**: Skyglide and Ridge Rally get harder stage by stage, with real ways
   to lose: lift to keep up, spires, crosswinds and downdrafts in the air; a
   clock that tightens, puddles, rocks, logs and damage on the road.
+- **Three new games**, nine in all. **Tiltway**: roll a glass marble along
+  floating stone tiles at dusk, gate to gate against the clock, over ramps,
+  bridges, gaps to hop, crumbling tiles, ice, boost pads, bumpers and moving
+  platforms; the world leans as you tilt. **Grid Siege**: a tank battle in
+  glowing vector lines, rival tanks on the radar from every side, blocks for
+  cover, skimmers and darts later on; turn the board to turn the tank.
+  **Echo Court**: a paddle duel down a neon tunnel; move or twist the board as
+  you hit to curve the ball past a rival that gets quicker every stage.
 - **VPN**: a 1280-byte tunnel by default (phone hotspots dropped bigger
   packets), split tunnels use their DNS, and Web settings shows the tunnel
   address.
