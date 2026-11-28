@@ -20,6 +20,8 @@ enum class Status : uint8_t {
     Turn,           // matched, waiting for some head movement
     TurnSide,       // enrolling: turn a little to one side
     TurnOther,      // enrolling: now to the other side
+    TooFar,         // enrolling: turned too far (or the face lost while turning)
+    Centre,         // the face is cut off by the circle's edge
     Rear,           // no face, and the camera faces away from the person
     Recognised,
     NotRecognised,

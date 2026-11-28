@@ -502,7 +502,7 @@ void face_done(face_id_match_t match, void *user)
         }
         break;
     case FACE_ID_TIMEOUT:  // matched, but the head never moved (face ID's liveness)
-        face_status("Turn your head slightly. Tap to try again", WARN);
+        face_status("Recognised, but turn your head left and right. Tap to try again", WARN);
         break;
     case FACE_ID_NO_FACE:
         face_status("No face seen. Tap to try again", WARN);
@@ -535,7 +535,7 @@ void start_face()
     U.face_running = face_id_identify_start(FACE_TIMEOUT_MS, face_done, reinterpret_cast<void *>(uintptr_t(U.generation)));
     // The preview's own line says what it sees (come closer, turn your head);
     // this one says how it works.
-    face_status(U.face_running ? "Look at it, then turn your head a little" : "The camera is busy. Tap to try again",
+    face_status(U.face_running ? "Look at it, then turn your head left and right" : "The camera is busy. Tap to try again",
                 U.face_running ? TEXT2 : WARN);
 }
 

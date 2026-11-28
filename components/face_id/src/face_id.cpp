@@ -57,9 +57,16 @@ constexpr float MIN_EYES_IDENTIFY = 28.0f, MIN_EYES_ENROLL = 32.0f;
 // glasses, a hat), and matches by its best template.
 constexpr int SAMPLES_PER_POSE = 3;
 constexpr float ENROLL_COSINE = 0.70f;     // each sample against their mean: one face, cleanly cropped
-constexpr float POSE_SAME_COSINE = 0.40f;  // a side's template against the straight one: the same person
-// A side: the nose's place across the eyes (NosePose::a) moved this far from straight (~10-35 degrees).
-constexpr float SIDE_MIN = 0.05f, SIDE_MAX = 0.22f, STRAIGHT_TOL = 0.06f;
+constexpr float POSE_SAME_COSINE = 0.35f;  // a side's template against the straight one: the same person
+// A side: the nose's place across the eyes (NosePose::a) moved this far from
+// straight (about 7-40 degrees; past that the detector starts to lose the face).
+constexpr float SIDE_MIN = 0.04f, SIDE_MAX = 0.30f, STRAIGHT_TOL = 0.06f;
+constexpr float MIN_EYES_SIDE = 24.0f;      // a turned face's eyes look closer together
+constexpr int64_t SIDE_WAIT_US = 12000000;  // a side that won't come: the set ends with the poses taken
+// Frames without a face before a sign-in's run starts over: turning the head
+// (what the liveness check asks for) makes the detector miss a frame or two,
+// and restarting on each miss meant the movement was never measured.
+constexpr int LOST_RESET_FRAMES = 5;
 // Enrollment wants the face roughly frontal: the nose's place in the
 // eyes-mouth frame (frontal a = 0.25, b = 0.5; see face_match.h).
 constexpr float FRONTAL_A = 0.25f, FRONTAL_B = 0.5f, FRONTAL_A_TOL = 0.12f, FRONTAL_B_TOL = 0.2f;
@@ -96,6 +103,7 @@ struct Outcome {  // worker -> LVGL task; gen 0: nothing posted
     float motion = 0;  // a look's
     int faces = 0;
     bool stranger = false;
+    int poses = 0;  // an enrollment's poses taken (the set is padded from the last)
 };
 
 struct Last {  // the last finished operation (RPC 54 · 62)
@@ -466,8 +474,14 @@ struct Run {
     int frames = 0, measured = 0;
     bool saw_face = false, last_many = false;
     float best = -1;
-    // An enrollment's: the pose being taken (0 straight, 1 a side, 2 the other), the first side's sign
+    // An enrollment's: the pose being taken (0 straight, 1 a side, 2 the other), the first side's sign,
+    // and when the current side was asked for
     int pose = 0, side = 0;
+    int64_t pose_started_us = 0;
+    // A sign-in's: frames in a row without a face, the profile the movement is
+    // measured for, and whether frames ever agreed on a profile
+    int lost = 0, live_profile = -1;
+    bool agreed_once = false;
     // A look's
     uint8_t what = 0;
     uint32_t duration_ms = 0;
@@ -496,6 +510,7 @@ void post(const Run &run, face_id_result_t result, int profile, float similarity
     o.motion = run.motion;
     o.faces = run.faces;
     o.stranger = run.stranger;
+    o.poses = run.op == Op::Enroll ? std::min(run.pose, face::POSES) : 0;
 }
 
 // What a run that ran out of time found most.
@@ -504,8 +519,11 @@ face_id_result_t timed_out(const Run &run)
     if (run.op == Op::Look) {
         return run.frames ? FACE_ID_OK : FACE_ID_TIMEOUT;  // it looked for its time (or the camera never sent)
     }
-    if (run.op == Op::Identify && run.agreement.count() >= run.tuning.agree) {
-        return FACE_ID_TIMEOUT;    // matched, never moved
+    if (run.op == Op::Enroll && run.pose > 0) {
+        return FACE_ID_OK;  // the straight pose (and maybe a side) is in: kept
+    }
+    if (run.op == Op::Identify && (run.agreed_once || run.agreement.count() >= run.tuning.agree)) {
+        return FACE_ID_TIMEOUT;    // matched, never moved (enough)
     }
     if (run.measured) {
         return run.op == Op::Identify ? FACE_ID_NO_MATCH : FACE_ID_TIMEOUT;
@@ -624,14 +642,26 @@ bool process(Run &run)
     int64_t t0 = esp_timer_get_time();
     std::list<dl::detect::result_t> &faces = C->detect->run(img);
     average(C->detect_us, esp_timer_get_time() - t0);
+    if (run.op == Op::Enroll && run.pose > 0 && run.pose_started_us &&
+            esp_timer_get_time() - run.pose_started_us > SIDE_WAIT_US) {
+        // This side won't come (turned too far for the detector, or not at
+        // all): the set ends with the poses taken, the straight one at least.
+        post(run, FACE_ID_OK, run.profile, 1.0f);
+        return true;
+    }
     if (faces.empty()) {
-        run.agreement.reset();
-        run.liveness.reset();
+        if (++run.lost >= LOST_RESET_FRAMES) {  // gone, not a frame missed while turning
+            run.agreement.reset();
+            run.liveness.reset();
+            run.live_profile = -1;
+        }
         run.last_many = false;
-        worker_status(run.gen, C->rear ? Status::Rear : Status::Look);
+        // Turning for a side and the face is gone: turned too far, most likely.
+        worker_status(run.gen, run.op == Op::Enroll && run.pose > 0 ? Status::TooFar : C->rear ? Status::Rear : Status::Look);
         return false;
     }
     run.saw_face = true;
+    run.lost = 0;
     run.last_many = faces.size() > 1;
     if (run.last_many) {
         run.agreement.reset();
@@ -647,10 +677,10 @@ bool process(Run &run)
     const bool inside = face.box[0] > 1 && face.box[1] > 1 && face.box[2] < FRAME - 2 && face.box[3] < FRAME - 2;
     const float eyes = face::eye_distance(marks);
     if (!inside) {
-        worker_status(run.gen, Status::Look);
+        worker_status(run.gen, Status::Centre);
         return false;
     }
-    if (eyes < (run.op == Op::Enroll ? MIN_EYES_ENROLL : MIN_EYES_IDENTIFY)) {
+    if (eyes < (run.op == Op::Enroll ? (run.pose > 0 ? MIN_EYES_SIDE : MIN_EYES_ENROLL) : MIN_EYES_IDENTIFY)) {
         worker_status(run.gen, Status::Closer);
         return false;
     }
@@ -664,7 +694,9 @@ bool process(Run &run)
                                     : run.pose == 1 ? side && (run.side == 0 || (turn > 0) == (run.side > 0))
                                     : side && (turn > 0) != (run.side > 0));
         if (!fits) {
-            worker_status(run.gen, run.pose == 0 ? Status::Look : run.pose == 1 ? Status::TurnSide : Status::TurnOther);
+            const bool too_far = run.pose > 0 && fabsf(turn) > SIDE_MAX;
+            worker_status(run.gen, run.pose == 0 ? Status::Look : too_far ? Status::TooFar
+                          : run.pose == 1 ? Status::TurnSide : Status::TurnOther);
             return false;
         }
         if (run.pose == 1 && C->enrollment.count() == 0) {
@@ -705,6 +737,7 @@ bool process(Run &run)
         }
         if (++run.pose < face::POSES) {
             C->enrollment.reset(n);
+            run.pose_started_us = esp_timer_get_time();
             worker_status(run.gen, run.pose == 1 ? Status::TurnSide : Status::TurnOther);
             return false;
         }
@@ -734,12 +767,15 @@ bool process(Run &run)
         m = face::best_match_looks(C->query, n, table, counts, run.tuning);
     }
     run.best = fmaxf(run.best, m.best);
-    const int before_profile = run.agreement.profile(), before_count = run.agreement.count();
     const bool agreed = run.agreement.push(m.profile, m.best, run.tuning.agree);
-    if (run.agreement.profile() != before_profile || run.agreement.count() < before_count) {
-        run.liveness.reset();  // a new run: its movement starts now
+    run.agreed_once = run.agreed_once || agreed;
+    // The movement belongs to the profile matched: it starts over only for
+    // another profile (or once the face is gone), not when a frame misses.
+    if (m.profile >= 0 && m.profile != run.live_profile) {
+        run.liveness.reset();
+        run.live_profile = m.profile;
     }
-    if (m.profile >= 0 && m.profile == run.agreement.profile()) {
+    if (m.profile >= 0 && m.profile == run.live_profile) {
         run.liveness.push(marks);
     }
     ESP_LOGD(TAG, "best %d %.3f second %.3f, run %d x%d, spread %.3f", m.best_profile, double(m.best),
@@ -871,6 +907,16 @@ void finish(face_id_result_t result, int profile, float similarity, const Outcom
     xTaskNotifyGive(C->worker);
     if (kind == Op::Enroll && result == FACE_ID_OK) {
         // The worker writes the set only during an enrollment, and none runs now.
+        // A set that ended early is padded from its last pose, so sets keep
+        // their places (another look always follows the first set's three).
+        const int poses = o && o->poses > 0 ? o->poses : face::POSES;
+        {
+            std::lock_guard<std::mutex> guard(C->lock);
+            for (int k = poses; k < face::POSES; ++k) {
+                memcpy(C->new_templates[k], C->new_templates[poses - 1], sizeof(C->new_templates[k]));
+            }
+        }
+        ESP_LOGI(TAG, "enroll: %d of %d poses taken", poses, face::POSES);
         if (!store_set(enroll_profile, face::POSES, C->feat_len, enroll_more)) {
             ESP_LOGE(TAG, "profile %d: the templates could not be saved", enroll_profile);
             result = FACE_ID_ERROR;
