@@ -313,7 +313,7 @@ bool fetchControlTargets(){
 }
 void controlFinish(bool ok,uint16_t code,const char*message){
   char target[65];uint8_t action;
-  xSemaphoreTake(dataMutex,portMAX_DELAY);controlState.busy=false;controlState.finished=true;controlState.ok=ok;controlState.status=code;strlcpy(controlState.message,message,sizeof(controlState.message));controlState.revision++;if(ok)forceFetch=true;strlcpy(target,controlState.target,sizeof(target));action=controlState.action;xSemaphoreGive(dataMutex);
+  xSemaphoreTake(dataMutex,portMAX_DELAY);controlState.busy=false;controlState.finished=true;controlState.ok=ok;controlState.status=code;strlcpy(controlState.result,message,sizeof(controlState.result));controlState.revision++;if(ok)forceFetch=true;strlcpy(target,controlState.target,sizeof(target));action=controlState.action;xSemaphoreGive(dataMutex);
   Serial.printf("Machine control: %s %s: %u %s\n",control::actionKey(action),target,unsigned(code),message);
 }
 bool hmacSha256(const uint8_t key[32],const char*message,uint8_t out[32]){
@@ -382,7 +382,7 @@ void worker(void*){
         if(int32_t(now-nextFetch)>=0){fetch();nextFetch=millis()+HOMELAB_POLL_MS;}
         if(int32_t(now-nextOperations)>=0){bool ok=fetchOperations();nextOperations=millis()+(ok?HOMELAB_POLL_MS:30000);}
         if(publishedChat&&int32_t(now-nextChat)>=0){bool ok=fetchChat();nextChat=millis()+(ok?HOMELAB_POLL_MS:10000);}
-        if(publishedControl){xSemaphoreTake(dataMutex,portMAX_DELAY);bool act=controlPending,list=controlWanted;controlWanted=false;xSemaphoreGive(dataMutex);if(act)runControlAction();else if(list)fetchControlTargets();}
+        if(publishedControl){xSemaphoreTake(dataMutex,portMAX_DELAY);bool act=controlPending,list=controlWanted&&!act;if(list)controlWanted=false;xSemaphoreGive(dataMutex);if(act)runControlAction();else if(list)fetchControlTargets();}
       }else if(publishedControl&&controlPending){xSemaphoreTake(dataMutex,portMAX_DELAY);controlPending=false;xSemaphoreGive(dataMutex);controlFinish(false,0,"Wi-Fi is not connected; nothing was sent.");
       }else if(!offlineReported){offlineReported=true;operationsStatus("Wi-Fi disconnected; agent data unavailable",false);status("Wi-Fi disconnected; reconnecting");Serial.printf("Wi-Fi link lost: reason=%lu; disconnects=%lu\n",(unsigned long)wifiReason.load(),(unsigned long)wifiDisconnects.load());}
       bool linked=WiFi.status()==WL_CONNECTED&&uint32_t(WiFi.localIP())!=0;
@@ -441,6 +441,6 @@ bool readControl(control::Model&out,control::State&state){if(!dataMutex||!publis
 bool requestControlAction(const char*target,uint8_t action,bool protectedAck){
   if(!control::validId(target)||!control::actionBit(control::actionKey(action))||!dataMutex||!publishedControl||xSemaphoreTake(dataMutex,pdMS_TO_TICKS(5))!=pdTRUE)return false;
   bool ok=controlState.configured&&!controlState.busy&&!controlPending;
-  if(ok){strlcpy(controlTargetId,target,sizeof(controlTargetId));controlActionBit=action;controlAck=protectedAck;controlPending=true;controlState.busy=true;controlState.finished=false;controlState.ok=false;controlState.status=0;strlcpy(controlState.target,target,sizeof(controlState.target));controlState.action=action;strlcpy(controlState.message,"Asking the collector...",sizeof(controlState.message));controlState.revision++;}
+  if(ok){strlcpy(controlTargetId,target,sizeof(controlTargetId));controlActionBit=action;controlAck=protectedAck;controlPending=true;controlState.busy=true;controlState.finished=false;controlState.ok=false;controlState.status=0;strlcpy(controlState.target,target,sizeof(controlState.target));controlState.action=action;strlcpy(controlState.result,"Asking the collector...",sizeof(controlState.result));controlState.revision++;}
   xSemaphoreGive(dataMutex);return ok;
 }

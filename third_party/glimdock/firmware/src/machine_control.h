@@ -25,7 +25,8 @@ struct State{
   uint32_t revision=0,loadedAt=0;
   char device[33]{};
   char target[65]{};uint8_t action=0;  // the last action asked
-  char message[121]{};    // the last answer or error, in words
+  char result[121]{};     // that action's answer (or progress), in words
+  char message[121]{};    // why there is no list (a missing key, the collector's error)
 };
 inline const char*actionKey(uint8_t a){return a==RESTART?"restart":a==SHUTDOWN?"shutdown":a==START?"start":"";}
 inline uint8_t actionBit(const char*k){return !k?0:!strcmp(k,"restart")?RESTART:!strcmp(k,"shutdown")?SHUTDOWN:!strcmp(k,"start")?START:0;}
@@ -134,7 +135,7 @@ inline bool readControl(control::Model&out,control::State&state){out=controlPrev
 inline bool requestControlAction(const char*target,uint8_t action,bool){
   auto&s=controlPreviewState();const control::Target*t=control::findId(controlPreviewModel(),target);if(!t)return false;
   strcpy(s.target,target);s.action=action;s.busy=false;s.finished=true;s.ok=true;s.status=200;s.revision++;
-  snprintf(s.message,sizeof(s.message),"%s is %s",t->name,action==control::START?"starting":action==control::SHUTDOWN?"shutting down":"restarting");
+  snprintf(s.result,sizeof(s.result),"%s is %s",t->name,action==control::START?"starting":action==control::SHUTDOWN?"shutting down":"restarting");
   return true;
 }
 #endif

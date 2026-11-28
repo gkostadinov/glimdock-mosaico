@@ -516,17 +516,21 @@ void power_send(bool ack)
 {
     char why[96];
     if (!machine_allowed(G.power_target, control::actionKey(G.power_action), why, sizeof(why))) {
-        strlcpy(G.ctl_state.message, why, sizeof(G.ctl_state.message));
+        strlcpy(G.ctl_state.result, why, sizeof(G.ctl_state.result));
         G.ctl_state.ok = false;
         G.power_step = 4;
         open_power(G.power_target, G.power_status);
         return;
     }
     if (!requestControlAction(G.power_target, G.power_action, ack)) {
-        strlcpy(G.ctl_state.message, "Another machine action is still running.", sizeof(G.ctl_state.message));
+        strlcpy(G.ctl_state.result, "Another machine action is still running.", sizeof(G.ctl_state.result));
         G.ctl_state.ok = false;
         G.power_step = 4;
     } else {
+        // This action's state (busy), never the last one's answer: the sheet
+        // waits for the collector.
+        readControl(*G.ctl, G.ctl_state);
+        G.ctl_revision = G.ctl_state.revision;
         G.power_step = 3;
     }
     open_power(G.power_target, G.power_status);
@@ -635,10 +639,10 @@ void open_power(const char *target, const char *status)
     case 3:
         label(o, fmt("%s\xE2\x80\xA6", G.power_action == control::START ? "Starting" : G.power_action == control::SHUTDOWN
                      ? "Shutting down" : "Restarting").c_str(), 40, 200, 400, TEXT, 20, true, LV_TEXT_ALIGN_CENTER);
-        label(o, G.ctl_state.message, 40, 236, 400, TEXT3, 15, false, LV_TEXT_ALIGN_CENTER);
+        label(o, G.ctl_state.result, 40, 236, 400, TEXT3, 15, false, LV_TEXT_ALIGN_CENTER);
         break;
     default: {
-        lv_obj_t *l = label(o, G.ctl_state.message[0] ? G.ctl_state.message : (G.ctl_state.ok ? "Done." : "It did not work."),
+        lv_obj_t *l = label(o, G.ctl_state.result[0] ? G.ctl_state.result : (G.ctl_state.ok ? "Done." : "It did not work."),
                             50, 200, 380, G.ctl_state.ok ? TEXT : RED, 18, true, LV_TEXT_ALIGN_CENTER);
         wrap_label(l);
         if (G.ctl_state.ok) {
