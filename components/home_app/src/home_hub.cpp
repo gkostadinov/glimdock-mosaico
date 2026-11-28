@@ -463,6 +463,10 @@ void Hub::unpair()
     bump("Not paired", 0);
 }
 
+// A run is asked after every 0.6 s until it leaves "commanded": enough for
+// the slowest confirmation the hub allows (a host switching modes, 180 s).
+constexpr int FOLLOW_TRIES = 320;
+
 void Hub::follow(const std::string &run_id, RunHandler done, int tries)
 {
     if (tries <= 0) {
@@ -471,10 +475,9 @@ void Hub::follow(const std::string &run_id, RunHandler done, int tries)
     after(600, [this, run_id, done, tries] {
         request("GET", "/actions/runs/" + run_id, nullptr, [this, run_id, done, tries](int code, const DocPtr & doc,
         const std::string &) {
-            if (code != 200 || !doc) {
-                return;
-            }
-            if (strcmp((*doc)["phase"] | "", "commanded") == 0) {
+            // No answer (the hub can drop for a moment while a host switches
+            // modes): ask again, within the same budget.
+            if (code != 200 || !doc || strcmp((*doc)["phase"] | "", "commanded") == 0) {
                 follow(run_id, done, tries - 1);
             } else {
                 if (done) {
@@ -500,7 +503,7 @@ void Hub::execute(const std::string &action, const std::string &target, JsonDocu
                 done(doc, std::string());
             }
             if (code == 202 && (*doc)["run_id"].is<const char *>()) {
-                follow((*doc)["run_id"].as<const char *>(), done, 100);
+                follow((*doc)["run_id"].as<const char *>(), done, FOLLOW_TRIES);
             }
             next_state_ = 0;
         } else if (done) {
@@ -547,7 +550,7 @@ void Hub::confirm(const DocPtr &prep, RunHandler done)
         if ((code == 200 || code == 202) && doc) {
             done(doc, std::string());
             if (code == 202 && (*doc)["run_id"].is<const char *>()) {
-                follow((*doc)["run_id"].as<const char *>(), done, 100);
+                follow((*doc)["run_id"].as<const char *>(), done, FOLLOW_TRIES);
             }
             next_state_ = 0;
         } else {
