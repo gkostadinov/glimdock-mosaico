@@ -1910,6 +1910,10 @@ extern "C" esp_err_t mosaico_shell_start(void)
         load_layout(profiles_current(), layout, sizeof(layout));  // whoever is signed in at start-up
         layout_profile = profiles_current();
     }
+    // Their apps before the build: built with every app showing, a page that
+    // has room only because the profile hides some (Guest) overflowed, moved
+    // its last icons on, and saved that over their layout at every start.
+    launcher_ui_set_app_filter(profiles_key_visible);
     weather_start();  // its cached forecast for the widgets' first draw
     shell.launcher = launcher_ui_build({shell_show, save_radius, set_brightness, haptics_set_enabled, orientation_set_enabled,
                                         [](int left, int right)
