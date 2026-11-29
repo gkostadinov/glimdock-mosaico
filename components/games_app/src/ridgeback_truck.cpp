@@ -14,6 +14,8 @@ namespace {
 const Livery LIVERIES[NLIVERIES] = {
     {0x9A5424, 0xEE9A30, 0xFFC26A, "Ember"}, {0x781C1C, 0xD23A2C, 0xF6765A, "Crimson"}, {0x13525A, 0x2A9A98, 0x72CFC6, "Lagoon"},
     {0x3A4222, 0x6E7A3C, 0xA2AE68, "Olive"}, {0x8A7350, 0xC9AC7C, 0xEBD3A6, "Dune"},    {0x2E3A48, 0x4E6478, 0x8098B0, "Slate"},
+    {0x24402A, 0x3F7A4A, 0x7CC08A, "Moss"},  {0x8A2C1A, 0xE0602A, 0xFFB060, "Sunburst"}, {0x9CA8B6, 0xE2E8EE, 0xFFFFFF, "Polar"},
+    {0x1A1C2E, 0x34385A, 0x6A70A8, "Midnight"},
 };
 
 // Marker colours: faces this colour take the livery's (or the lamps') shades.
@@ -230,6 +232,12 @@ void TruckModel::build(const Kit &kit)
     kit_ = kit;
     Model &M = model;
     M.clear();
+    // the Burro is the pickup with its back third pulled in (a short bed, a short wheelbase)
+    const float K = kit.body == BURRO ? 0.6f : 1.f, KNEE = -0.6f;
+    auto Zr = [&](float z) {
+        return z < KNEE ? KNEE + (z - KNEE) * K : z;
+    };
+    rear_z_ = Zr(-1.3f), back_z_ = Zr(ZB), antenna_z_ = Zr(-1.86f);
     auto Q = [](float x0, float x1, float y0, float y1, float z, V3 *q) {
         q[0] = {x0, y0, z}, q[1] = {x1, y0, z}, q[2] = {x1, y1, z}, q[3] = {x0, y1, z};
     };
@@ -461,10 +469,12 @@ void TruckModel::build(const Kit &kit)
         Q(-0.13f, 0.13f, 0.68f, 0.75f, ZB, q);
         M.decal(M.face(g, 4), q, 4, TRIM, 0.4f);
     }
-    for (int s = -1; s <= 1; s += 2) {
-        M.box({s < 0 ? -0.62f : 0.56f, 0.54f, -0.8f}, {s < 0 ? -0.56f : 0.62f, 1.36f, -0.74f}, RACK, 0.4f);
+    if (kit.body != BISON) {
+        for (int s = -1; s <= 1; s += 2) {
+            M.box({s < 0 ? -0.62f : 0.56f, 0.54f, -0.8f}, {s < 0 ? -0.56f : 0.62f, 1.36f, -0.74f}, RACK, 0.4f);
+        }
+        M.box({-0.62f, 1.36f, -0.8f}, {0.62f, 1.42f, -0.74f}, RACK, 0.4f, BEVEL);
     }
-    M.box({-0.62f, 1.36f, -0.8f}, {0.62f, 1.42f, -0.74f}, RACK, 0.4f, BEVEL);
     for (int k = 0; k < kit.cans; ++k) {  // jerry cans
         const float z0 = k == 0 ? -1.84f : -1.62f;
         const int c = M.box({0.42f, 0.54f, z0}, {0.6f, 0.78f, z0 + 0.18f}, 0xB8392C, 0.4f);
@@ -483,7 +493,7 @@ void TruckModel::build(const Kit &kit)
             M.decal(M.face(c, f), q, 4, 0x8A6A40);
         }
     }
-    {  // the spare, lying flat in the bed
+    if (kit.body == PICKUP) {  // the spare, lying flat in the bed
         WheelStyle st = wheel_style();
         st.segments = 12;
         const int p = M.begin_poly_part();
@@ -519,9 +529,40 @@ void TruckModel::build(const Kit &kit)
     if (kit.armour) {  // a skid plate under the nose, sliders down the sides
         M.box({-0.5f, -0.02f, 0.9f}, {0.5f, 0.05f, 1.86f}, 0x5C5A55, 0.45f, 0x8A8780);
     }
+    if (K != 1) {  // pull the back in: everything built so far behind the knee
+        for (V3 &v : M.verts) {
+            v.z = Zr(v.z);
+        }
+        for (MPart &p : M.parts) {
+            p.lo.z = Zr(p.lo.z), p.hi.z = Zr(p.hi.z);
+        }
+    }
+    if (kit.body == BISON) {  // a canopy over the bed: painted sides with windows, a white top
+        const float z0 = ZB + 0.03f, z1 = -0.63f;
+        const V3 A[4] = {{-0.75f, 0.8f, z0}, {0.75f, 0.8f, z0}, {0.75f, 0.8f, z1}, {-0.75f, 0.8f, z1}};
+        const V3 T[4] = {{-0.69f, 1.31f, z0 + 0.04f}, {0.69f, 1.31f, z0 + 0.04f}, {0.69f, 1.31f, z1}, {-0.69f, 1.31f, z1}};
+        const int cp = M.loft(A, T, 4, PAINT, 0.55f, PAINT, ROOF);  // faces: 2 back, 3 right, 4 front, 5 left
+        for (int sd = 0; sd < 2; ++sd) {
+            const float sx = sd == 0 ? -1.f : 1.f;
+            for (int w = 0; w < 2; ++w) {
+                const float za = z0 + 0.12f + float(w) * 0.6f, zb = za + 0.5f;
+                q[0] = {0.74f * sx, 0.88f, za}, q[1] = {0.74f * sx, 0.88f, zb}, q[2] = {0.7f * sx, 1.22f, zb}, q[3] = {0.7f * sx, 1.22f, za};
+                M.decal(M.face(cp, sd == 0 ? 5 : 3), q, 4, GLASS, 1.0f);
+            }
+        }
+        q[0] = {-0.5f, 0.9f, z0}, q[1] = {0.5f, 0.9f, z0}, q[2] = {0.46f, 1.24f, z0 + 0.03f}, q[3] = {-0.46f, 1.24f, z0 + 0.03f};
+        M.decal(M.face(cp, 2), q, 4, GLASS, 1.0f);
+    }
+    if (kit.body != PICKUP) {  // the spare, upright on the back
+        WheelStyle st = wheel_style();
+        st.segments = 12;
+        const int p = M.begin_poly_part();
+        add_wheel(M, st, {0, kit.body == BISON ? 0.98f : 0.72f, back_z_ - 0.13f}, {0, 0, -1}, {1, 0, 0}, {0, 1, 0}, 0.3f, 0.38f, 0.22f, 0.7f);
+        M.end_poly_part(p);
+    }
     // ---- flares: chamfered all round, lighter on top; mud flaps; steps ----
     for (int k = 0; k < 4; ++k) {
-        const float side = (k & 1) ? 1.f : -1.f, zc = k < 2 ? 1.32f : -1.3f;
+        const float side = (k & 1) ? 1.f : -1.f, zc = k < 2 ? 1.32f : rear_z_;
         const float xi = 0.76f * side, xo = 1.04f * side, yc = -0.08f, r0 = 0.66f, r1 = 0.74f;
         const float ang[4] = {15, 55, 125, 165};
         for (int j = 0; j < 3; ++j) {
@@ -537,8 +578,8 @@ void TruckModel::build(const Kit &kit)
             const int f = M.loft(in, out, 4, TRIM, 0.15f, TRIM, TRIM);
             M.set_color(M.face(f, 3), BEVEL);
         }
-        if (k >= 2) {
-            M.box({side < 0 ? -1.0f : 0.8f, -0.06f, -2.04f}, {side < 0 ? -0.8f : 1.0f, 0.11f, -1.94f}, TRIM, 0.1f, BEVEL);
+        if (k >= 2) {  // mud flaps behind the rear wheels
+            M.box({side < 0 ? -1.0f : 0.8f, -0.06f, rear_z_ - 0.74f}, {side < 0 ? -0.8f : 1.0f, 0.11f, rear_z_ - 0.64f}, TRIM, 0.1f, BEVEL);
         }
     }
     for (int s = -1; s <= 1; s += 2) {
@@ -566,7 +607,7 @@ void TruckModel::build(const Kit &kit)
         q[0] = {0.72f, 1.25f, 0.69f}, q[1] = {0.79f, 1.25f, 0.69f}, q[2] = {0.79f, 1.32f, 0.69f}, q[3] = {0.72f, 1.32f, 0.69f};
         M.decal(M.face(h, 5), q, 4, 0x1A1918);
     }
-    M.special({-0.9f, 0.8f, -2.1f}, {-0.55f, 1.85f, -1.7f}, 1);  // the antenna
+    M.special({-0.9f, 0.8f, antenna_z_ - 0.24f}, {-0.55f, 1.85f, antenna_z_ + 0.16f}, 1);  // the antenna
 }
 
 // ---- drawing -----------------------------------------------------------------------------------
@@ -611,7 +652,7 @@ void TruckModel::special(void *ctx, int id, uint16_t *fb, const Camera &cam)
     const Vehicle &v = *m.v_;
     const TruckLook &t = *m.look_;
     const Light &l = *m.light_;
-    const V3 base{-0.72f, 0.8f, -1.86f};
+    const V3 base{-0.72f, 0.8f, m.antenna_z_};
     V3 prev = v.at(base);
     const float L = 0.95f;
     for (int k = 1; k <= 6; ++k) {
@@ -712,17 +753,17 @@ void TruckModel::draw(uint16_t *fb, const Camera &cam, const Light &light, const
         add_wheel(frame_, ws, v.wheel_centre(k), ax, fw, up, v.wheel[k].spin, v.spec.radius, TW, -0.1f);
         frame_.end_part(xf);
     }
-    for (int k = 0; k < std::min(look.cargo, 4); ++k) {
-        const float x0 = (k & 1) ? 0.03f : -0.37f, z0 = (k & 2) ? -1.2f : -1.62f;
+    for (int k = 0; k < std::min(look.cargo, kit_.body == BURRO ? 2 : 4) && kit_.body != BISON; ++k) {  // (the Bison's are under its canopy)
+        const float x0 = (k & 1) ? 0.03f : -0.37f, z0 = kit_.body == BURRO ? -1.3f : (k & 2) ? -1.2f : -1.62f;
         frame_box(xf, {x0, 0.86f, z0}, {x0 + 0.34f, 1.14f, z0 + 0.36f}, 0xC49A62, 0x8A6A40);
     }
     if (look.tide > 0.1f && look.wet > 0.2f) {  // soaked to the depth it waded
         const float t = std::min(0.53f, look.tide);
         for (int s = 0; s < 2; ++s) {
-            const P2 a[4] = {{ZB + 0.02f, 0.2f}, {1.58f, 0.2f}, {1.58f, t}, {ZB + 0.02f, t}};
+            const P2 a[4] = {{back_z_ + 0.02f, 0.2f}, {1.58f, 0.2f}, {1.58f, t}, {back_z_ + 0.02f, t}};
             side_extra(s, a, 4, PAINT_WET, 0.6f);
             const float t2 = std::min(0.53f, look.tide + 0.012f), t1 = std::min(0.52f, look.tide);
-            const P2 b[4] = {{ZB + 0.02f, t1}, {1.58f, t1}, {1.58f, t2}, {ZB + 0.02f, t2}};
+            const P2 b[4] = {{back_z_ + 0.02f, t1}, {1.58f, t1}, {1.58f, t2}, {back_z_ + 0.02f, t2}};
             side_extra(s, b, 4, 0x3A2A18, 0.2f);
         }
     }
@@ -732,7 +773,7 @@ void TruckModel::draw(uint16_t *fb, const Camera &cam, const Light &light, const
         for (int k = 0; k < 6; ++k) {
             const float a = sp.turn + float(k) * TAU / 6, rr = sp.r * (0.6f + 0.5f * fabsf(sinf(sp.turn * 3 + float(k) * 1.7f)));
             if (sp.side < 2) {
-                blob[k] = {clampf(sp.u + rr * cosf(a) * 1.3f, ZB + 0.02f, 1.58f), clampf(sp.y + rr * sinf(a), 0.06f, 0.53f)};
+                blob[k] = {clampf(sp.u + rr * cosf(a) * 1.3f, back_z_ + 0.02f, 1.58f), clampf(sp.y + rr * sinf(a), 0.06f, 0.53f)};
             } else {
                 blob[k] = {clampf(sp.u + rr * cosf(a) * 1.2f, -0.74f, 0.74f), clampf(sp.y + rr * sinf(a), 0.17f, 0.53f)};
             }
@@ -742,7 +783,7 @@ void TruckModel::draw(uint16_t *fb, const Camera &cam, const Light &light, const
         } else {
             V3 q[6];
             for (int k = 0; k < 6; ++k) {
-                q[k] = {blob[k].x, blob[k].y, ZB};
+                q[k] = {blob[k].x, blob[k].y, back_z_};
             }
             frame_.extra(back_face_, q, 6, sp.col, 0.3f);
         }

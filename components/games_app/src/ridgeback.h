@@ -38,6 +38,15 @@ struct Site {
     uint8_t name;  // index into the name list
 };
 constexpr int MAX_SITES = 48, MAX_TRAIL = 1400;
+// Challenge trails: routes through hard ground marked by flag posts, from a
+// trailhead (flag 0) to a finish (the last flag); three a region.
+constexpr int MAX_CHALLENGES = 12, MAX_FLAGS = 14;
+struct Challenge {
+    V3 flag[MAX_FLAGS];
+    int n;
+    uint8_t region, level;  // level 1..3: how hard
+};
+const char *challenge_name(int i);
 
 // Where a region blends into the next (near the ridge between them): a, b, k.
 struct Blend {
@@ -122,6 +131,22 @@ public:
     }
     // The nearest camp (in a region, or in any region open: below open_regions).
     int nearest_camp(V3 p, int region = -1) const;
+    int challenge_count() const
+    {
+        return n_challenges_;
+    }
+    const Challenge &challenge(int i) const
+    {
+        return challenges_[i];
+    }
+    // Crates hidden off the trails, two a region (cosmetics inside).
+    static constexpr int CRATES = 2 * NREGIONS;
+    V3 crate(int i) const
+    {
+        return crates_[i];
+    }
+    float rockiness(float x, float z) const;  // > 0.68: a rock field
+    float softness(float x, float z) const;   // > 0.7: mud, soft sand, deep snow
     V3 gate(int k) const  // the pass from region k to k + 1
     {
         return {gate_x_[k], 0, BAND * float(k + 1)};
@@ -163,6 +188,10 @@ private:
     CellCache<CellInfo> cells_;
     CellCache<TreeSlot, 32> trees_;
     void add_trail(V3 a, V3 b, uint32_t seed);
+    Challenge challenges_[MAX_CHALLENGES];
+    V3 crates_[CRATES] = {};
+    int n_challenges_ = 0;
+    void make_challenges(Rng &r);
     void index_trails();
 };
 
@@ -172,17 +201,20 @@ struct Livery {
     const char *name;
 };
 const Livery &livery(int i);
-constexpr int NLIVERIES = 6;
+constexpr int NLIVERIES = 10, SHOP_LIVERIES = 6;  // the last four come only from crates
 
 // What the truck is fitted with (the garage's parts that show).
+// The trucks: the pickup, a short-wheelbase crawler, a canopied wagon.
+enum Body { PICKUP, BURRO, BISON, NBODIES };
 struct Kit {
     int livery = 0;
+    int body = PICKUP;
     bool winch = false, snorkel = false, lightbar = false, rack = false, armour = false;
     int cans = 1;           // jerry cans in the bed (0..2)
     float tyre_r = 0.52f;  // the tyres' radius
     bool operator==(const Kit &o) const
     {
-        return livery == o.livery && winch == o.winch && snorkel == o.snorkel && lightbar == o.lightbar && rack == o.rack && armour == o.armour &&
+        return livery == o.livery && body == o.body && winch == o.winch && snorkel == o.snorkel && lightbar == o.lightbar && rack == o.rack && armour == o.armour &&
                cans == o.cans && tyre_r == o.tyre_r;
     }
 };
@@ -212,6 +244,15 @@ public:
     {
         return kit_;
     }
+    // Where this body's rear axle and its back end are (model z): the Burro is shorter.
+    float rear_axle() const
+    {
+        return rear_z_;
+    }
+    float back() const
+    {
+        return back_z_;
+    }
     // The truck: its shadow, lamp pool, suspension, body and wheels, glows.
     void draw(uint16_t *fb, const Camera &cam, const Light &light, const Vehicle &v, const TruckLook &look, World &world, uint16_t *mask);
     Model model;
@@ -221,6 +262,7 @@ private:
     ModelFrame frame_;
     Kit kit_;
     int side_up_[2] = {-1, -1}, side_low_[2] = {-1, -1}, back_face_ = -1, screen_face_ = -1;
+    float rear_z_ = -1.3f, back_z_ = -1.92f, antenna_z_ = -1.86f;
     // set while drawing, for the antenna
     const Vehicle *v_ = nullptr;
     const TruckLook *look_ = nullptr;
@@ -235,6 +277,15 @@ struct Weather {
     float rain = 0, snow = 0, dust = 0, cloud = 0;  // 0..1 each
 };
 // What a frame shows, set by the game.
+// A meteorite: a fallen star, glowing, to be winched out of the ground.
+struct Meteorite {
+    V3 p;
+    float size;  // 1..3: how heavy (the winch it needs), how much it pays
+    float pull;  // 0..1 out of the ground
+    bool on;
+};
+constexpr int MAX_METEORS = 3;
+
 struct View {
     Light light;
     SkyStyle sky;
@@ -253,7 +304,14 @@ struct View {
     const TruckLook *look = nullptr;
     bool timing = false;  // time each kind of item (DrawStats::us; a clock call per item, so now and then)
     uint64_t found = 0;   // the places found (by site)
+    uint64_t restored = 0;  // the cabins put back in use (by site): lit, smoking
     int beacon = -1;     // a site the job leads to: a beam of light over it
+    int trail = -1, trail_next = 0;  // the challenge trail under way and its next flag
+    const Meteorite *meteors = nullptr;  // MAX_METEORS of them
+    uint32_t crates_found = 0;           // (by crate: World::CRATES)
+    float streak = -1;                   // a falling star: 0..1 across the sky (-1: none)
+    V3 streak_from{0, 0, 0}, streak_to{0, 0, 0};
+    uint32_t trails_done = 0;        // (by challenge)
     uint16_t *mask = nullptr;
 };
 struct DrawStats {
@@ -325,6 +383,11 @@ private:
     void draw_site(uint16_t *fb, const Camera &cam, World &w, const View &v, int s);
     void draw_gate(uint16_t *fb, const Camera &cam, World &w, const View &v, int k);
     void draw_beacon(uint16_t *fb, const Camera &cam, World &w, const View &v, int s);
+    void draw_flag(uint16_t *fb, const Camera &cam, World &w, const View &v, int trail, int flag, float dist);
+    void draw_meteor(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist);
+    void draw_crate(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist);
+    Model trailhead_;
+    Model cabin_open_;  // a cabin put back in use
 };
 
 // ---- the game's facts, shared by the files ------------------------------------------------------
@@ -337,7 +400,8 @@ struct PartInfo {
 };
 const PartInfo &part_info(int p);
 const char *site_kind_name(int k);
-const char *site_name(int i);
+const char *site_name(int i);  // by Site::name
+const char *site_lore(int i);  // a line of its story
 float site_yaw(int s);  // how a site's buildings stand (the draw and the game agree)
 
 }  // namespace rb

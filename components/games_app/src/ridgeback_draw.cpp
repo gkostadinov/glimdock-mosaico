@@ -10,7 +10,11 @@ namespace games {
 namespace rb {
 
 namespace {
-enum { K_CELL, K_BIG, K_ROCK, K_TREE, K_SITE, K_GATE, K_BEACON, K_FX, K_MOTE, K_TRUCK, K_FAN };
+enum { K_CELL, K_BIG, K_ROCK, K_TREE, K_SITE, K_GATE, K_BEACON, K_FX, K_MOTE, K_TRUCK, K_FAN, K_FLAG, K_METEOR, K_CRATE };
+int stat_slot(int kind)  // DrawStats::us: fans count as big cells, flags, meteorites and crates as sites
+{
+    return kind == K_FAN ? K_BIG : kind >= K_FLAG ? K_SITE : kind;
+}
 
 constexpr uint32_t WOOD = 0x8A6A48, WOOD_DARK = 0x5E4632, ROOF_RED = 0x8A3A2A, STONE_GREY = 0x8D8A80, RUST = 0x8A4A2A, RUST_DARK = 0x5E3220,
                    ORANGE = 0xFF6A2B, CREAM = 0xF2EEE4;
@@ -476,6 +480,115 @@ void Scenery::build(World &world)
     }
     build_gate(gate_open_, true);
     build_gate(gate_shut_, false);
+    {  // a cabin put back in use: fresh boards, a mended roof, a lamp, fuel drums and a pennant
+        Model &m = cabin_open_;
+        m.clear();
+        house(m, 4.0f, 2.4f, 3.4f, 0x94683E, 0x3E6A4A, true);
+        m.box({1.0f, 2.4f, -1.0f}, {1.5f, 4.0f, -0.5f}, 0x7A746A, 0.05f);  // the chimney
+        m.box({2.4f, 0, 0.6f}, {3.0f, 0.9f, 1.2f}, 0xB8402E, 0.3f);         // fuel drums
+        m.box({2.5f, 0, 1.35f}, {3.1f, 0.9f, 1.95f}, 0x3C6E8C, 0.3f);
+        post(m, {-2.6f, 0, 1.6f}, 0.05f, 3.4f, WOOD_DARK);
+        m.box({-2.55f, 2.85f, 1.57f}, {-1.75f, 3.35f, 1.63f}, 0xF0A030, 0.2f);
+    }
+    {  // a trailhead: a board on two posts, an orange arrow on it, a flag above
+        Model &m = trailhead_;
+        m.clear();
+        post(m, {-0.7f, 0, 0}, 0.07f, 2.1f, WOOD_DARK);
+        post(m, {0.7f, 0, 0}, 0.07f, 2.6f, WOOD_DARK);
+        const int board = m.box({-0.85f, 1.15f, -0.05f}, {0.85f, 1.95f, 0.05f}, 0x8A6A48, 0.1f);
+        for (int f : {4, 5}) {
+            const float z = f == 4 ? -0.05f : 0.05f;
+            V3 q[4] = {{-0.6f, 1.45f, z}, {0.3f, 1.45f, z}, {0.3f, 1.65f, z}, {-0.6f, 1.65f, z}};
+            m.decal(m.face(board, f), q, 4, ORANGE, 0.3f);
+            V3 tip[3] = {{0.3f, 1.3f, z}, {0.65f, 1.55f, z}, {0.3f, 1.8f, z}};
+            m.decal(m.face(board, f), tip, 3, ORANGE, 0.3f);
+        }
+        m.box({0.74f, 2.05f, -0.02f}, {1.35f, 2.5f, 0.02f}, ORANGE, 0.2f);
+    }
+}
+
+// A meteorite: a dark, glassy stone half in the ground, glowing violet-blue,
+// sparks rising off it; it rises as the winch pulls it out.
+void Scenery::draw_meteor(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist)
+{
+    const Meteorite &m = v.meteors[i];
+    const float r = 0.35f + 0.22f * m.size;
+    const V3 c{m.p.x, w.hf.ground(m.p.x, m.p.z).h - r * (0.45f - 0.5f * m.pull), m.p.z};
+    const float pulse = 0.7f + 0.3f * sinf(v.time * 3 + float(i));
+    cam.glow_at(fb, c + V3{0, r * 0.4f, 0}, r * (2.2f + v.dusk), rgb(int(70 * pulse), int(60 * pulse), int(150 * pulse)), 0.25f, 30);
+    ball(c, r, r * 0.8f, 0x2A2440, uint32_t(i * 977 + 13), dist > 8);
+    for (int k = 0; k < nf3_; ++k) {  // its cracks glow
+        if (hash2(i, k, 5) > 0.6f) {
+            f3_[k].col = 0x9A8CFF;
+        }
+    }
+    solid(fb, cam, v.light, 0.6f, 0.3f, dist);
+    for (int k = 0; k < 4; ++k) {  // sparks rising off it
+        const float t = fmodf(v.time * 0.7f + float(k) * 0.25f, 1.f), a = float(k) * 2.3f + float(i);
+        const V3 sp = c + V3{0.3f * cosf(a) * (1 - t), r + t * 1.6f, 0.3f * sinf(a) * (1 - t)};
+        P2 s;
+        if (cam.screen(sp, &s)) {
+            dot_px(fb, s.x, s.y, mix565(rgb(200, 190, 255), rgb(120, 100, 220), int(t * 32)), 1);
+        }
+    }
+}
+
+// A crate someone left: weathered planks, a rope round it, now and then a glint.
+void Scenery::draw_crate(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist)
+{
+    const V3 c = w.crate(i);
+    const V3 base{c.x, w.hf.ground(c.x, c.z).h - 0.05f, c.z};
+    prism(base, 0.55f, 0.8f, 4, 0xC8985A, 0.4f);
+    solid(fb, cam, v.light, 0, 0, dist);
+    prism(base + V3{0, 0.34f, 0}, 0.57f, 0.13f, 4, 0xF07A2A);  // an orange strap round it: easy to spot
+    solid(fb, cam, v.light, 0, 0.2f, dist);
+    if (v.dusk > 0.3f) {
+        cam.glow_at(fb, base + V3{0, 0.5f, 0}, 0.6f, rgb(150, 90, 30), 0.3f, 12);
+    }
+    const float t = fmodf(v.time * 0.6f + float(i) * 0.37f, 1.f);
+    if (t < 0.12f) {  // a glint off a buckle
+        P2 s;
+        if (cam.screen(base + V3{0.25f, 0.8f, 0.25f}, &s)) {
+            const int k = int(32 * (1 - fabsf(t - 0.06f) / 0.06f));
+            const uint16_t g = mix565(rgb(200, 180, 120), rgb(255, 255, 240), std::clamp(k, 0, 32));
+            line(fb, s.x - 3, s.y, s.x + 3, s.y, g);
+            line(fb, s.x, s.y - 3, s.x, s.y + 3, g);
+        }
+    }
+}
+
+// A trail's flag: a post with a pennant (the next one bright, with a glow); flag 0, the trailhead's sign.
+void Scenery::draw_flag(uint16_t *fb, const Camera &cam, World &w, const View &v, int trail, int flag, float dist)
+{
+    const Challenge &ch = w.challenge(trail);
+    const V3 base{ch.flag[flag].x, w.hf.ground(ch.flag[flag].x, ch.flag[flag].z).h, ch.flag[flag].z};
+    const bool done = v.trails_done >> trail & 1, next = v.trail == trail && flag == v.trail_next;
+    if (flag == 0) {
+        const V3 to = ch.flag[1] - ch.flag[0];
+        const float yaw = atan2f(to.x, to.z) + PI / 2;  // the board faces along the way in
+        const Xf xf{base, {cosf(yaw), 0, -sinf(yaw)}, {0, 1, 0}, {sinf(yaw), 0, cosf(yaw)}};
+        PropShader sh;
+        sh.L = &v.light;
+        sh.snow = ch.region == SNOW ? 1.f : 0;
+        frame_.clear();
+        ModelDrawOpts o;
+        o.outline = 0;
+        draw_model(fb, cam, v.light, trailhead_, xf, frame_, sh, o, nullptr, nullptr, nullptr);
+        if (!done && v.trail != trail && dist < 60) {
+            cam.glow_at(fb, base + V3{0, 2.3f, 0}, 0.5f, rgb(160, 90, 30), 0.3f, 14);
+        }
+        return;
+    }
+    const float wave = sinf(v.time * 5 + float(flag)) * 0.08f;
+    const uint32_t col = next ? (int(v.time * 3) & 1 ? 0xFFB050 : 0xFF6A2B) : flag == ch.n - 1 ? 0x58C060 : 0xE0602A;
+    prism(base, 0.045f, 2.2f, 4, 0xD8D0C0);
+    solid(fb, cam, v.light, 0, 0, dist);
+    const V3 top = base + V3{0, 2.2f, 0}, side = norm(cross(V3{0, 1, 0}, cam.fwd));
+    const V3 tri[3] = {top, top + side * 0.7f + V3{0, -0.22f + wave, 0}, top + V3{0, -0.5f, 0}};
+    cam.poly_world(fb, tri, 3, v.light.px(col, norm(cam.pos - top), top, cam.pos, 0, next ? 0.6f : 0.2f));
+    if (next) {
+        cam.glow_at(fb, top + V3{0, -0.2f, 0}, 0.6f, rgb(200, 110, 40), 0.3f, 18);
+    }
 }
 
 // ---- the land ------------------------------------------------------------------------------------
@@ -863,7 +976,26 @@ void Scenery::draw_site(uint16_t *fb, const Camera &cam, World &w, const View &v
     frame_.clear();
     ModelDrawOpts o;
     o.outline = 0;
-    draw_model(fb, cam, v.light, props_[site.kind], xf, frame_, sh, o, nullptr, nullptr, nullptr);
+    const bool open = site.kind == CABIN && (v.restored >> s & 1);
+    draw_model(fb, cam, v.light, open ? cabin_open_ : props_[site.kind], xf, frame_, sh, o, nullptr, nullptr, nullptr);
+    if (open) {  // smoke from the chimney, drifting with the wind; the windows lit at dusk
+        const V3 side = norm(cross(V3{0, 1, 0}, cam.fwd)), up{0, 1, 0};
+        for (int k = 0; k < 4; ++k) {
+            const float t = fmodf(v.time * 0.3f + float(k) * 0.25f, 1.f), r = 0.3f + 0.7f * t;
+            const V3 c = xf.at({1.25f, 4.2f + 3.2f * t, -0.75f}) + v.wind * (2.2f * t);
+            V3 q[6];
+            for (int i = 0; i < 6; ++i) {
+                const float a = float(i) * TAU / 6;
+                q[i] = c + side * (r * cosf(a)) + up * (r * 0.8f * sinf(a));
+            }
+            cam.tint_world(fb, q, 6, rgb(150, 152, 158), int(20 * (1 - t)));
+        }
+        if (v.dusk > 0.3f) {
+            cam.glow_at(fb, xf.at({-1.2f, 1.4f, 1.75f}), 0.5f, rgb(170, 120, 50), 0.35f, 18);
+            cam.glow_at(fb, xf.at({1.2f, 1.4f, 1.75f}), 0.5f, rgb(170, 120, 50), 0.35f, 18);
+            cam.glow_at(fb, xf.at({0, 2.2f, 1.8f}), 0.7f, rgb(170, 130, 60), 0.3f, 24);
+        }
+    }
     if (site.kind == CAMP && v.dusk > 0.3f) {
         cam.glow_at(fb, xf.at({0, 2.2f, 1.9f}), 0.6f, rgb(150, 120, 60), 0.3f, 22);
         cam.glow_at(fb, xf.at({1.0f, 0.4f, 4.6f}), 0.9f, rgb(190, 90, 30), 0.35f, 26);  // the fire
@@ -964,6 +1096,21 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             draw_beacon(fb, cam, w, v, v.beacon);
         }
     }
+    {  // tall places beyond the land, as silhouettes in the haze: something to head for
+        View far = v;
+        far.light.fog0 = reach - 6, far.light.fog1 = 210;
+        for (int s = 0; s < w.site_count(); ++s) {
+            const Site &site = w.site(s);
+            if (site.kind != TOWER && site.kind != GIANT && site.kind != ARCH && site.kind != FALLS) {
+                continue;
+            }
+            const float dxz = length(V3{site.p.x - cam.pos.x, 0, site.p.z - cam.pos.z});
+            float d;
+            if (dxz > reach && dxz < 170 && in_view(cam, site.p + V3{0, 5, 0}, 10, 180, &d)) {
+                draw_site(fb, cam, w, far, s);
+            }
+        }
+    }
     // the land: 4 m cells far out, the four 2 m cells they hold near the camera
     const int ci = int(floorf(cam.pos.x / (2 * CELL))), cj = int(floorf(cam.pos.z / (2 * CELL)));
     const int R = std::min(BIG_R, int(reach / (2 * CELL)) + 1), G = 2 * BIG_R + 1;
@@ -1036,12 +1183,29 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             }
         }
     }
+    // a tree standing between the camera and the truck is left out, so the truck never hides behind one
+    P2 truck_px{0, 0};
+    float truck_r = 0, truck_z = -1;
+    if (v.truck) {
+        const V3 tc = cam.to_cam(v.truck->p);
+        if (tc.z > 0.5f) {
+            truck_px = cam.project(tc), truck_r = 1.9f * cam.focal / tc.z, truck_z = tc.z;
+        }
+    }
     const int ti = int(floorf(cam.pos.x / (CELL * 3))), tj = int(floorf(cam.pos.z / (CELL * 3))), RB = int(reach / (CELL * 3)) + 1;
     for (int j = tj - RB; j <= tj + RB; ++j) {
         for (int i = ti - RB; i <= ti + RB; ++i) {
             const Tree *t = w.tree(i, j);
             float d;
             if (t && in_view(cam, t->base + V3{0, t->h / 2, 0}, t->h, reach, &d)) {
+                const V3 bc = cam.to_cam(t->base);
+                if (truck_z > 0 && bc.z > 0.3f && bc.z < truck_z - 1.2f) {
+                    const P2 bp = cam.project(bc);
+                    const float half = 0.3f * t->h * cam.focal / bc.z;  // about the crown's half width
+                    if (fabsf(bp.x - truck_px.x) < half + truck_r && bp.y > truck_px.y - truck_r) {
+                        continue;
+                    }
+                }
                 scene_.add(d, K_TREE, i, j);
             }
         }
@@ -1065,6 +1229,60 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
         float d;
         if (length(V3{bp.x - cam.pos.x, 0, bp.z - cam.pos.z}) <= reach && in_view(cam, bp + V3{0, 10, 0}, 20, reach, &d)) {
             scene_.add(d, K_BEACON, v.beacon);
+        }
+    }
+    if (v.meteors) {  // meteorites: near ones in the scene, far ones a faint pillar of light (seen from afar at night)
+        for (int i = 0; i < MAX_METEORS; ++i) {
+            const Meteorite &m = v.meteors[i];
+            if (!m.on) {
+                continue;
+            }
+            const float dxz = length(V3{m.p.x - cam.pos.x, 0, m.p.z - cam.pos.z});
+            float d;
+            if (dxz <= reach && in_view(cam, m.p, 1.5f, reach, &d)) {
+                scene_.add(d, K_METEOR, i);
+            } else if (dxz > reach && dxz < 420) {  // a column a few pixels wide, a brighter core, a glow where it stands
+                const V3 across = norm(cross(V3{0, 1, 0}, cam.fwd));
+                const V3 side = across * std::max(0.9f, 0.012f * dxz), core = across * std::max(0.3f, 0.004f * dxz);
+                const int k = int((10 + 14 * v.dusk) * (1 - dxz / 420));
+                for (int s = 0; s < 8 && k > 0; ++s) {
+                    const float y0 = float(s) * 8, y1 = y0 + 8;
+                    const V3 q[4] = {m.p - side + V3{0, y0, 0}, m.p + side + V3{0, y0, 0}, m.p + side * 0.8f + V3{0, y1, 0}, m.p - side * 0.8f + V3{0, y1, 0}};
+                    cam.tint_world(fb, q, 4, rgb(150, 130, 255), std::max(1, k - 2 * s));
+                    const V3 c[4] = {m.p - core + V3{0, y0, 0}, m.p + core + V3{0, y0, 0}, m.p + core + V3{0, y1, 0}, m.p - core + V3{0, y1, 0}};
+                    cam.tint_world(fb, c, 4, rgb(225, 215, 255), std::max(1, k - 3 * s));
+                }
+                if (v.dusk > 0.3f) {
+                    cam.glow_at(fb, m.p + V3{0, 1, 0}, std::max(1.5f, 0.02f * dxz), rgb(90, 75, 170), 0.3f, 16);
+                }
+            }
+        }
+    }
+    if (v.streak >= 0 && v.streak <= 1) {  // a falling star: a bright head and a fading tail across the sky
+        const V3 a = cam.pos + v.streak_from * 900, b = cam.pos + v.streak_to * 900;
+        const float t = v.streak;
+        const V3 head = a + (b - a) * t, tail = a + (b - a) * std::max(0.f, t - 0.25f);
+        P2 sh, st;
+        if (cam.screen(head, &sh) && cam.screen(tail, &st)) {
+            line(fb, st.x, st.y, sh.x, sh.y, rgb(200, 200, 255));
+            line(fb, st.x, st.y + 1, sh.x, sh.y + 1, rgb(140, 140, 220));
+            dot_px(fb, sh.x - 1, sh.y - 1, rgb(255, 255, 255), 3);
+        }
+    }
+    for (int i = 0; i < World::CRATES; ++i) {  // crates not yet found
+        float d;
+        if (!(v.crates_found >> i & 1) && in_view(cam, w.crate(i) + V3{0, 0.3f, 0}, 0.6f, std::min(reach, 26.f), &d)) {
+            scene_.add(d, K_CRATE, i);
+        }
+    }
+    for (int t = 0; t < w.challenge_count(); ++t) {  // trailheads, and the next flags of the trail under way
+        const Challenge &ch = w.challenge(t);
+        const int first = v.trail == t ? std::max(1, v.trail_next) : 0, last = v.trail == t ? std::min(ch.n - 1, v.trail_next + 3) : 0;
+        for (int f = first; f <= last; ++f) {
+            float d;
+            if (in_view(cam, ch.flag[f] + V3{0, 1.2f, 0}, 2.5f, reach, &d)) {
+                scene_.add(d, K_FLAG, t, f);
+            }
         }
     }
     // the truck, and effects and weather at their own depth: those nearer than
@@ -1119,7 +1337,7 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
         const SceneItem &it = scene_[n];
         if (timing && n > 0) {
             const int64_t t = clock_us();
-            stats.us[scene_[n - 1].kind == K_FAN ? K_BIG : scene_[n - 1].kind] += t - t_mark;
+            stats.us[stat_slot(scene_[n - 1].kind)] += t - t_mark;
             t_mark = t;
         }
         switch (it.kind) {
@@ -1157,6 +1375,15 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
         case K_BEACON:
             draw_beacon(fb, cam, w, v, it.a);
             break;
+        case K_FLAG:
+            draw_flag(fb, cam, w, v, it.a, it.b, it.depth);
+            break;
+        case K_METEOR:
+            draw_meteor(fb, cam, w, v, it.a, it.depth);
+            break;
+        case K_CRATE:
+            draw_crate(fb, cam, w, v, it.a, it.depth);
+            break;
         case K_FX:
             v.fx->draw(fb, cam, l, it.a, fv);
             break;
@@ -1173,7 +1400,7 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
         }
     }
     if (timing && scene_.size() > 0) {
-        stats.us[scene_[scene_.size() - 1].kind == K_FAN ? K_BIG : scene_[scene_.size() - 1].kind] += clock_us() - t_mark;
+        stats.us[stat_slot(scene_[scene_.size() - 1].kind)] += clock_us() - t_mark;
     }
     if (st) {
         *st = stats;

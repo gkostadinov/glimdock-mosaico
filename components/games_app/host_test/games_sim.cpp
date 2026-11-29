@@ -181,9 +181,11 @@ void ridgeback()
     printf("    saved %d bytes; loaded: \"%s\"\n", n, h2.line);
     check(n > 0 && loaded && h2.score == h.score && !strncmp(h.line, h2.line, 12), "save and load keep the job and the Marks");
     step(tap);
-    Input paint;
-    paint.choice = 4;
-    step(paint);
+    for (int row : {2, 2}) {  // the garage, its paint shop
+        Input pick_row;
+        pick_row.choice = row;
+        step(pick_row);
+    }
     Input buy;
     buy.choice = 1;
     step(buy);

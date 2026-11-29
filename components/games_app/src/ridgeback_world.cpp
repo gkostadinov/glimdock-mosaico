@@ -34,10 +34,51 @@ const Palette PALS[NREGIONS] = {
      {0x5C6068, 0x50545C}, 0x666A72, {0xE4EAF0, 0xDCE3EA}, 0xA8D4E8, {0x5E626A, 0x54575E}, 0x8A96A4},
 };
 
-const char *const NAMES[] = {
-    "Larch Camp",  "Fern Hollow Camp", "Aspen Camp",    "Copper Leaf Camp", "Saguaro Camp", "Cinder Flats Camp", "Frostbite Camp", "High Col Camp",
-    "the Old Cairn", "Fire Lookout",   "Trapper's Cabin", "a Rusted Wreck", "the Stone Arch", "Hidden Falls",    "the Old Giant", "a Hot Spring",
-    "the Overlook",
+struct PlaceName {
+    const char *name, *lore;
+};
+// Every camp and place: its name and a line of its story (by region: 2 camps, then 8 places).
+const PlaceName NAMES[] = {
+    {"Larch Camp", "A ranger's camp under the larches: fuel, a workbench and a board of jobs."},
+    {"Fern Hollow Camp", "A camp in a fern-filled hollow. The stove is always warm."},
+    {"Hatchet Cairn", "Surveyors stacked it in 1958 to mark the hatchet line. Somebody keeps adding stones."},
+    {"Bear Hill Lookout", "The fire watch left in '79. The logbook's last line: quiet season, saw the elk again."},
+    {"Trapper Pete's Cabin", "A stove, a cot and a calendar stuck on March. The door still latches."},
+    {"The Green Hauler", "A logging truck that missed the bend. Ferns grow through the cab now."},
+    {"Whisper Falls", "You hear it long before you see it. The pool below is cold enough to hurt."},
+    {"Old Grandfather", "A pine older than the maps. Three people can't reach round it."},
+    {"Mossback Cairn", "So mossy it looks grown, not built."},
+    {"Ridge Mast", "The rangers' radio mast, its ladder rusted to the third rung."},
+    {"Aspen Camp", "A camp among the aspens, leaves always in the coffee."},
+    {"Copper Leaf Camp", "An old mill yard turned camp, the best workshop in the valley."},
+    {"Hollow Mill", "A saw mill's office. The wheel outside turned until the creek moved away."},
+    {"Copper Arch", "A stone bridge the river cut, then left behind."},
+    {"The Lantern Birch", "Its leaves turn first every autumn: the valley's clock."},
+    {"Kestrel Tower", "Birdwatchers built it. The view is worth the climb."},
+    {"The Orchard Tractor", "Left where it last ploughed. Apples still fall on its seat."},
+    {"Leafdrop Falls", "Every autumn the pool below fills with gold."},
+    {"Shepherd's Cairn", "Built to find the way home in the fog."},
+    {"Twin Birches", "Two trunks, one root. Travellers tie ribbons to them."},
+    {"Saguaro Camp", "A camp in the shade of giant cactus. Water is worth more than fuel here."},
+    {"Cinder Flats Camp", "A camp on black cinder, far out on the flats."},
+    {"Sunset Arch", "At dusk the sun sits right in it. People drive for days to see that."},
+    {"Eagle Rim", "The mesa ends in a sheer drop. On a clear day you can see the pass."},
+    {"The Prospector's Wagon", "Its owner went looking for copper and never came back for it."},
+    {"Dry Wash Cairn", "It marks the only safe way down when the flash floods come."},
+    {"Old Windpump", "It still turns, pumping water nobody comes for."},
+    {"The Needle's Eye", "A hole in the rock you can just fit a truck through. Can you?"},
+    {"Painted Steps", "Red, orange, white: the mesa's layers like a stairway."},
+    {"Adobe Station", "A mail stop for riders, a century gone."},
+    {"Frostbite Camp", "A hut and a fuel drum below the pass. Mind the ice on the step."},
+    {"High Col Camp", "The highest camp of all, wind-scoured, the stars close."},
+    {"Steam Pool", "Hot water in the snow. Drivers stop here to thaw their hands."},
+    {"Summit Cairn", "The highest stones in the pass. Add one and make a wish."},
+    {"Avalanche Hut", "A shelter dug into the slope, its door on the downhill side."},
+    {"Cloud Ledge", "Above the clouds most mornings. Below, nothing but white."},
+    {"Weather Station", "Its instruments still log the wind, for no one."},
+    {"Bubbling Spring", "Warm enough that ice never forms round it."},
+    {"The Snowcat", "Lost in a whiteout. Its tracks point at the hut it never reached."},
+    {"Lost Climber's Cairn", "No name, just stones. Everyone who passes adds one."},
 };
 const char *const KIND_NAMES[NKINDS] = {"Camp", "Cairn", "Lookout", "Cabin", "Wreck", "Arch", "Falls", "Giant tree", "Hot spring", "Overlook"};
 
@@ -90,9 +131,20 @@ const char *site_kind_name(int k)
 {
     return KIND_NAMES[std::clamp(k, 0, NKINDS - 1)];
 }
+const char *challenge_name(int i)
+{
+    static const char *const N[MAX_CHALLENGES] = {"Boulder Run", "Fern Gully", "Lookout Climb", "Copper Creek", "Leaf Ledge", "Hollow Climb",
+                                                  "Red Steps",   "Wash Out",   "Slickrock Stair", "Ice Ledge", "White Wall", "Cornice Crawl"};
+    return N[std::clamp(i, 0, MAX_CHALLENGES - 1)];
+}
+
 const char *site_name(int i)
 {
-    return NAMES[std::clamp(i, 0, int(sizeof(NAMES) / sizeof(NAMES[0])) - 1)];
+    return NAMES[std::clamp(i, 0, int(sizeof(NAMES) / sizeof(NAMES[0])) - 1)].name;
+}
+const char *site_lore(int i)
+{
+    return NAMES[std::clamp(i, 0, int(sizeof(NAMES) / sizeof(NAMES[0])) - 1)].lore;
 }
 
 float site_yaw(int s)
@@ -196,8 +248,8 @@ void World::build(uint32_t seed)
         const int first = n_sites_;
         // camps: one by the way in, one far in
         const float in_x = reg == 0 ? 0 : gate_x_[reg - 1];
-        sites_[n_sites_++] = {{in_x + r.range(-20, 20), 0, z0 + 34}, CAMP, uint8_t(reg), uint8_t(reg * 2)};
-        sites_[n_sites_++] = {{r.range(-220, 220), 0, z0 + 300 + r.range(-12, 12)}, CAMP, uint8_t(reg), uint8_t(reg * 2 + 1)};
+        sites_[n_sites_++] = {{in_x + r.range(-20, 20), 0, z0 + 34}, CAMP, uint8_t(reg), uint8_t(reg * 10)};
+        sites_[n_sites_++] = {{r.range(-220, 220), 0, z0 + 300 + r.range(-12, 12)}, CAMP, uint8_t(reg), uint8_t(reg * 10 + 1)};
         // places worth finding: a jittered 4 x 2 grid, away from the river and the camps
         for (int k = 0; k < 8 && n_sites_ < MAX_SITES; ++k) {
             const float gx = -330 + 220 * float(k % 4) + r.range(-60, 60);
@@ -208,7 +260,7 @@ void World::build(uint32_t seed)
             } else if (fabsf(gz - river_z(reg, gx)) < 22) {
                 gz += gz < river_z(reg, gx) ? -24.f : 24.f;
             }
-            sites_[n_sites_++] = {{gx, 0, gz}, kind, uint8_t(reg), uint8_t(8 + kind - 1)};
+            sites_[n_sites_++] = {{gx, 0, gz}, kind, uint8_t(reg), uint8_t(reg * 10 + 2 + k)};
         }
         // trails: a tree joining the region's places and gates (Prim), and two loops
         std::vector<V3> nodes;
@@ -273,6 +325,142 @@ void World::build(uint32_t seed)
     }
     for (int s = 0; s < n_sites_; ++s) {
         sites_[s].p.y = height_fn(sites_[s].p.x, sites_[s].p.z);
+    }
+    make_challenges(r);
+    for (int i = 0; i < CRATES; ++i) {  // crates: off the trails, by rocks or in the woods, away from camps and places
+        const int reg = i / 2;
+        V3 best{0, 0, float(reg) * BAND + 180};
+        float score = -1e9f;
+        for (int tries = 0; tries < 40; ++tries) {
+            const V3 p{r.range(-HALF_W + 90, HALF_W - 90), 0, float(reg) * BAND + r.range(40, BAND - 50)};
+            float near_site = 1e9f;
+            for (int s = 0; s < n_sites_; ++s) {
+                near_site = std::min(near_site, length(V3{sites_[s].p.x - p.x, 0, sites_[s].p.z - p.z}));
+            }
+            float level;
+            if (near_site < 45 || trail_distance(p.x, p.z) < 18 || water(p.x, p.z, &level) || (i & 1 && length(V3{crates_[i - 1].x - p.x, 0, crates_[i - 1].z - p.z}) < 150)) {
+                continue;
+            }
+            const float sc = rockiness(p.x, p.z) + vnoise(p.x / 40, p.z / 40, 31) + r.f() * 0.3f;  // a rock field or a wood
+            if (sc > score) {
+                score = sc, best = p;
+            }
+        }
+        for (int pass = 0; pass < 3; ++pass) {  // out of any rock it landed in (it would hide inside)
+            const int ci = int(floorf(best.x / CELL)), cj = int(floorf(best.z / CELL));
+            for (int j = cj - 2; j <= cj + 2; ++j) {
+                for (int k = ci - 2; k <= ci + 2; ++k) {
+                    const CellInfo &c = cell(k, j);
+                    V3 d{best.x - c.rk.c.x, 0, best.z - c.rk.c.z};
+                    const float l = length(d), need = c.rk.r + 0.9f;
+                    if (c.rock && l < need) {
+                        d = l > 0.01f ? d * (1 / l) : V3{1, 0, 0};
+                        best = V3{c.rk.c.x, 0, c.rk.c.z} + d * need;
+                    }
+                }
+            }
+        }
+        crates_[i] = {best.x, height_fn(best.x, best.z), best.z};
+    }
+}
+
+float World::rockiness(float x, float z) const
+{
+    return vnoise(x / 40, z / 40, 77);
+}
+
+float World::softness(float x, float z) const
+{
+    return vnoise(x / 26, z / 26, 40);
+}
+
+// Each region's three challenge trails: from a trailhead near a camp or a
+// place, a route of flags picked step by step through the hardest ground that
+// is still drivable (no slope past about 32 degrees, no water past the
+// stock wading depth), towards another place.
+void World::make_challenges(Rng &r)
+{
+    n_challenges_ = 0;
+    for (int reg = 0; reg < NREGIONS; ++reg) {
+        const float z0 = float(reg) * BAND;
+        int region_sites[16], ns = 0;
+        for (int s = 0; s < n_sites_ && ns < 16; ++s) {
+            if (sites_[s].region == reg) {
+                region_sites[ns++] = s;
+            }
+        }
+        for (int k = 0; k < 3 && n_challenges_ < MAX_CHALLENGES && ns >= 2; ++k) {
+            Challenge &c = challenges_[n_challenges_];
+            const int from = region_sites[(k * 3 + 1) % ns];
+            int to = region_sites[(k * 3 + 5) % ns];
+            if (to == from) {
+                to = region_sites[(k * 3 + 6) % ns];
+            }
+            const V3 goal = sites_[to].p;
+            V3 p = sites_[from].p + norm(V3{goal.x - sites_[from].p.x, 0, goal.z - sites_[from].p.z}) * 18.f;  // the trailhead, out of the camp
+            c.n = 0, c.region = uint8_t(reg), c.level = uint8_t(1 + std::min(2, (reg + k) / 2));
+            c.flag[c.n++] = {p.x, height_fn(p.x, p.z), p.z};
+            const float L = 22;
+            for (int step = 0; step < 24 && c.n < MAX_FLAGS; ++step) {
+                const float gd = length(V3{goal.x - p.x, 0, goal.z - p.z});
+                if (gd < 28 && c.n >= 6) {
+                    break;
+                }
+                const float head = atan2f(goal.x - p.x, goal.z - p.z);
+                float best = -1e9f;
+                V3 pick = p;
+                for (int a = -6; a <= 6; ++a) {
+                    const float ang = head + float(a) * 0.22f;
+                    const V3 q{p.x + sinf(ang) * L, 0, p.z + cosf(ang) * L};
+                    if (q.z < z0 + 22 || q.z > z0 + BAND - 26 || fabsf(q.x) > HALF_W - 70) {
+                        continue;
+                    }
+                    // drivable? the steepest stretch and the deepest water on the way
+                    float slope = 0, h0 = height_fn(p.x, p.z), water_hit = 0;
+                    bool ok = true;
+                    for (int t = 1; t <= 11 && ok; ++t) {
+                        const float u = float(t) / 11;
+                        const float x = p.x + (q.x - p.x) * u, z = p.z + (q.z - p.z) * u, h = height_fn(x, z);
+                        slope = std::max(slope, fabsf(h - h0) / (L / 11));
+                        h0 = h;
+                        float level;
+                        if (water(x, z, &level) && level - h > 0.45f) {
+                            ok = false;
+                        } else if (water(x, z, &level) && level > h) {
+                            water_hit = 1;
+                        }
+                    }
+                    if (!ok || slope > 0.62f) {
+                        continue;
+                    }
+                    const float mx = (p.x + q.x) / 2, mz = (p.z + q.z) / 2;
+                    float score = 1.6f * (gd - length(V3{goal.x - q.x, 0, goal.z - q.z})) / L;  // getting there
+                    score += rockiness(mx, mz) > 0.68f ? 2.f : 0;                                // the hard parts
+                    score += softness(mx, mz) > 0.7f ? 1.5f : 0;
+                    score += water_hit * 2;
+                    score += reg == SNOW && fabsf(mz - river_z(reg, mx)) < 10 ? 1.5f : 0;  // the frozen river
+                    score += slope > 0.25f ? (slope - 0.25f) * 6 : 0;
+                    score += trail_distance(mx, mz) > 7 ? 0.6f : -1.f;  // off the beaten track
+                    for (int f = 0; f + 1 < c.n; ++f) {                // never doubling back on itself
+                        if (length(V3{c.flag[f].x - q.x, 0, c.flag[f].z - q.z}) < L * 0.8f) {
+                            score -= 3;
+                        }
+                    }
+                    score += r.range(-0.5f, 0.5f);
+                    if (score > best) {
+                        best = score, pick = q;
+                    }
+                }
+                if (best < -1e8f) {
+                    break;  // boxed in: end it here
+                }
+                p = pick;
+                c.flag[c.n++] = {p.x, height_fn(p.x, p.z), p.z};
+            }
+            if (c.n >= 6) {
+                ++n_challenges_;
+            }
+        }
     }
 }
 
