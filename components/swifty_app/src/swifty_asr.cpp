@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "swifty_asr.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
@@ -111,6 +112,19 @@ int64_t now_us()
 void alive()
 {
     S.progress_at = now_us();
+}
+
+// The words so far: the speech service sends a sentence at a time and may not
+// end one with a space. Words in a script that spaces them (ASCII here) get one
+// between sentences; Chinese or Japanese, which does not, gets none.
+std::string joined(const std::string &first, const std::string &then)
+{
+    if (first.empty() || then.empty()) {
+        return first + then;
+    }
+    const unsigned char last = first.back(), next = then.front();
+    const bool space = last < 0x80 && next < 0x80 && !isspace(last) && !isspace(next);
+    return space ? first + ' ' + then : first + then;
 }
 
 // ---- loudness: ESP-Claw's envelope (noise floor tracking, compressed level) -------------
@@ -288,7 +302,7 @@ void handle_text(const std::string &text)
             ++S.task_results;
             const long long sid = id < 0 ? S.last_sentence + 1 : id;
             if (end && sid > S.last_sentence) {
-                S.committed += words;
+                S.committed = joined(S.committed, words);
                 S.last_sentence = sid;
                 S.partial.clear();
                 // Where these words end in the audio, for a reconnect: the
@@ -304,7 +318,7 @@ void handle_text(const std::string &text)
             } else if (!end && sid > S.last_sentence) {
                 S.partial = words;
             }
-            snapshot = S.committed + S.partial;
+            snapshot = joined(S.committed, S.partial);
         }
         if (!snapshot.empty() && S.events.partial) {
             S.events.partial(snapshot);
@@ -940,7 +954,7 @@ std::string asr_finish(std::string *error)
     int reconnects;
     {
         std::lock_guard<std::mutex> g(S.lock);
-        text = S.committed + S.partial;
+        text = joined(S.committed, S.partial);
         err = (b & DONE) ? "" : S.error.empty() ? "The speech service didn't answer." : S.error;
         audio = S.written;
         dropped = S.dropped;
