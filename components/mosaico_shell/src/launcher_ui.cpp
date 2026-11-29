@@ -899,7 +899,8 @@ Cell *make_cell(const std::string &key)
         ui.badge = box(c->obj, (PITCH + ICON) / 2 - 16, TOP - 10, 26, 26, 13);
         lv_obj_set_style_bg_color(ui.badge, lv_color_hex(0xFF3B30), 0);
         lv_obj_set_style_bg_opa(ui.badge, LV_OPA_COVER, 0);
-        ui.badge_text = label(ui.badge, "", 0, 4, 26, 0xFFFFFF, 13, true, LV_TEXT_ALIGN_CENTER);
+        ui.badge_text = label(ui.badge, "", 0, 0, 0, 0xFFFFFF, 13, true, LV_TEXT_ALIGN_CENTER);
+        lv_obj_align(ui.badge_text, LV_ALIGN_CENTER, 0, 0);
         lv_obj_add_flag(ui.badge, LV_OBJ_FLAG_HIDDEN);
     } else if (key == "swifty") {  // listening or thinking
         ui.swifty_dot = box(c->obj, (PITCH + ICON) / 2 - 10, TOP - 4, 14, 14, 7);
@@ -1800,6 +1801,7 @@ void launcher_ui_update(const LauncherStatus &status, const glimdock_summary_t &
             char v[8];
             snprintf(v, sizeof(v), "%d", std::min(glim.alerts, 99));
             set_text(ui.badge_text, v);
+            center_ink(ui.badge_text);  // the digits' own shape on the circle's centre
             set_hidden(ui.badge, false);
         } else {
             set_hidden(ui.badge, true);

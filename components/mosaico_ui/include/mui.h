@@ -50,6 +50,11 @@ lv_obj_t *label(lv_obj_t *parent, const char *text, int x, int y, int w, uint32_
                 lv_text_align_t align = LV_TEXT_ALIGN_LEFT);
 // A label() that wraps onto as many lines as its text needs (label() is one line high).
 void wrap_label(lv_obj_t *l);
+// Shifts a one-line label so the ink of its text (not its line box and
+// advances) sits on the label's centre: an initial or a count in a circle,
+// with the label centred on the circle (lv_obj_align LV_ALIGN_CENTER). Call it
+// again after the text changes.
+void center_ink(lv_obj_t *l);
 
 // Glass card. style_glass restyles an existing object the same way.
 lv_obj_t *glass(lv_obj_t *parent, int x, int y, int w, int h, int radius, const Accent &a);

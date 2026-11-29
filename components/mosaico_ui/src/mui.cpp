@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "mui.h"
 
+#include <stdint.h>
+
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -268,6 +270,57 @@ void wrap_label(lv_obj_t *l)
 {
     lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_height(l, LV_SIZE_CONTENT);
+}
+
+namespace {
+// The next character of UTF-8 text (0 at its end).
+uint32_t next_char(const char *t, size_t &i)
+{
+    const uint8_t c = uint8_t(t[i]);
+    if (!c) {
+        return 0;
+    }
+    const int n = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : 4;
+    uint32_t cp = n == 1 ? c : n == 2 ? c & 0x1F : n == 3 ? c & 0x0F : c & 0x07;
+    ++i;
+    for (int k = 1; k < n && (uint8_t(t[i]) & 0xC0) == 0x80; ++k, ++i) {
+        cp = (cp << 6) | (uint8_t(t[i]) & 0x3F);
+    }
+    return cp;
+}
+}  // namespace
+
+void center_ink(lv_obj_t *l)
+{
+    const lv_font_t *f = lv_obj_get_style_text_font(l, LV_PART_MAIN);
+    const char *t = lv_label_get_text(l);
+    if (!f || !t || !*t) {
+        return;
+    }
+    // Where LVGL draws a glyph: its box's top is the baseline (line_height -
+    // base_line from the line's top) less box_h and ofs_y.
+    const int baseline = f->line_height - f->base_line;
+    int x = 0, left = INT32_MAX, right = INT32_MIN, top = INT32_MAX, bottom = INT32_MIN;
+    size_t i = 0;
+    for (uint32_t letter = next_char(t, i); letter;) {
+        size_t j = i;
+        const uint32_t next = next_char(t, j);
+        lv_font_glyph_dsc_t g = {};
+        if (lv_font_get_glyph_dsc(f, &g, letter, next) && g.box_w && g.box_h) {
+            const int gx = x + g.ofs_x, gy = baseline - g.box_h - g.ofs_y;
+            left = std::min(left, gx), right = std::max(right, gx + int(g.box_w));
+            top = std::min(top, gy), bottom = std::max(bottom, gy + int(g.box_h));
+        }
+        x += g.adv_w;
+        letter = next, i = j;
+    }
+    if (left > right) {
+        return;  // only spaces
+    }
+    // Twice the shift, rounded half away: the label's box is x by line_height.
+    const int dx = x - (left + right), dy = f->line_height - (top + bottom);
+    lv_obj_set_style_translate_x(l, (dx + (dx < 0 ? -1 : 1)) / 2, 0);
+    lv_obj_set_style_translate_y(l, (dy + (dy < 0 ? -1 : 1)) / 2, 0);
 }
 
 void lit_edge(lv_obj_t *) {}

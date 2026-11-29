@@ -175,14 +175,18 @@ lv_obj_t *avatar(lv_obj_t *parent, int x, int y, int size, const profile_t &p, b
     const Accent &a = accent_of(p);
     lv_obj_t *o = box(parent, x, y, size, size, LV_RADIUS_CIRCLE);
     style_fill(o, a, false);
+    // Centred on the circle, not placed from its corner: a ring (a border, here
+    // or added by the caller) moves children placed by position inwards, which
+    // put the initial 2 px off in the status bar's small avatar.
     if (p.id == PROFILE_GUEST) {
         const int g = size * 11 / 20;
-        icon(o, "person", (size - g) / 2, (size - g) / 2, g, a.ink, std::max(1.8f, size / 24.0f));
+        lv_obj_t *i = icon(o, "person", 0, 0, g, a.ink, std::max(1.8f, size / 24.0f));
+        lv_obj_align(i, LV_ALIGN_CENTER, 0, 0);
     } else {
         const int px = std::max(12, size * 9 / 20);
-        const lv_font_t *f = font(px, true);
-        label(o, initial(p.name).c_str(), 0, (size - lv_font_get_line_height(f)) / 2, size, a.ink, px, true,
-              LV_TEXT_ALIGN_CENTER);
+        lv_obj_t *l = label(o, initial(p.name).c_str(), 0, 0, 0, a.ink, px, true, LV_TEXT_ALIGN_CENTER);
+        lv_obj_align(l, LV_ALIGN_CENTER, 0, 0);
+        center_ink(l);  // the letter's own shape on the centre, not its line box
     }
     if (ring) {
         lv_obj_set_style_border_width(o, std::max(2, size / 24), 0);
@@ -374,7 +378,8 @@ void pick_page()
                 lv_obj_set_style_border_width(badge, 2, 0);
                 lv_obj_set_style_border_color(badge, lv_color_black(), 0);
                 const int gs = b * 3 / 5;
-                icon(badge, g, (b - gs) / 2, (b - gs) / 2, gs, p.elevated ? 0x2A1A05 : TEXT, 2.0f);
+                lv_obj_t *mark = icon(badge, g, 0, 0, gs, p.elevated ? 0x2A1A05 : TEXT, 2.0f);
+                lv_obj_align(mark, LV_ALIGN_CENTER, 0, 0);  // inside the ring, not shifted by it
             }
             lv_obj_t *name = label(cell, p.name, 0, size + 6, pitch, current ? TEXT : TEXT2, 15, true, LV_TEXT_ALIGN_CENTER);
             lv_label_set_long_mode(name, LV_LABEL_LONG_MODE_DOTS);
