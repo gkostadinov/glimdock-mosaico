@@ -291,8 +291,8 @@ def cover_list(raw):
             "05-swifty",
             "Swifty and Notes",
             "Hold the AI key and talk",
-            "A voice assistant for your own model server. It searches the web, runs the board, and turns your "
-            "dictation into tidy, titled notes on your NAS.",
+            "A voice assistant for your own model server. Your words show as you speak; it keeps your chats, "
+            "follows your coding agents' work, and turns dictation into tidy, titled notes on your NAS.",
             BLUE,
             [swifty_frame, raw / "notes-saved.png"],
         ),
