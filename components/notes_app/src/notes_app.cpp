@@ -337,6 +337,7 @@ struct Pending {
     bool add_local = false;
     struct tm when = {};
     bool tidied = false;
+    bool add_gone = false;  // the note to add to was not there: a new note instead
     std::string title, text, note;
 } pending;
 
@@ -425,6 +426,19 @@ void save_pending()
         target.local = p.add_local;
         std::string old;
         if (!read_note(target, rel, old, &error)) {
+            // Gone (deleted elsewhere, or another profile's note, open when the
+            // person changed): the words make a note of their own rather than
+            // failing every try. Only a note still there is worth waiting for.
+            const bool there = target.local ? local_exists(local_dir(rel) + "/" + target.file)
+                               : files_swifty_exists((rel + "/" + target.file).c_str());
+            if (!there) {
+                ESP_LOGW(TAG, "the note to add to is not in %s (%s): a new note instead", rel.c_str(), error.c_str());
+                p.add_to.clear();
+                p.add_local = false;
+                p.add_gone = true;
+                save_pending();
+                return;
+            }
             ui_post([error] { ui_failed(error + " The words are kept: try again.", true); });
             return;
         }
@@ -453,6 +467,9 @@ void save_pending()
     if (note.empty()) {
         note = p.note;
     }
+    if (p.add_gone) {
+        note = "The note to add to wasn't there any more, so this is a new note." + (note.empty() ? "" : " " + note);
+    }
     ESP_LOGI(TAG, "saved %s/%s (%u bytes)%s%s", saved.local ? "board" : "NAS", saved.file.c_str(), unsigned(md.size()),
              note.empty() ? "" : ": ", note.c_str());
     p = Pending();
@@ -467,8 +484,9 @@ void save_job()
     pending_words = pending.set;  // kept: the save failed
 }
 
-// RPC 54 · 65's text, saved as if dictated (not over words still waiting).
-void text_job(const std::string &text)
+// RPC 54 · 65's text, saved as if dictated (not over words still waiting):
+// a new note, or added to add_to (a file in the folder on the NAS).
+void text_job(const std::string &text, const std::string &add_to)
 {
     if (pending.set) {
         return;
@@ -476,6 +494,7 @@ void text_job(const std::string &text)
     pending = Pending();
     pending.set = true;
     pending.raw = text;
+    pending.add_to = add_to;
     const time_t now = time(nullptr);
     localtime_r(&now, &pending.when);
     save_job();
@@ -516,8 +535,9 @@ const char *screen_name(Screen s)
 // None: the state as JSON. Or JSON text: {"op":"list"} reads the folder again,
 // {"op":"open","index":N}, {"op":"delete","index":N} (the Nth newest of the
 // last listing), {"op":"start"} / {"op":"stop"} (as the AI key held and let
-// go), {"op":"text","text":"..."} (saves the text as if dictated: a test of
-// the tidy-up and the NAS without the microphone), {"op":"retry"} and
+// go), {"op":"text","text":"...","add_to":"file.md"} (saves the text as if
+// dictated, added to add_to if given: a test of the tidy-up and the NAS
+// without the microphone), {"op":"retry"} and
 // {"op":"discard"} (words kept after a failed save). The ESP-Iris task
 // has a small stack: everything runs on the worker or the LVGL task.
 esp_err_t rpc(const esp_iris_rpc_request_t *request, uint8_t *out, size_t capacity, size_t *size, void *)
@@ -561,7 +581,8 @@ esp_err_t rpc(const esp_iris_rpc_request_t *request, uint8_t *out, size_t capaci
                 *size = size_t(snprintf(reinterpret_cast<char *>(out), capacity, "{\"error\":\"no text\"}"));
                 return ESP_OK;
             }
-            run([text] { text_job(text); });
+            const std::string add_to = doc["add_to"] | "";
+            run([text, add_to] { text_job(text, add_to); });
         } else {
             *size = size_t(snprintf(reinterpret_cast<char *>(out), capacity, "{\"error\":\"unknown op\"}"));
             return ESP_OK;
