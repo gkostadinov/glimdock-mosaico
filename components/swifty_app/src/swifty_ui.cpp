@@ -9,6 +9,7 @@
 
 #include <atomic>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -216,6 +217,12 @@ struct {
     lv_obj_t *follow = nullptr, *follow_head = nullptr, *follow_steps = nullptr, *follow_stop = nullptr;
     unsigned follow_run = 0, follow_stopped = 0;  // the card's follow, and the one the person stopped
     bool opening = false;  // a chat from the Chats screen is on its way in
+    // Whose chat is on the screen (profiles.h), and the followed agents' results
+    // waiting for a profile that is not signed in now (the board locked
+    // meanwhile): given to Swifty in their chat when they are back.
+    uint8_t viewer = 0xFF;
+    uint32_t viewer_since = 0;  // lv_tick of the change: a chat that takes long to load is not waited for
+    std::map<uint8_t, std::vector<std::string>> parked;
     std::vector<std::string> reports;
     std::string status = "Ready", last;
     unsigned conversation = 0;  // a new one (another person) drops replies still coming
@@ -733,6 +740,13 @@ void send(const std::string &text, bool spoken, lv_obj_t *draft)
     if (!agent_send(text, photos, spoken, reply_events())) {
         add_note("Swifty is still answering.");
     }
+}
+
+// The chat of the person signed in is in (or has kept us waiting 30 s, with
+// the NAS slow or away): a result for them goes into it now.
+bool chat_settled()
+{
+    return !agent_kept_pending() || lv_tick_elaps(U.viewer_since) > 30000;
 }
 
 // ---- following a Paseo agent ----------------------------------------------------------
@@ -1432,6 +1446,24 @@ void build(lv_obj_t *s)
             U.opening = false;
             show_kept();
         }
+        // The pill says Stop while Swifty works. A reply that no longer shows
+        // (another person signed in meanwhile) puts nothing back, so it follows
+        // the work itself.
+        static bool was_busy = false;
+        if (agent_busy() != was_busy) {
+            was_busy = !was_busy;
+            if (!U.listening && !U.recognizing) {
+                set_pill(nullptr, false);
+            }
+        }
+        // Results that waited for this person: theirs now their chat is in.
+        if (!U.parked.empty() && chat_settled()) {
+            const auto mine = U.parked.find(U.viewer);
+            if (mine != U.parked.end()) {
+                U.reports.insert(U.reports.end(), mine->second.begin(), mine->second.end());
+                U.parked.erase(mine);
+            }
+        }
         if (!U.reports.empty() && U.queued.empty() && !agent_busy() && !U.listening && !U.recognizing) {
             std::string text = U.reports.front();
             U.reports.erase(U.reports.begin());
@@ -1482,13 +1514,25 @@ extern "C" void swifty_app_init(const swifty_hooks_t *hooks)
     agent_start();
     swifty_paseo_start();
     PaseoFollowEvents follow;
+    // Only the profile that asked sees a follow; while someone else is signed
+    // in (or its chat is still loading), its result waits.
     follow.progress = [](const PaseoProgress & p) {
-        post([p] { follow_card(p, false); });
+        post([p] {
+            if (p.owner == U.viewer) follow_card(p, false);
+        });
     };
     follow.ended = [](const PaseoProgress & p, const std::string & text) {
         post([p, text] {
-            follow_card(p, true);
-            if (!text.empty()) report(text);
+            if (p.owner == U.viewer && chat_settled()) {
+                follow_card(p, true);
+                if (!text.empty()) {
+                    report(text);
+                }
+            } else if (!text.empty())
+            {
+                U.parked[p.owner].push_back(text);
+                ESP_LOGI(TAG, "a followed agent's result waits for its profile to sign in");
+            }
         });
     };
     paseo_follow_events(follow);
@@ -1514,8 +1558,15 @@ extern "C" void swifty_app_new_conversation(void)
     if (agent_busy()) {
         agent_stop();
     }
-    paseo_follow_stop();  // nothing of the last person's agents shows to the next
-    U.reports.clear();
+    // A follow goes on (it belongs to whoever asked); results still to tell
+    // wait for that person, and nothing of theirs shows to the next.
+    if (!U.reports.empty()) {
+        std::vector<std::string> &later = U.parked[U.viewer];
+        later.insert(later.end(), U.reports.begin(), U.reports.end());
+        U.reports.clear();
+    }
+    U.viewer = profiles_current();
+    U.viewer_since = lv_tick_get();
     U.follow = U.follow_head = U.follow_steps = U.follow_stop = nullptr;
     ++U.conversation;
     U.queued.clear();
@@ -1548,6 +1599,10 @@ extern "C" void swifty_app_open(lv_obj_t *screen)
         build(screen);
         shoot(Shot::Hello);
         agent_kept_begin();  // the conversation kept for the person signed in, loaded in the background
+        if (U.viewer == 0xFF) {
+            U.viewer = profiles_current();
+            U.viewer_since = lv_tick_get();
+        }
     } else {
         refresh_hint();
     }

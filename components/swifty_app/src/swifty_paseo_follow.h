@@ -5,8 +5,13 @@
 // in the chat (swifty_ui.cpp). When the agent's turn ends (finished, failed,
 // or waiting for the person), Swifty is handed its latest activity and tells
 // the person the result. One agent is followed at a time, for at most half an
-// hour, and never across a change of person (swifty_app_new_conversation).
+// hour. The follow belongs to the profile that asked: it goes on while the
+// board is locked or someone else is signed in, showing them nothing, and its
+// result waits for that profile to sign in again (swifty_ui.cpp). It stops if
+// that profile is deleted or may no longer use Paseo.
 #pragma once
+
+#include <stdint.h>
 
 #include <functional>
 #include <string>
@@ -21,6 +26,7 @@ struct PaseoProgress {
     std::vector<std::string> steps;  // its newest steps, oldest first (swifty_paseo_proto.h)
     bool working = false;            // its turn is still under way
     unsigned run = 0;                // which follow this is: a new one replaces the card
+    uint8_t owner = 0;               // the profile that asked (profiles.h): only it sees any of this
 };
 
 struct PaseoFollowEvents {

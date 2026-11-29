@@ -261,7 +261,22 @@ constexpr size_t STEPS = 3, STEP_BYTES = 80, REPORT_BYTES = 3500;  // a short ca
 std::mutex lock;  // events, id and name
 PaseoFollowEvents events;
 std::string id, name;
+uint8_t owner = PROFILE_GUEST;        // the profile that asked
 std::atomic<unsigned> generation{0};  // a new follow, or a stop, ends the one under way
+
+// Whether the profile that asked still exists and may use Paseo (it need not
+// be signed in: the follow goes on while the board is locked).
+bool owner_allowed(uint8_t who)
+{
+    if (!config().paseo_ready()) {
+        return false;
+    }
+    if (!profiles_configured()) {
+        return true;  // one owner, as before profiles
+    }
+    profile_t p{};
+    return who != PROFILE_GUEST && profiles_get(who, &p) && (p.caps & PROFILE_CAP(PROFILE_CAP_PASEO));
+}
 
 bool current(unsigned gen)
 {
@@ -290,7 +305,7 @@ void task(void *arg)
     PaseoProgress p;
     {
         std::lock_guard<std::mutex> g(lock);
-        agent_id = id, p.name = name, ev = events;
+        agent_id = id, p.name = name, ev = events, p.owner = owner;
     }
     p.run = gen;
     ESP_LOGI(TAG, "following an agent");
@@ -300,8 +315,8 @@ void task(void *arg)
     std::string content, report, outcome;
     while (current(gen)) {
         p.seconds = int((esp_timer_get_time() - began) / 1000000);
-        if (!swifty_paseo_allowed()) {
-            break;  // someone else signed in: nothing more of this agent shows
+        if (!owner_allowed(p.owner)) {
+            break;  // the profile that asked is gone, or may no longer use Paseo
         }
         std::vector<paseo::Agent> agents;
         std::string error;
@@ -708,7 +723,7 @@ void paseo_follow(const std::string &agent_id, const std::string &name)
 {
     {
         std::lock_guard<std::mutex> g(follow::lock);
-        follow::id = agent_id, follow::name = name;
+        follow::id = agent_id, follow::name = name, follow::owner = profiles_current();
     }
     const unsigned gen = ++follow::generation;  // the one under way ends
     if (xTaskCreatePinnedToCoreWithCaps(follow::task, "swifty-follow", 16 * 1024, reinterpret_cast<void *>(uintptr_t(gen)),

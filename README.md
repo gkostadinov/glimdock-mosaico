@@ -245,8 +245,9 @@ Once an agent has a task from Swifty (or when you ask Swifty to follow one),
 a card in the chat follows its work: its state, the time so far and its newest
 steps (thoughts, tools, its task list), every few seconds. When it finishes,
 fails or waits for your permission, Swifty tells you the result, so you can ask
-more about it. Tap Stop following to stop; following also ends after half an
-hour, or when someone else signs in.
+more about it. It keeps following while the board locks or someone else uses
+it, showing them nothing, and tells you the result when you sign in again. Tap
+Stop following to stop; following ends after half an hour.
 
 Set the daemon's address and password in Web settings (Paseo) or in the
 `swifty` section of the configuration (`paseo_url`, `paseo_token`, and

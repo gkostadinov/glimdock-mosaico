@@ -1451,12 +1451,12 @@ void agent_switch()
         owner_known = true;
         current_chat.clear();
         chat_topic.clear(), chat_named = false;
-        kept_pending = kept;
+        kept_pending = kept && files_swifty_ready();  // without a share, nothing is to load
         kept_loaded = false;
     }
     {
         std::lock_guard<std::mutex> g(kept_lock);
-        want_load = kept;
+        want_load = kept && files_swifty_ready();
         to_save = Save{};  // the last person's turn is not written over theirs
         to_open.clear(), to_delete.clear();
     }
