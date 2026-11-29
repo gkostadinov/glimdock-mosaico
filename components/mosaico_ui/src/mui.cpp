@@ -129,7 +129,10 @@ bool fast_glyph_dsc(const lv_font_t *font, lv_font_glyph_dsc_t *out, uint32_t le
     if (letter < 0x20) {
         return ttf->get_glyph_dsc(ttf, out, letter, next);
     }
-    FastFont::Glyph &g = ff->glyphs[letter & 255];
+    // Latin-1 keeps its own slot; each block of 256 above it is shifted by 32,
+    // so Cyrillic (U+0400-045F) lands on 0x80-0xDF: Latin-1's unused controls
+    // and symbols, not the digits and capitals it would share with ASCII.
+    FastFont::Glyph &g = ff->glyphs[(letter + (letter >> 8) * 32u) & 255];
     bool hit, found;
     {
         Locked l;
