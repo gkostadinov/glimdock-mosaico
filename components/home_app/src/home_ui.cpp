@@ -533,7 +533,11 @@ bool refused_read_only()
 
 // Runs an action (home_actions.h) by its catalog flow: direct, or prepare ->
 // confirm page. A display may not do what its catalog does not list.
-void act(Command c, const std::string &label, const std::string &name = std::string())
+void confirm_over(const DocPtr &prep, const std::string &name, const std::string &target);
+
+// over: the command came from another app (Swifty), so a confirmation shows
+// over the screen, not on Home's own Confirm page, which is out of sight.
+void act(Command c, const std::string &label, const std::string &name = std::string(), bool over = false)
 {
     if (refused_read_only()) {
         lean_settle(c.target, false);
@@ -548,10 +552,14 @@ void act(Command c, const std::string &label, const std::string &name = std::str
         return;
     }
     if (flow == "prepare_confirm") {
-        hub.prepare(c.action, target, std::move(c.params), [who, target](const DocPtr & prep, const std::string & error) {
+        hub.prepare(c.action, target, std::move(c.params), [who, target, over](const DocPtr & prep, const std::string & error) {
             if (!prep) {
                 lean_settle(target, false);
                 toast(error, "fail");
+                return;
+            }
+            if (over) {
+                confirm_over(prep, who, target);
                 return;
             }
             G.prep = prep;
@@ -1803,15 +1811,9 @@ void device_page()
 }
 
 // Tier 2: what will happen, its consequences, and Go / Cancel (web core/guards.js).
-void confirm_page()
+// What a prepared action will do, on its card w wide (its buttons go at 186).
+void confirm_body(lv_obj_t *cardo, float w, const JsonDocument &prep)
 {
-    if (!G.prep) {
-        open(Page::Home);
-        return;
-    }
-    const JsonDocument &prep = *G.prep;
-    const float w = VIEW - 2 * PAD;
-    lv_obj_t *cardo = card(G.root, PAD, 30, w, 240, 22);
     text(cardo, prep["label"] | "Confirm", 18, 18, w - 36, c.text, 16, semi());
     float y = 46;
     if (prep["target_name"].is<const char *>()) {
@@ -1831,6 +1833,18 @@ void confirm_page()
     if (prep["warning"].is<const char *>()) {
         text(cardo, prep["warning"].as<const char *>(), 18, y, w - 36, c.amber, 10, wrapped());
     }
+}
+
+void confirm_page()
+{
+    if (!G.prep) {
+        open(Page::Home);
+        return;
+    }
+    const JsonDocument &prep = *G.prep;
+    const float w = VIEW - 2 * PAD;
+    lv_obj_t *cardo = card(G.root, PAD, 30, w, 240, 22);
+    confirm_body(cardo, w, prep);
     const float half = (w - 36 - 10) / 2;
     pill(cardo, 18, 186, half, 40, "Cancel", [] { lean_settle(G.prep_target, false); G.prep.reset(); open(Page::Home); });
     PillOpts go;
@@ -1842,6 +1856,67 @@ void confirm_page()
         open(Page::Home);
         hub.confirm(prepared, after_run(name, G.prep_target));
     }, go);
+}
+
+// ---- a confirmation over another app ----------------------------------------------------
+// Home's own Confirm page is out of sight while Swifty is on the screen: a TV
+// asked to turn on waited there until Home was opened. A command from Swifty
+// shows the same card on the top layer, over whatever is on the screen, for a
+// minute (then it is cancelled: the hub's prepared action may not wait).
+struct Over {
+    lv_obj_t *panel = nullptr;
+    lv_timer_t *timer = nullptr;
+    DocPtr prep;
+    std::string name, target;
+} O;
+
+void over_close(bool cancelled)
+{
+    if (O.timer) {
+        lv_timer_delete(O.timer);
+        O.timer = nullptr;
+    }
+    if (O.panel && lv_obj_is_valid(O.panel)) {
+        lv_obj_delete(O.panel);
+    }
+    O.panel = nullptr;
+    if (cancelled && O.prep) {
+        lean_settle(O.target, false);
+    }
+    O.prep.reset();
+}
+
+void confirm_over(const DocPtr &prep, const std::string &name, const std::string &target)
+{
+    over_close(true);  // one at a time: an older one is cancelled
+    O.prep = prep, O.name = name, O.target = target;
+    lv_obj_t *panel = lv_obj_create(lv_layer_top());
+    lv_obj_remove_style_all(panel);
+    lv_obj_set_size(panel, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_style_bg_color(panel, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(panel, LV_OPA_70, 0);
+    lv_obj_add_flag(panel, LV_OBJ_FLAG_CLICKABLE);  // nothing under it takes a touch
+    O.panel = panel;
+    const float side = float(lv_display_get_horizontal_resolution(lv_display_get_default())) / S;
+    const float w = VIEW - 2 * PAD, h = 240;
+    lv_obj_t *cardo = card(panel, (side - w) / 2, (side - h) / 2, w, h, 22);
+    confirm_body(cardo, w, *prep);
+    const float half = (w - 36 - 10) / 2;
+    pill(cardo, 18, 186, half, 40, "Cancel", [] { over_close(true); });
+    PillOpts go;
+    go.on = true;
+    pill(cardo, 28 + half, 186, half, 40, (*prep)["go_label"] | "Go", [] {
+        const DocPtr prepared = O.prep;
+        const std::string name = O.name.empty() ? "device" : O.name, target = O.target;
+        O.prep.reset();
+        over_close(false);
+        hub.confirm(prepared, after_run(name, target));
+    }, go);
+    O.timer = lv_timer_create([](lv_timer_t *) {
+        O.timer = nullptr;  // it goes by itself (one repeat)
+        over_close(true);
+    }, 60000, nullptr);
+    lv_timer_set_repeat_count(O.timer, 1);
 }
 
 bool apply_theme();
@@ -2262,6 +2337,16 @@ void home_preview_pages(const std::function<void(const char *)> &save)
     }
     G.page = Page::Home;
     render();
+    // A confirmation Swifty asked for, over the screen (confirm_over).
+    auto prep = std::make_shared<JsonDocument>();
+    deserializeJson(*prep, R"({"label":"Turn on the TV","target_name":"Living room TV",)"
+                    R"("what":"Sends the power-on command to the TV.",)"
+                    R"("consequences":["The TV turns on and shows its last input."],"go_label":"Turn on"})");
+    G.page = Page::Home;
+    render();
+    confirm_over(prep, "TV", "tv");
+    save("home-confirm-over");
+    over_close(true);
 }
 
 }  // namespace home
@@ -2899,10 +2984,14 @@ extern "C" void home_app_command(const char *verb_c, const char *target_c, const
     if (!plan_command(verb_c ? verb_c : "", target_c ? target_c : "", value_c ? value_c : "", plan)) {
         return put(out, capacity, plan.what);
     }
+    bool asks = false;
     for (Planned &p : plan.acts) {
-        act(std::move(p.command), p.label, p.name);
+        asks |= hub.flow(p.command.action) == "prepare_confirm";
+        act(std::move(p.command), p.label, p.name, true);
     }
-    put(out, capacity, "Sent: " + plan.what + ". It takes a moment to show.");
+    put(out, capacity, asks ? plan.what + ": it needs a tap to confirm, and the card is on the screen now (for a minute). "
+        "Tell the person to tap it."
+        : "Sent: " + plan.what + ". It takes a moment to show.");
 }
 
 bool home_app_ready()
