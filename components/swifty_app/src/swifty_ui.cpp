@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include <atomic>
+#include <memory>
 #include <functional>
 #include <map>
 #include <mutex>
@@ -47,9 +48,11 @@ const char *TAG = "swifty";
 // times a second, and any overlap redrew the chat's top bubbles with it, a cost
 // that grew with the conversation.
 // The bird at the top, the chat right under it (not over it: the bird's redraw
-// would redraw the chat too). A 112 px bird leaves the chat 288 px of height.
-constexpr int W = 480, FIG = 112, FIG_Y = -2, CHAT_X = 24, CHAT_Y = FIG + FIG_Y, CHAT_W = 432, CHAT_H = 398 - CHAT_Y,
-              BUBBLE = 360;
+// would redraw the chat too). Before a conversation a 112 px bird greets; in
+// one the chat is what matters, so the bird shrinks to 56 px between the
+// buttons and the chat starts under their row: 302 px of chat instead of 288.
+constexpr int W = 480, FIG = 112, FIG_Y = -2, FIG_TALK = 56, FIG_TALK_Y = 36, CHAT_X = 24, CHAT_Y = FIG + FIG_Y,
+              CHAT_TALK_Y = 96, CHAT_BOTTOM = 398, CHAT_W = 432, CHAT_H = CHAT_BOTTOM - CHAT_Y, BUBBLE = 360;
 constexpr uint32_t SKY = 0x35B2FF, SKY_HI = 0x7DF3FF, SKY_DEEP = 0x2B5CF2, BUBBLE_ME = 0x1F4FD8, BUBBLE_SWIFTY = 0x161A22;
 constexpr int BARS = 15;
 const int BAR_MAX[BARS] = {18, 22, 28, 36, 44, 52, 58, 64, 58, 52, 44, 36, 28, 22, 18};
@@ -244,6 +247,7 @@ struct {
     lv_image_dsc_t fig_dsc[2] = {};
     uint8_t *fig_px[2] = {};
     std::atomic<int> fig_shown{0};
+    std::atomic<int> fig_want{FIG};  // the bird's size: FIG, or FIG_TALK in a conversation (update_empty)
     float levels[BARS] = {};
 } U;
 
@@ -265,7 +269,7 @@ void shoot(Shot s)
 // ---- figure task ------------------------------------------------------------------------
 void figure_task(void *)
 {
-    Figure fig(FIG, 1);
+    std::unique_ptr<Figure> fig(new Figure(FIG, 1));
     int64_t last = esp_timer_get_time(), stats = last;
     int frames = 0;
     int64_t busy_us = 0;
@@ -276,39 +280,52 @@ void figure_task(void *)
             continue;
         }
         const int64_t start = esp_timer_get_time();
-        fig.set_mood(Mood(U.mood.load()));
-        fig.set_level(U.level);
+        const int want = U.fig_want.load();
+        if (want != fig->size()) {
+            fig.reset();  // the old one's buffers first
+            fig.reset(new Figure(want, 1));  // a conversation began or ended: the bird at its new size
+        }
+        fig->set_mood(Mood(U.mood.load()));
+        fig->set_level(U.level);
         const int s = U.shot.exchange(-1);
         if (s >= 0) {
-            fig.shoot(Shot(s));
+            fig->shoot(Shot(s));
         }
         const int r = U.react_mood.exchange(-1);
         if (r >= 0) {
-            fig.react(Shot(r), U.react_failed, U.react_len);
+            fig->react(Shot(r), U.react_failed, U.react_len);
         }
-        fig.step(float(start - last) / 1e6f);
+        fig->step(float(start - last) / 1e6f);
         last = start;
         const int back = U.fig_shown ^ 1;
-        fig.render_premultiplied(U.fig_px[back]);
+        fig->render_premultiplied(U.fig_px[back]);  // the buffers hold FIG x FIG; a smaller bird uses the start
         busy_us += esp_timer_get_time() - start;
         ++frames;
-        post([back] {
+        post([back, want] {
             U.fig_shown = back;
             if (U.figure) {
-                lv_image_set_src(U.figure, &U.fig_dsc[back]);
+                lv_image_dsc_t &d = U.fig_dsc[back];
+                if (int(d.header.w) != want) {
+                    d.header.w = d.header.h = uint32_t(want);
+                    d.header.stride = uint32_t(want * 4);
+                    d.data_size = uint32_t(want * want * 4);
+                    lv_obj_set_pos(U.figure, (W - want) / 2, want == FIG ? FIG_Y : FIG_TALK_Y);
+                }
+                lv_image_set_src(U.figure, &d);
                 lv_obj_invalidate(U.figure);
             }
         });
         if (start - stats > 10000000) {
-            ESP_LOGI(TAG, "figure: %.1f fps, %.1f ms a frame (%s)", frames * 1e6 / double(start - stats), busy_us / 1000.0 / frames,
-                     fig.stats(true).c_str());
+            ESP_LOGI(TAG, "figure: %.1f fps, %.1f ms a frame at %d px (%s)", frames * 1e6 / double(start - stats),
+                     busy_us / 1000.0 / frames, want, fig->stats(true).c_str());
             stats = start, frames = 0, busy_us = 0;
         }
-        // A frame takes ~40 ms of core 0. 20 fps while the bird does something,
-        // 12.5 at rest, and always a real rest between frames (back to back it
-        // held core 0 at ~90 %, slowing the speech connection and the agent).
+        // A frame takes ~40 ms of core 0 at 112 px. 20 fps while the bird does
+        // something, 12.5 at rest, and always a real rest between frames (back
+        // to back it held core 0 at ~90 %, slowing the speech connection and
+        // the agent).
         const int64_t spent = (esp_timer_get_time() - start) / 1000;
-        const int64_t period = fig.busy() ? 50 : 80;
+        const int64_t period = fig->busy() ? 50 : 80;
         vTaskDelay(pdMS_TO_TICKS(std::max<int64_t>(10, period - spent)));
     }
 }
@@ -337,6 +354,18 @@ void update_empty()
     if (empty && U.fade) {
         set_hidden(U.fade, true);
     }
+    // A conversation takes the screen: the bird shrinks into the buttons' row
+    // (figure_task moves it with its first frame at that size) and the chat
+    // starts under the row.
+    const int top = empty ? CHAT_Y : CHAT_TALK_Y;
+    if (lv_obj_get_y(U.chat) != top) {
+        lv_obj_set_pos(U.chat, CHAT_X, top);
+        lv_obj_set_height(U.chat, CHAT_BOTTOM - top);
+        if (U.fade) {
+            lv_obj_set_pos(U.fade, CHAT_X, top);
+        }
+    }
+    U.fig_want = empty ? FIG : FIG_TALK;
     if (empty) {
         lv_obj_remove_flag(U.empty, LV_OBJ_FLAG_HIDDEN);
     } else {
