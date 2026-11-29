@@ -1,11 +1,11 @@
 {
   "schema": "mosaico-ideas/project-release/1",
   "project": {
-    "title": "Glimdock",
+    "title": "Glimdock: your homelab, smart home and AI assistant on one screen",
     "content_type": "software",
     "category_id": 27,
     "boards": ["camera"],
-    "tags": ["homelab", "dashboard", "smart home", "voice assistant", "camera", "webcam", "launcher", "LVGL"],
+    "tags": ["homelab", "dashboard", "smart home", "voice assistant", "AI agents", "face recognition", "notes", "camera", "webcam", "launcher", "retro games", "shortcuts", "WireGuard", "LVGL"],
     "external_links": [
       {"label": "Source code", "url": "https://github.com/gkostadinov/glimdock-mosaico", "platform": "github"},
       {"label": "Report a problem", "url": "https://github.com/gkostadinov/glimdock-mosaico/issues", "platform": "github"},
@@ -36,7 +36,7 @@
     "presentations": {
       "en": {
         "name": "Glimdock",
-        "description": "Homelab dashboard, smart-home display, voice assistant, camera, files and tools in one launcher. Doubles as a USB webcam.",
+        "description": "Your homelab, smart home and a voice assistant on one screen, plus notes, camera, games and shortcuts. It knows who's using it, and doubles as a USB webcam.",
         "font": "components/mosaico_ui/assets/Inter-Regular.ttf",
         "icon": "store/icon.png"
       },

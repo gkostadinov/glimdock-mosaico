@@ -480,6 +480,7 @@ void render_profiles(lv_display_t *display, lv_obj_t *launcher, const LauncherSt
     profiles_ui_lock_screen(false);
     run_for(200);
     save("profiles-locked", display);
+    record("profiles", 45, 33);
     profiles_ui_close();
     // Partner's home screen: no Glimdock (nor its widget's data), no Files or VPN.
     profiles_check_pin(partner.id, "1357");

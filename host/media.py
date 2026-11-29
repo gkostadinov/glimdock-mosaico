@@ -234,11 +234,15 @@ def web_page_shot(out_png):
 
 # ---- covers ---------------------------------------------------------------------------------
 def cover(out, eyebrow, title, subtitle, accent, shots, extra=None):
-    """Text at the left, one device or two side by side at the right."""
+    """Text at the left, and one, two or three devices at the right."""
     if len(shots) == 1:
         size, positions = 760, [(1060, (H - 760) // 2)]
         canvas = background(accent, (1440, H // 2))
         draw_text(canvas, eyebrow, title, subtitle, accent)
+    elif len(shots) == 3:
+        size, positions = 350, [(722, 250), (1112, 400), (1502, 250)]
+        canvas = background(accent, (1290, H // 2))
+        draw_text(canvas, eyebrow, title, subtitle, accent, x=100, width=540, title_px=68)
     else:
         size, positions = 480, [(804, 250), (1356, 350)]
         canvas = background(accent, (1330, H // 2))
@@ -258,8 +262,9 @@ def cover_list(raw):
         (
             "01-launcher",
             "Glimdock for ESP-Mosaico",
-            "Your desk, at a glance",
-            "Homelab dashboard, smart home, a voice assistant, camera, VPN, games and tools in one launcher.",
+            "Your homelab, home and AI on one screen",
+            "A phone-style launcher for your desk or wall: live homelab stats, smart-home controls, a voice "
+            "assistant, notes, camera, games and more.",
             CYAN,
             [raw / "launcher-home-screen.png"],
         ),
@@ -267,23 +272,26 @@ def cover_list(raw):
             "02-homelab",
             "Glimdock",
             "Your homelab, live",
-            "Hosts, services, storage, sensors and alerts from your Glimdock collector.",
+            "Hosts, services, storage, sensors, printers and alerts from your Glimdock collector. In full mode, "
+            "restart a machine without leaving your desk.",
             CYAN,
             [raw / "glim-systems.png", raw / "glim-overview.png"],
         ),
         (
             "03-profiles",
             "Profiles",
-            "Everyone gets their own",
-            "Each person's apps, home screen and Swifty Home pairing. Sign in with a glance, or a PIN.",
+            "Look up, and you're in",
+            "Wake the board and it recognises you (on the board, never online) and takes you back where you left "
+            "off. Everyone gets their own apps and Swifty; anyone else taps a PIN.",
             VIOLET,
-            [raw / "profiles-lock.png", raw / "profiles-editor.png"],
+            [raw / "profiles-locked.png", raw / "profiles-pin.png"],
         ),
         (
             "04-home",
             "Home",
             "Your home on the wall",
-            "Rooms, lights in colour or white, music, TV, switches and air conditioning from a Swifty Home hub.",
+            "Rooms, lights in colour or white, scenes, music, TV, switches and air conditioning from your Swifty "
+            "Home hub, with a greeting by name.",
             VIOLET,
             [raw / "home.png", raw / "home-lights.png"],
         ),
@@ -291,16 +299,17 @@ def cover_list(raw):
             "05-swifty",
             "Swifty and Notes",
             "Hold the AI key and talk",
-            "A voice assistant for your own model server. Your words show as you speak; it keeps your chats, "
-            "follows your coding agents' work, and turns dictation into tidy, titled notes on your NAS.",
+            "Your own assistant on your own model server. Your words appear as you speak; it remembers your "
+            "chats, turns rambling into tidy notes, and hands tasks to your coding agents.",
             BLUE,
-            [swifty_frame, raw / "notes-saved.png"],
+            [swifty_frame, raw / "notes-listen.png", raw / "swifty-paseo-start.png"],
         ),
         (
             "07-shortcuts",
             "Shortcuts",
             "Small programs, like on a phone",
-            "Started by a tap, a time, sunset, a Home device or the camera seeing someone. Ifs, repeats, the VPN, photos and Swifty.",
+            "Run them with a tap, at sunset, when a Home device changes or when the camera sees someone. Ifs, "
+            "repeats, lights, the VPN, photos and Swifty.",
             AMBER,
             [raw / "shortcuts-new-camera.png", raw / "shortcuts-detail.png"],
         ),
@@ -308,7 +317,7 @@ def cover_list(raw):
             "08-network",
             "Wi-Fi and VPN",
             "Any network, your tunnel",
-            "Pick a Wi-Fi network on the board, then send all of its traffic through your WireGuard server.",
+            "Pick a Wi-Fi network on the board, then send all of its traffic through your own WireGuard server.",
             VIOLET,
             [raw / "launcher-wifi.png", raw / "vpn-connected.png"],
         ),
@@ -412,8 +421,8 @@ CLIPS = [  # folder, eyebrow, title, subtitle, accent
     (
         "profiles",
         "Profiles",
-        "Everyone gets their own",
-        "Their own apps and home screen; sign in with a glance or a PIN.",
+        "Look up, and you're in",
+        "Their own apps and home screen; waking the board signs them back in by face, or a PIN.",
         VIOLET,
     ),
     (

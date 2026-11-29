@@ -2,6 +2,9 @@
 
 ## 1.3.0
 
+The board recognises you when you come back, and Swifty listens live,
+remembers your chats and follows your coding agents.
+
 - **Swifty shows your words as you speak**, sentence by sentence, with a speech
   server that sends them as it goes (as Alibaba's DashScope does). Notes too.
 - **Swifty keeps your chats**: each profile's in Swifty's folder on the NAS,

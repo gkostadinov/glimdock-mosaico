@@ -1,7 +1,30 @@
 # Glimdock for ESP-Mosaico
 
-A full-screen launcher for the ESP-Mosaico board that turns it into a desk and
-wall companion for your homelab and home.
+**Your homelab, your home and your own AI assistant, on one little screen.**
+
+Glimdock turns the ESP-Mosaico into the screen you actually look at, on your
+desk or on the wall. Glance at your servers, dim the lights, hold one key to
+ask Swifty anything, dictate a note, or hand a task to your coding agents and
+get the result back when it's done. It knows who's using it, keeps each
+person's things apart, and talks only to the servers you choose.
+
+## New in 1.3.0
+
+- **It knows you.** When the board locks, waking it looks for a known face and
+  signs you straight back in, in the app you were using. Not recognised? Tap
+  your profile for its PIN. Faces are recognised on the board and never leave
+  it.
+- **Your words as you speak.** Swifty and Notes show what you say while you're
+  still saying it, with a speech server that sends its results as it goes.
+- **Swifty remembers.** Each person's chats are kept on your NAS, named by
+  topic, ready to reopen from the Chats list.
+- **Your coding agents, on your desk.** Ask Swifty to give a
+  [Paseo](https://paseo.sh) agent a task: a card follows its work step by step,
+  and Swifty tells you the result, even if the board locked in the meantime.
+- **The chat comes first.** In a conversation Swifty's bird tucks into the
+  header and the chat gets the screen.
+- Cyrillic and more symbols on every screen, a greeting by name on Home, and a
+  long list of fixes (see the changelog).
 
 ## What's inside
 
