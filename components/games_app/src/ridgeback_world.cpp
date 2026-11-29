@@ -1,0 +1,711 @@
+// SPDX-License-Identifier: Apache-2.0
+// Ridgeback's world: four regions in bands along z, ridges between them
+// crossed at a gate, mountains at the sides. Each region has camps and
+// places worth finding, trails between them, a river (water, a dry wash in
+// the desert, ice in the snow), mud, rock fields and forests.
+#include <string.h>
+
+#include <vector>
+
+#include "ridgeback.h"
+
+namespace games {
+namespace rb {
+
+namespace {
+const char *const REGION_NAMES[NREGIONS] = {"Pine Ridge", "Birch Hollow", "Red Mesa", "Frost Pass"};
+
+const Palette PALS[NREGIONS] = {
+    // Pine Ridge
+    {0x5A8FD6, 0xE4DCC6, 0xAFC0D2, 0x8FA6BE, 0xFFFFFF, {0.55f, 0.78f, -0.42f}, 0xFFF1DC, 0xC4D6EE, 0.62f, 0.58f, 16, 46,
+     {0x7FA34A, 0x8CAD4F, 0x76994A}, {0xB3AA62, 0xA5A25E}, 0x9CC05A, 0xF6EEF8, {0xB08A5E, 0xA47F55}, {0x725238, 0x7E5C40},
+     {0x8D8A80, 0x7F7D75}, 0x8D8A80, {0xC2AE84, 0xB7A27A}, 0x3F86B8, {0x908A7E, 0x7E7A72}, 0x3A2A1C},
+    // Birch Hollow
+    {0x6C8FCB, 0xF1D2A6, 0xC9B6A6, 0xA98F80, 0xFFF4E4, {-0.78f, 0.42f, 0.1f}, 0xFFD9A8, 0xD8C8C0, 0.72f, 0.58f, 18, 46,
+     {0xB59A45, 0xC4A24A, 0xA88E40}, {0xC9A85A, 0xBE9C50}, 0xD9B250, 0xC8502E, {0x9C7450, 0x8E6A48}, {0x6C4E34, 0x78583A},
+     {0x8A857A, 0x7A766C}, 0x8A857A, {0xB59E78, 0xA8916C}, 0x46708E, {0x8C8676, 0x7A7566}, 0x3A2A1C},
+    // Red Mesa
+    {0x2D3F7A, 0xF09A62, 0xB0708A, 0x8A4E5E, 0xF6A88A, {0.22f, 0.12f, 0.97f}, 0xFFB070, 0xB8A0C8, 0.8f, 0.62f, 20, 48,
+     {0xD49A5E, 0xCC9058, 0xDDA466}, {0xE0AE70, 0xD8A468}, 0xC7B06A, 0xE8D6A0, {0xE2B27A, 0xD8A870}, {0xF0C890, 0xE8BE84},
+     {0xB4563A, 0x9E4A34}, 0xCC7048, {0xD0A070, 0xC89466}, 0xC89466, {0xB05A3E, 0x984A34}, 0x8A5A36},
+    // Frost Pass
+    {0x7F9AC0, 0xD0DAE6, 0xB4C2D4, 0x96A8C0, 0xE6ECF2, {0.45f, 0.62f, 0.4f}, 0xFFF6EC, 0xB8C8E0, 0.58f, 0.62f, 14, 44,
+     {0xEEF2F7, 0xE2E9F2, 0xF6F9FC}, {0xFFFFFF, 0xF4F8FC}, 0x6A6458, 0xFFFFFF, {0xC4CBD4, 0xB8C0CA}, {0xFFFFFF, 0xF2F6FA},
+     {0x5C6068, 0x50545C}, 0x666A72, {0xE4EAF0, 0xDCE3EA}, 0xA8D4E8, {0x5E626A, 0x54575E}, 0x8A96A4},
+};
+
+const char *const NAMES[] = {
+    "Larch Camp",  "Fern Hollow Camp", "Aspen Camp",    "Copper Leaf Camp", "Saguaro Camp", "Cinder Flats Camp", "Frostbite Camp", "High Col Camp",
+    "the Old Cairn", "Fire Lookout",   "Trapper's Cabin", "a Rusted Wreck", "the Stone Arch", "Hidden Falls",    "the Old Giant", "a Hot Spring",
+    "the Overlook",
+};
+const char *const KIND_NAMES[NKINDS] = {"Camp", "Cairn", "Lookout", "Cabin", "Wreck", "Arch", "Falls", "Giant tree", "Hot spring", "Overlook"};
+
+float vnoise(float x, float z, uint32_t seed)
+{
+    const float x0 = floorf(x), z0 = floorf(z);
+    const int ix = int(x0), iz = int(z0);
+    float fx = x - x0, fz = z - z0;
+    fx = fx * fx * (3 - 2 * fx);
+    fz = fz * fz * (3 - 2 * fz);
+    const float a = hash2(ix, iz, seed), b = hash2(ix + 1, iz, seed), c = hash2(ix, iz + 1, seed), d = hash2(ix + 1, iz + 1, seed);
+    return mixf(mixf(a, b, fx), mixf(c, d, fx), fz);
+}
+float sq(float x)
+{
+    return x * x;
+}
+float hills_for(int b, float x, float z, bool fine)
+{
+    switch (b) {
+    case AUTUMN:
+        return 8 * vnoise(x / 40, z / 40, 21) + 3 * vnoise(x / 14, z / 14, 22) + (fine ? 0.5f * vnoise(x / 4.2f, z / 4.2f, 23) : 0);
+    case DESERT:
+        return 5 * vnoise(x / 48, z / 48, 31) + 1.6f * vnoise(x / 16, z / 16, 32) + (fine ? 0.35f * vnoise(x / 4.2f, z / 4.2f, 33) : 0);
+    case SNOW: {
+        const float ridge = 1 - fabsf(2 * vnoise(x / 30, z / 30, 43) - 1);
+        return 11 * vnoise(x / 34, z / 34, 41) + 4 * ridge + 3 * vnoise(x / 11, z / 11, 42) + (fine ? 0.6f * vnoise(x / 4.2f, z / 4.2f, 44) : 0);
+    }
+    default:
+        return 10 * vnoise(x / 36, z / 36, 11) + 3.6f * vnoise(x / 12, z / 12, 12) + (fine ? 0.6f * vnoise(x / 4.2f, z / 4.2f, 13) : 0);
+    }
+}
+float hills(float x, float z, bool fine)
+{
+    const Blend B = blend_at(z);
+    const float a = hills_for(B.a, x, z, fine);
+    return B.k <= 0 ? a : mixf(a, hills_for(B.b, x, z, fine), B.k);
+}
+}  // namespace
+
+const char *region_name(int r)
+{
+    return REGION_NAMES[std::clamp(r, 0, NREGIONS - 1)];
+}
+const Palette &palette(int r)
+{
+    return PALS[std::clamp(r, 0, NREGIONS - 1)];
+}
+const char *site_kind_name(int k)
+{
+    return KIND_NAMES[std::clamp(k, 0, NKINDS - 1)];
+}
+const char *site_name(int i)
+{
+    return NAMES[std::clamp(i, 0, int(sizeof(NAMES) / sizeof(NAMES[0])) - 1)];
+}
+
+float site_yaw(int s)
+{
+    return hash2(s, 7, 3) * TAU;
+}
+
+int region_at(float z)
+{
+    return std::clamp(int(floorf(z / BAND)), 0, NREGIONS - 1);
+}
+Blend blend_at(float z)
+{
+    constexpr float W2 = 16;  // blend over the ridge between regions
+    const int r = region_at(z);
+    const float local = z - float(r) * BAND;
+    if (local > BAND - W2 && r < NREGIONS - 1) {
+        return {r, r + 1, smoothstep(0, 1, (local - (BAND - W2)) / (2 * W2))};
+    }
+    if (local < W2 && r > 0) {
+        return {r - 1, r, smoothstep(0, 1, 0.5f + local / (2 * W2))};
+    }
+    return {r, r, 0};
+}
+
+// ---- building ----------------------------------------------------------------------------------
+float World::river_z(int r, float x) const
+{
+    return float(r) * BAND + 200 + 40 * sinf(x * 0.011f + float(r) * 1.7f + float(seed_ % 7)) + 15 * sinf(x * 0.031f + float(r));
+}
+
+void World::add_trail(V3 a, V3 b, uint32_t seed)
+{
+    const float len = length(V3{b.x - a.x, 0, b.z - a.z});
+    const int n = std::max(2, int(len / 10));
+    const V3 d = norm(V3{b.x - a.x, 0, b.z - a.z}), side{d.z, 0, -d.x};
+    const float wig = std::min(16.f, len * 0.08f), ph = hash2(int(seed), 3, 9) * TAU, waves = 1 + float(int(len / 90));
+    for (int k = 0; k <= n && n_trail_ < MAX_TRAIL; ++k) {
+        const float t = float(k) / float(n);
+        const float off = wig * sinf(t * PI * waves + ph) * sinf(t * PI);
+        trail_[n_trail_] = a + (b - a) * t + side * off;
+        trail_[n_trail_].y = 0;
+        trail_link_[n_trail_] = k < n ? int16_t(n_trail_ + 1) : int16_t(-1);
+        ++n_trail_;
+    }
+}
+
+void World::index_trails()
+{
+    std::vector<uint16_t> counts(size_t(BX * BZ), 0);
+    auto each = [&](int i, auto &&fn) {
+        const int j = trail_link_[i];
+        if (j < 0) {
+            return;
+        }
+        const float x0 = std::min(trail_[i].x, trail_[j].x) - 14, x1 = std::max(trail_[i].x, trail_[j].x) + 14;
+        const float z0 = std::min(trail_[i].z, trail_[j].z) - 14, z1 = std::max(trail_[i].z, trail_[j].z) + 14;
+        for (int bz = std::max(0, int((z0) / BUCKET)); bz <= std::min(BZ - 1, int(z1 / BUCKET)); ++bz) {
+            for (int bx = std::max(0, int((x0 + HALF_W) / BUCKET)); bx <= std::min(BX - 1, int((x1 + HALF_W) / BUCKET)); ++bx) {
+                fn(bz * BX + bx);
+            }
+        }
+    };
+    for (int i = 0; i < n_trail_; ++i) {
+        each(i, [&](int b) {
+            ++counts[size_t(b)];
+        });
+    }
+    int sum = 0;
+    for (int b = 0; b < BX * BZ; ++b) {
+        bucket_first_[b] = uint16_t(std::min(sum, int(MAX_TRAIL * 2)));
+        sum += counts[size_t(b)];
+    }
+    bucket_first_[BX * BZ] = uint16_t(std::min(sum, int(MAX_TRAIL * 2)));
+    std::vector<uint16_t> fill(bucket_first_, bucket_first_ + BX * BZ);
+    for (int i = 0; i < n_trail_; ++i) {
+        each(i, [&](int b) {
+            if (fill[size_t(b)] < bucket_first_[b + 1]) {
+                bucket_items_[fill[size_t(b)]++] = uint16_t(i);
+            }
+        });
+    }
+}
+
+void World::build(uint32_t seed)
+{
+    seed_ = seed;
+    Rng r(seed);
+    n_sites_ = n_trail_ = 0;
+    for (int k = 0; k < NREGIONS; ++k) {
+        gate_x_[k] = r.range(-110, 110);
+    }
+    static const uint8_t KINDS[NREGIONS][8] = {
+        {CAIRN, TOWER, CABIN, WRECK, FALLS, GIANT, CAIRN, TOWER},
+        {CABIN, ARCH, GIANT, TOWER, WRECK, FALLS, CAIRN, GIANT},
+        {ARCH, OVERLOOK, WRECK, CAIRN, TOWER, ARCH, OVERLOOK, CABIN},
+        {SPRING, CAIRN, CABIN, OVERLOOK, TOWER, SPRING, WRECK, CAIRN},
+    };
+    for (int reg = 0; reg < NREGIONS; ++reg) {
+        const float z0 = float(reg) * BAND;
+        const int first = n_sites_;
+        // camps: one by the way in, one far in
+        const float in_x = reg == 0 ? 0 : gate_x_[reg - 1];
+        sites_[n_sites_++] = {{in_x + r.range(-20, 20), 0, z0 + 34}, CAMP, uint8_t(reg), uint8_t(reg * 2)};
+        sites_[n_sites_++] = {{r.range(-220, 220), 0, z0 + 300 + r.range(-12, 12)}, CAMP, uint8_t(reg), uint8_t(reg * 2 + 1)};
+        // places worth finding: a jittered 4 x 2 grid, away from the river and the camps
+        for (int k = 0; k < 8 && n_sites_ < MAX_SITES; ++k) {
+            const float gx = -330 + 220 * float(k % 4) + r.range(-60, 60);
+            float gz = z0 + (k < 4 ? 95 : 250) + r.range(-30, 30);
+            const uint8_t kind = KINDS[reg][k];
+            if (kind == FALLS || kind == SPRING) {
+                gz = river_z(reg, gx) + (r.f() < 0.5f ? -16.f : 16.f);  // by the water
+            } else if (fabsf(gz - river_z(reg, gx)) < 22) {
+                gz += gz < river_z(reg, gx) ? -24.f : 24.f;
+            }
+            sites_[n_sites_++] = {{gx, 0, gz}, kind, uint8_t(reg), uint8_t(8 + kind - 1)};
+        }
+        // trails: a tree joining the region's places and gates (Prim), and two loops
+        std::vector<V3> nodes;
+        for (int s = first; s < n_sites_; ++s) {
+            nodes.push_back(sites_[s].p);
+        }
+        if (reg > 0) {
+            nodes.push_back({gate_x_[reg - 1], 0, z0 + 2});
+        }
+        if (reg < NREGIONS - 1) {
+            nodes.push_back({gate_x_[reg], 0, z0 + BAND - 2});
+        }
+        const int n = int(nodes.size());
+        std::vector<bool> in(size_t(n), false);
+        std::vector<std::pair<int, int>> edges;
+        in[0] = true;
+        for (int added = 1; added < n; ++added) {
+            float best = 1e18f;
+            int bi = -1, bj = -1;
+            for (int i = 0; i < n; ++i) {
+                for (int j = 0; j < n; ++j) {
+                    if (in[size_t(i)] && !in[size_t(j)]) {
+                        const float d = sq(nodes[size_t(i)].x - nodes[size_t(j)].x) + sq(nodes[size_t(i)].z - nodes[size_t(j)].z);
+                        if (d < best) {
+                            best = d, bi = i, bj = j;
+                        }
+                    }
+                }
+            }
+            in[size_t(bj)] = true;
+            edges.push_back({bi, bj});
+        }
+        for (int loop = 0; loop < 2; ++loop) {  // the shortest joins not yet made
+            float best = 1e18f;
+            int bi = -1, bj = -1;
+            for (int i = 0; i < n; ++i) {
+                for (int j = i + 1; j < n; ++j) {
+                    bool have = false;
+                    for (auto &e : edges) {
+                        have = have || (e.first == i && e.second == j) || (e.first == j && e.second == i);
+                    }
+                    const float d = sq(nodes[size_t(i)].x - nodes[size_t(j)].x) + sq(nodes[size_t(i)].z - nodes[size_t(j)].z);
+                    if (!have && d < best && d > 60 * 60) {
+                        best = d, bi = i, bj = j;
+                    }
+                }
+            }
+            if (bi >= 0) {
+                edges.push_back({bi, bj});
+            }
+        }
+        for (auto &e : edges) {
+            add_trail(nodes[size_t(e.first)], nodes[size_t(e.second)], seed + uint32_t(n_trail_));
+        }
+    }
+    index_trails();
+    hf.init(CELL, [](void *ctx, float x, float z) { return static_cast<const World *>(ctx)->height_fn(x, z); }, this);
+    cells_.forget();
+    trees_.forget();
+    for (int reg = 0; reg < NREGIONS; ++reg) {
+        water_[reg] = 0;
+    }
+    for (int s = 0; s < n_sites_; ++s) {
+        sites_[s].p.y = height_fn(sites_[s].p.x, sites_[s].p.z);
+    }
+}
+
+// ---- land --------------------------------------------------------------------------------------
+float World::trail_distance(float x, float z, V3 *way, float *off) const
+{
+    const int bx = int((x + HALF_W) / BUCKET), bz = int(z / BUCKET);
+    if (bx < 0 || bx >= BX || bz < 0 || bz >= BZ) {
+        return 1e9f;
+    }
+    float best = 1e9f;
+    int bi = -1;
+    const int b = bz * BX + bx;
+    for (int k = bucket_first_[b]; k < bucket_first_[b + 1]; ++k) {
+        const int i = bucket_items_[k], j = trail_link_[i];
+        if (j < 0) {
+            continue;
+        }
+        const float ax = trail_[i].x, az = trail_[i].z, dx = trail_[j].x - ax, dz = trail_[j].z - az;
+        const float t = clampf(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz + 1e-6f), 0, 1);
+        const float d = sq(x - ax - dx * t) + sq(z - az - dz * t);
+        if (d < best) {
+            best = d, bi = i;
+        }
+    }
+    if (bi >= 0 && (way || off)) {
+        const V3 a = trail_[bi], d = norm(V3{trail_[trail_link_[bi]].x - a.x, 0, trail_[trail_link_[bi]].z - a.z});
+        if (way) {
+            *way = d;
+        }
+        if (off) {
+            *off = (x - a.x) * d.z - (z - a.z) * d.x;  // + to the right of the way
+        }
+    }
+    return sqrtf(best);
+}
+
+const Tree *World::tree(int bi, int bj)
+{
+    const TreeSlot &s = trees_.get(bi, bj, [this](int i, int j, TreeSlot *t) {
+        t->has = tree_in(i, j, &t->t);
+    });
+    return s.has ? &s.t : nullptr;
+}
+
+float World::height_fn(float x, float z) const
+{
+    float h = hills(x, z, true);
+    const float d = trail_distance(x, z);
+    const float bench = 1 - smoothstep(2.4f, 8.5f, d);
+    if (bench > 0) {  // a trail: its roughness eased, its cross slope less
+        h = mixf(h, hills(x, z, false) + 0.3f * vnoise(x / 4.2f, z / 4.2f, 13), bench * 0.8f);
+    }
+    const Blend B = blend_at(z);
+    const float desert = (B.a == DESERT ? 1 - B.k : 0) + (B.b == DESERT ? B.k : 0);
+    if (desert > 0) {  // flat-topped mesas, away from trails
+        h += desert * 7.5f * smoothstep(0.55f, 0.6f, vnoise(x / 52, z / 52, 35)) * smoothstep(16, 30, d);
+    }
+    const int reg = region_at(z);
+    // the river's valley: a ford where a trail crosses, deeper away from them
+    const float zr = river_z(reg, x), across = (z - zr) / 7.5f;
+    if (fabsf(across) < 3.5f) {
+        h -= (2.8f + 0.8f * smoothstep(8, 24, d)) * expf(-across * across);
+    }
+    // the ridges between regions, crossed at a gate; mountains at the sides and ends
+    for (int k = 0; k < NREGIONS - 1; ++k) {
+        const float zb = BAND * float(k + 1), dzb = (z - zb) / 16;
+        if (fabsf(dzb) < 3) {
+            h += 15 * expf(-dzb * dzb) * smoothstep(7, 24, fabsf(x - gate_x_[k]));
+        }
+    }
+    const float side = fabsf(x) - (HALF_W - 50);
+    if (side > 0) {
+        h += side * side * 0.04f;
+    }
+    if (z < 18) {
+        h += sq(18 - z) * 0.06f;
+    } else if (z > WORLD_Z - 18) {
+        h += sq(z - (WORLD_Z - 18)) * 0.06f;
+    }
+    return h;
+}
+
+float World::ground(float x, float z) const
+{
+    return hf.ground(x, z).h;
+}
+
+Ground World::terrain(float x, float z)
+{
+    return hf.ground(x, z);
+}
+
+bool World::water(float x, float z, float *level) const
+{
+    const int reg = region_at(z);
+    if (reg == DESERT || reg == SNOW) {
+        return false;
+    }
+    const float zr = river_z(reg, x);
+    if (fabsf(z - zr) > 26) {
+        return false;
+    }
+    *level = hills(x, zr, false) - 2.25f;
+    return true;
+}
+
+Mat World::material(float x, float z, float ny, float h) const
+{
+    const int reg = region_at(z);
+    const float zr = river_z(reg, x);
+    if (fabsf(z - zr) < 24 && h < hills(x, zr, false) - 1.8f) {
+        return BANK;
+    }
+    const float d = trail_distance(x, z);
+    float soft = vnoise(x / 26, z / 26, 40);
+    for (int s = 0; s < n_sites_ && soft > 0.6f; ++s) {  // firm ground round camps and places
+        if (sq(sites_[s].p.x - x) + sq(sites_[s].p.z - z) < 26 * 26) {
+            soft = 0;
+        }
+    }
+    if (d < 2.3f) {
+        return soft > 0.66f && vnoise(x / 2.5f, z / 2.5f, 45) > 0.3f ? SOFT : TRAIL;
+    }
+    if (ny < 0.8f) {
+        return STONE;
+    }
+    if (soft > 0.7f) {
+        return SOFT;
+    }
+    return GROUND;
+}
+
+uint32_t World::soil(Mat m, int reg) const
+{
+    const Palette &p = palette(reg);
+    switch (m) {
+    case SOFT:
+        return p.soft[0];
+    case BANK:
+        return p.bank[1];
+    case GROUND:
+        return reg == SNOW ? 0xF4F8FC : reg == DESERT ? p.ground[1] : p.trail[1];
+    default:
+        return p.trail[1];
+    }
+}
+
+bool World::rock_in(int i, int j, Rock *out) const
+{
+    const float x = (float(i) + 0.2f + 0.6f * hash2(i, j, 78)) * CELL, z = (float(j) + 0.2f + 0.6f * hash2(i, j, 79)) * CELL;
+    const float d = trail_distance(x, z);
+    const int reg = region_at(z);
+    const bool field = vnoise(x / 40, z / 40, 77) > 0.68f;
+    float chance, r0, r1;
+    if (field && d < 3.2f) {
+        chance = 0.42f, r0 = 0.42f, r1 = 0.75f;  // a rock garden across the trail
+    } else if (d > 4.5f) {
+        chance = field ? 0.18f : reg == DESERT ? 0.045f : 0.025f, r0 = 0.45f, r1 = reg == DESERT ? 1.8f : 1.4f;
+    } else {
+        return false;
+    }
+    if (hash2(i, j, 77) > chance) {
+        return false;
+    }
+    for (int s = 0; s < n_sites_; ++s) {
+        if (sq(sites_[s].p.x - x) + sq(sites_[s].p.z - z) < 14 * 14) {
+            return false;
+        }
+    }
+    if (fabsf(z - river_z(reg, x)) < 12) {
+        return false;
+    }
+    const float r = mixf(r0, r1, hash2(i, j, 80));
+    out->r = r;
+    out->ry = r * (reg == DESERT ? 0.85f : 0.7f);
+    out->c = {x, hf.ground(x, z).h - out->ry * 0.2f, z};
+    out->seed = uint32_t(i * 7919 + j * 104729);
+    out->region = uint8_t(reg);
+    return true;
+}
+
+bool World::tree_in(int bi, int bj, Tree *out) const
+{
+    const float x = (float(bi) + 0.15f + 0.7f * hash2(bi, bj, 51)) * CELL * 3, z = (float(bj) + 0.15f + 0.7f * hash2(bi, bj, 52)) * CELL * 3;
+    if (trail_distance(x, z) < 6.5f) {
+        return false;
+    }
+    const Blend B = blend_at(z);
+    const int reg = hash2(bi, bj, 56) < B.k ? B.b : B.a;
+    const float forest = vnoise(x / 40, z / 40, 31);
+    float chance = forest > 0.55f ? 0.72f : 0.07f;
+    if (reg == DESERT) {
+        chance = forest > 0.5f ? 0.2f : 0.07f;
+    }
+    if (hash2(bi, bj, 53) > chance) {
+        return false;
+    }
+    if (fabsf(z - river_z(region_at(z), x)) < 14) {
+        return false;
+    }
+    for (int s = 0; s < n_sites_; ++s) {
+        if (sq(sites_[s].p.x - x) + sq(sites_[s].p.z - z) < 13 * 13) {
+            return false;
+        }
+    }
+    const float hv = hash2(bi, bj, 54), tone = hash2(bi, bj, 55);
+    out->base = {x, hf.ground(x, z).h - 0.1f, z};
+    out->seed = uint32_t(bi * 92821 + bj * 68917);
+    switch (reg) {
+    case AUTUMN:
+        out->kind = tone < 0.72f ? 1 : 0;
+        out->h = out->kind == 1 ? 4.5f + 2.5f * hv : 4.2f + 3.2f * hv;
+        out->tone = out->kind == 1 ? (tone < 0.3f ? 0xF4B634 : tone < 0.55f ? 0xEA7430 : 0xF6CE48) : 0x3A5A34;
+        break;
+    case DESERT:
+        out->kind = tone < 0.55f ? 2 : 3;
+        out->h = out->kind == 2 ? 2.4f + 2.2f * hv : 0.7f + 0.6f * hv;
+        out->tone = out->kind == 2 ? 0x5E8A4A : 0x76703E;
+        break;
+    case SNOW:
+        out->kind = 4;
+        out->h = 4.0f + 3.6f * hv;
+        out->tone = tone > 0.5f ? 0x2A4A3A : 0x34543E;
+        break;
+    default:
+        out->kind = 0;
+        out->h = 4.2f + 3.2f * hv;
+        out->tone = tone > 0.5f ? 0x2F5C3A : 0x3E6B3A;
+    }
+    return true;
+}
+
+const CellInfo &World::cell(int i, int j)
+{
+    return cells_.get(i, j, [this](int ci, int cj, CellInfo *c) {
+        const float x0 = float(ci) * CELL, z0 = float(cj) * CELL;
+        const V3 p00 = hf.vertex(ci, cj), p10 = hf.vertex(ci + 1, cj), p01 = hf.vertex(ci, cj + 1), p11 = hf.vertex(ci + 1, cj + 1);
+        V3 way{0, 0, 1};
+        c->toff = 0;
+        c->trail = trail_distance(x0 + CELL / 2, z0 + CELL / 2, &way, &c->toff);
+        c->tdx = way.x, c->tdz = way.z;
+        const int reg = region_at(z0 + CELL / 2);
+        float level;
+        c->water = water(x0 + CELL / 2, z0 + CELL / 2, &level) ? level : -1e9f;
+        const float lo = std::min(std::min(p00.y, p10.y), std::min(p01.y, p11.y));
+        c->wet = c->water > -1e8f && lo < c->water;
+        if (reg == SNOW && fabsf(z0 - river_z(reg, x0)) < 26) {  // the frozen river
+            const float ice = hills(x0, river_z(reg, x0), false) - 2.35f;
+            if (lo < ice) {
+                c->wet = true;
+                c->water = ice;
+            }
+        }
+        const Blend B = blend_at(z0 + CELL / 2);
+        const V3 tris[2][3] = {{p00, p10, p11}, {p00, p11, p01}};
+        for (int k = 0; k < 2; ++k) {
+            const V3 *v = tris[k];
+            const V3 ctr = (v[0] + v[1] + v[2]) * (1.f / 3);
+            V3 n = norm(cross(v[2] - v[0], v[1] - v[0]));
+            if (n.y < 0) {
+                n = n * -1;
+            }
+            const Mat m = material(ctr.x, ctr.z, n.y, ctr.y);
+            c->mat[k] = m;
+            c->n[k] = n;
+            const float hv = hash2(ci * 2 + k, cj, 61);
+            auto pick = [&](const uint32_t *a, const uint32_t *b) {  // a region's colour, blended
+                const uint32_t ca = a[hv > 0.5f ? 0 : 1];
+                return B.k <= 0 ? ca : mixhex(ca, b[hv > 0.5f ? 0 : 1], B.k);
+            };
+            const Palette &pa = palette(B.a), &pb = palette(B.b);
+            uint32_t col;
+            switch (m) {
+            case TRAIL:
+                col = pick(pa.trail, pb.trail);
+                break;
+            case SOFT:
+                col = pick(pa.soft, pb.soft);
+                break;
+            case BANK:
+                col = pick(pa.bank, pb.bank);
+                break;
+            case STONE: {
+                col = pick(pa.stone, pb.stone);
+                const bool band = (int(floorf(ctr.y * 1.3f)) & 1) != 0;  // strata
+                const float desert = (B.a == DESERT ? 1 - B.k : 0) + (B.b == DESERT ? B.k : 0);
+                const float snow = (B.a == SNOW ? 1 - B.k : 0) + (B.b == SNOW ? B.k : 0);
+                if (desert > 0 && band) {
+                    col = mixhex(col, B.k <= 0 ? pa.strata : mixhex(pa.strata, pb.strata, B.k), desert);
+                }
+                if (snow > 0 && n.y > 0.62f) {
+                    col = mixhex(col, 0xF2F6FA, snow);
+                }
+                break;
+            }
+            default: {
+                const int g = hv > 0.66f ? 0 : hv > 0.33f ? 1 : 2;
+                const float high = smoothstep(9, 15, ctr.y);
+                col = high > 0.5f ? pick(pa.high, pb.high) : (B.k <= 0 ? pa.ground[g] : mixhex(pa.ground[g], pb.ground[g], B.k));
+            }
+            }
+            c->col[k] = col;
+        }
+        c->rock = rock_in(ci, cj, &c->rk);
+        c->lit_for = 0;
+    });
+}
+
+// ---- touching ------------------------------------------------------------------------------------
+Contact World::touch(float x, float z) const
+{
+    const Ground g = hf.ground(x, z);
+    Contact c{g.h, g.n, 0, false, false};
+    const int reg = region_at(z);
+    const int ci = int(floorf(x / CELL)), cj = int(floorf(z / CELL));
+    const CellInfo &info = const_cast<World *>(this)->cell(ci, cj);
+    c.surface = uint8_t(info.mat[0] + NMATS * reg);
+    if (reg == SNOW && info.wet && info.water > c.h) {  // the frozen river: a flat, slippery top
+        c.h = info.water;
+        c.n = {0, 1, 0};
+        c.ice = true;
+        c.surface = uint8_t(ICE + NMATS * reg);
+    }
+    for (int j = cj - 1; j <= cj + 1; ++j) {
+        for (int i = ci - 1; i <= ci + 1; ++i) {
+            const CellInfo &ri = const_cast<World *>(this)->cell(i, j);
+            if (!ri.rock) {
+                continue;
+            }
+            const Rock &r = ri.rk;
+            const float dx = x - r.c.x, dz = z - r.c.z, d2 = (dx * dx + dz * dz) / (r.r * r.r);
+            if (d2 >= 1) {
+                continue;
+            }
+            const float yy = r.ry * sqrtf(1 - d2), h = r.c.y + yy;
+            if (h > c.h) {
+                c.h = h;
+                c.n = norm({dx / (r.r * r.r), yy / (r.ry * r.ry), dz / (r.r * r.r)});
+                c.rock = true;
+                c.surface = uint8_t(STONE + NMATS * reg);
+            }
+        }
+    }
+    return c;
+}
+
+float World::grip(uint8_t surface, bool aired) const
+{
+    static const float G[NMATS][NREGIONS] = {
+        {0.8f, 0.78f, 0.82f, 0.5f},   // ground
+        {0.92f, 0.9f, 0.8f, 0.58f},   // trail
+        {0.5f, 0.5f, 0.6f, 0.42f},    // soft: mud, soft sand, deep snow
+        {1.0f, 0.95f, 0.95f, 0.7f},   // stone
+        {0.7f, 0.7f, 0.75f, 0.5f},    // bank
+        {0.15f, 0.15f, 0.15f, 0.15f}, // ice
+    };
+    const int m = surface % NMATS, reg = surface / NMATS;
+    float g = G[m][std::min(reg, NREGIONS - 1)] * (m == ICE ? 1.f : grip_k);
+    if (aired) {
+        g *= (m == SOFT || m == BANK || reg == SNOW) ? 1.18f : m == STONE ? 1.1f : 1.03f;
+    }
+    return g;
+}
+
+SurfaceLook World::surface_look(uint8_t surface) const
+{
+    const int m = surface % NMATS, reg = std::min(surface / NMATS, NREGIONS - 1);
+    SurfaceLook s;
+    s.soil = soil(Mat(m), reg);
+    s.track = palette(reg).track;
+    const bool snow = reg == SNOW, desert = reg == DESERT;
+    switch (m) {
+    case STONE:
+        s.kind = SURF_HARD, s.track_k = 0, s.dirt = 0, s.dust = 0;
+        break;
+    case ICE:
+        s.kind = SURF_ICE, s.track_k = 0, s.dirt = 0, s.dust = 0;
+        break;
+    case SOFT:
+        s.kind = snow ? SURF_POWDER : desert ? SURF_SAND : SURF_MUD;
+        s.track_k = snow ? 14 : 20, s.dirt = snow ? 0.0004f : 0.02f, s.dust = snow ? 0 : desert ? 0.006f : 0;
+        break;
+    case BANK:
+        s.kind = snow ? SURF_POWDER : desert ? SURF_SAND : SURF_MUD;
+        s.track_k = 13, s.dirt = 0.008f, s.dust = snow ? 0 : 0.003f;
+        break;
+    case TRAIL:
+        s.kind = snow ? SURF_POWDER : desert ? SURF_SAND : SURF_DUST;
+        s.track_k = snow ? 10 : 8, s.dirt = 0.0012f, s.dust = snow ? 0 : desert ? 0.006f : 0.003f;
+        break;
+    default:
+        s.kind = snow ? SURF_POWDER : desert ? SURF_SAND : SURF_TURF;
+        s.track_k = snow ? 12 : desert ? 9 : 6, s.dirt = 0.0004f, s.dust = desert ? 0.006f : 0;
+        if (!snow && !desert) {
+            s.soil = mixhex(palette(reg).ground[1], palette(reg).trail[1], 0.5f);
+        }
+    }
+    return s;
+}
+
+float World::drag(uint8_t surface) const
+{
+    const int m = surface % NMATS;
+    return m == SOFT ? 300 : m == BANK ? 140 : 0;
+}
+
+void World::land(const FxBit &b, bool wet)
+{
+    const float now = clock ? *clock : 0;
+    if (b.kind == FX_MUD && !wet && splats) {
+        splats->add({{b.p.x, b.p.y + 0.03f, b.p.z}, {0, 0, 0}, b.size * 2.6f, now, 45, b.seed, b.color, 22, false});
+    }
+    if (wet && (b.kind == FX_DROP || b.kind == FX_BLADE) && ripples && hash2(int(b.seed * 1000), 1, 2) < 0.35f) {
+        ripples->add({b.p.x, b.p.y + 0.02f, b.p.z}, now);
+    }
+}
+
+int World::nearest_camp(V3 p, int reg) const
+{
+    int best = -1;
+    float bd = 1e18f;
+    for (int s = 0; s < n_sites_; ++s) {
+        if (sites_[s].kind != CAMP || (reg >= 0 && sites_[s].region != reg) || (reg < 0 && sites_[s].region >= open_regions)) {
+            continue;
+        }
+        const float d = sq(sites_[s].p.x - p.x) + sq(sites_[s].p.z - p.z);
+        if (d < bd) {
+            bd = d, best = s;
+        }
+    }
+    return best;
+}
+
+}  // namespace rb
+}  // namespace games

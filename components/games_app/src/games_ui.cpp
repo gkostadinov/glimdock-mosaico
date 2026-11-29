@@ -117,6 +117,13 @@ const Info INFO[games::GAME_COUNT] = {
         "Tilt to place the paddle: away for up  ·  move or twist as you hit to curve it  ·  tap to serve",
         {0xB0F8FF, 0x7A3CFF, 0x5AF0FF, 0x0C0A30, 0x22185A, 0x0A0826}
     },
+    {
+        "Ridgeback", "Haul cargo through four wild regions, find what's out there, kit out the truck.",
+        "Drag to steer, up to drive, down to brake or back up  ·  tap for the menu",
+        "Tilt to steer, back to drive, away to brake or back up  ·  tap for the menu",
+        "Tilt to steer, away to drive, back to brake or back up  ·  tap for the menu",
+        {0xF2E2A8, 0x5E8E2E, 0xE8B048, 0x14200A, 0x26381A, 0x0E180A}
+    },
 };
 constexpr int THUMB = 104, FRAME_MS = 33, SAVE_CAP = 2048, LOG_CAP = 384;
 #ifndef ESP_PLATFORM

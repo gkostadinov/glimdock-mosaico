@@ -47,6 +47,7 @@ GAMES = [
     ("tiltway", "Tiltway"),
     ("siege", "Grid Siege"),
     ("echo", "Echo Court"),
+    ("ridgeback", "Ridgeback"),
 ]
 
 # The web settings page as it looks with demo settings (no board needed).
@@ -356,24 +357,26 @@ def covers(raw, out_dir, page_png):
 
 
 def games_cover(out, raw):
-    """The nine games in play, three by three, each with its name."""
+    """The ten games in play, five by two, each with its name."""
     canvas = background(CORAL, (1330, H // 2))
     draw_text(
         canvas,
         "Games",
-        "Nine retro 3D games",
-        "A crypt crawl, a neon tunnel, a glider, a wave shooter, pinball, a rally, a marble run, a tank battle and a"
-        " paddle duel. Play by touch or tilt the board.",
+        "Ten retro 3D games",
+        "A crypt crawl, a neon tunnel, a glider, a wave shooter, pinball, a rally, a marble run, a tank battle, a"
+        " paddle duel and an off-road expedition. Play by touch or tilt the board.",
         CORAL,
         x=110,
         width=560,
         title_px=72,
     )
-    size, gap_x, row_h = 236, 60, 236 + 88
-    x0, y0 = W - 110 - (3 * size + 2 * gap_x), (H - (3 * row_h - 40)) // 2
+    cols = 5
+    rows = (len(GAMES) + cols - 1) // cols
+    size, gap_x, row_h = 196, 34, 196 + 80
+    x0, y0 = W - 90 - (cols * size + (cols - 1) * gap_x), (H - (rows * row_h - 40)) // 2
     d = ImageDraw.Draw(canvas)
     for i, (key, name) in enumerate(GAMES):
-        x, y = x0 + (i % 3) * (size + gap_x), y0 + (i // 3) * row_h
+        x, y = x0 + (i % cols) * (size + gap_x), y0 + (i // cols) * row_h
         draw_device(canvas, (x, y), size, screen(raw / f"games-play-{key}.png"))
         d = ImageDraw.Draw(canvas)
         d.text((x + size // 2, y + size + 34), name, font=font(24), fill=(220, 220, 225), anchor="mm")
@@ -435,8 +438,8 @@ CLIPS = [  # folder, eyebrow, title, subtitle, accent
     (
         "games",
         "Games",
-        "Nine retro 3D games",
-        "Ember Crypt, Starbore, Skyglide, Jellystorm, Lunar Flip, Ridge Rally, Tiltway, Grid Siege and Echo Court.",
+        "Ten retro 3D games",
+        "Ember Crypt, Starbore, Skyglide, Jellystorm, Lunar Flip, Ridge Rally, Tiltway, Grid Siege, Echo Court and Ridgeback.",
         CORAL,
     ),
     ("level", "Tools", "A spirit level, and more", "Torch, compass, calculator and a USB webcam mode.", CORAL),

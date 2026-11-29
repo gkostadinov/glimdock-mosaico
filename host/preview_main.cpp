@@ -1051,8 +1051,8 @@ int main(int argc, char **argv)
         games_app_preview_mode(0);
         frames(3);
         save("games-picker", lv_display_get_default());
-        static const char *const names[9] = {"crypt", "starbore", "skyglide", "jellystorm", "pinball", "rally", "tiltway", "siege", "echo"};
-        for (int g = 0; g < 9; ++g) {
+        static const char *const names[10] = {"crypt", "starbore", "skyglide", "jellystorm", "pinball", "rally", "tiltway", "siege", "echo", "ridgeback"};
+        for (int g = 0; g < 10; ++g) {
             games_app_select(g);
             frames(g == 2 || g >= 3 ? 120 : 90);
             save(std::string("games-title-") + names[g], lv_display_get_default());

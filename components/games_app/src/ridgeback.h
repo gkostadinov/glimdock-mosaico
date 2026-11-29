@@ -1,0 +1,344 @@
+// SPDX-License-Identifier: Apache-2.0
+// Ridgeback: an off-road expedition across four regions. Private to the
+// Games app: the world (ridgeback_world.cpp), the truck's model and its
+// paint, mud, snow and wet (ridgeback_truck.cpp), the drawing
+// (ridgeback_draw.cpp) and the game (game_ridgeback.cpp).
+#pragma once
+
+#include "games_engine.h"
+#include "games_fx.h"
+#include "games_model.h"
+#include "games_sky.h"
+#include "games_terrain.h"
+#include "games_vehicle.h"
+
+namespace games {
+namespace rb {
+
+// ---- the world ----------------------------------------------------------------------------------
+enum Region { PINE, AUTUMN, DESERT, SNOW, NREGIONS };
+constexpr float BAND = 360, CELL = 2.0f, HALF_W = 460;  // regions are bands along z, 360 m deep
+constexpr float WORLD_Z = BAND * float(NREGIONS);
+const char *region_name(int r);
+
+struct Palette {
+    uint32_t zenith, haze, far_hills, near_hills, cloud;
+    V3 sun;
+    uint32_t sun_col, amb_col;
+    float sun_k, amb_k, fog0, fog1;
+    uint32_t ground[3], high[2], tuft, flower, trail[2], soft[2], stone[2], strata, bank[2], water, rock[2], track;
+};
+const Palette &palette(int region);
+
+enum Mat : uint8_t { GROUND, TRAIL, SOFT, STONE, BANK, ICE, NMATS };
+enum SiteKind : uint8_t { CAMP, CAIRN, TOWER, CABIN, WRECK, ARCH, FALLS, GIANT, SPRING, OVERLOOK, NKINDS };
+struct Site {
+    V3 p;
+    uint8_t kind, region;
+    uint8_t name;  // index into the name list
+};
+constexpr int MAX_SITES = 48, MAX_TRAIL = 1400;
+
+// Where a region blends into the next (near the ridge between them): a, b, k.
+struct Blend {
+    int a, b;
+    float k;
+};
+Blend blend_at(float z);
+int region_at(float z);
+
+struct Tree {
+    V3 base;
+    float h;
+    uint8_t kind;  // 0 pine, 1 birch, 2 cactus, 3 bush, 4 snowy pine
+    uint32_t tone, seed;
+};
+struct Rock {
+    V3 c;
+    float r, ry;
+    uint32_t seed;
+    uint8_t region;
+};
+
+// What a cell holds, worked out once (CellCache).
+struct CellInfo {
+    float trail;      // distance to the nearest trail, m
+    float water;      // the water's level here (-1e9: none)
+    uint32_t col[2];  // each triangle's colour (unlit)
+    V3 n[2];          // and its normal
+    uint8_t mat[2];   // each triangle's material
+    bool wet;         // a corner under the water (or the ice)
+    bool rock;        // a rock in it
+    float tdx, tdz, toff;  // the nearest trail's way (unit) and the centre's offset across it (ruts)
+    Rock rk;
+    mutable uint16_t lit[2];   // each triangle lit (before fog), for the light of
+    mutable uint16_t lit_for;  // this light version (Scenery's; 0: none yet)
+};
+struct TreeSlot {
+    bool has;
+    Tree t;
+};
+
+class World : public VehicleWorld, public WheelFxWorld {
+public:
+    void build(uint32_t seed);
+    uint32_t seed() const
+    {
+        return seed_;
+    }
+    // land
+    float height_fn(float x, float z) const;  // the costly one (the cache's source)
+    float ground(float x, float z) const override;
+    Ground terrain(float x, float z);
+    Contact touch(float x, float z) const override;
+    float grip(uint8_t surface, bool aired) const override;
+    float drag(uint8_t surface) const override;
+    bool water(float x, float z, float *level) const override;
+    void land(const FxBit &b, bool wet) override;
+    SurfaceLook surface_look(uint8_t surface) const override;
+    float grip_k = 1;  // the tyres' own grip (the garage), times the rain's
+    float river_z(int region, float x) const;  // the river's line
+    float water_level(int region) const
+    {
+        return water_[region];
+    }
+    // The distance to the nearest trail; its way there (unit) and which
+    // side of it the point lies (signed offset) if asked.
+    float trail_distance(float x, float z, V3 *way = nullptr, float *off = nullptr) const;
+    const CellInfo &cell(int i, int j);
+    const Tree *tree(int bi, int bj);  // the tree in a 6 m block, if any (cached)
+    bool rock_in(int i, int j, Rock *out) const;
+    bool tree_in(int bi, int bj, Tree *out) const;
+    Mat material(float x, float z, float ny, float h) const;
+    uint32_t soil(Mat m, int region) const;
+    // sites
+    int site_count() const
+    {
+        return n_sites_;
+    }
+    const Site &site(int i) const
+    {
+        return sites_[i];
+    }
+    // The nearest camp (in a region, or in any region open: below open_regions).
+    int nearest_camp(V3 p, int region = -1) const;
+    V3 gate(int k) const  // the pass from region k to k + 1
+    {
+        return {gate_x_[k], 0, BAND * float(k + 1)};
+    }
+    const V3 *trail_points() const
+    {
+        return trail_;
+    }
+    int trail_count() const
+    {
+        return n_trail_;
+    }
+    int trail_next(int i) const  // the next point on the same trail, or -1
+    {
+        return trail_link_[i];
+    }
+    // set by the game: where mud lands, what the gates let through
+    Splats *splats = nullptr;
+    Ripples *ripples = nullptr;
+    float *clock = nullptr;
+    int open_regions = 1;  // regions 0 .. open_regions-1 are open
+
+    mutable Heightfield hf;
+
+private:
+    uint32_t seed_ = 1;
+    Site sites_[MAX_SITES];
+    int n_sites_ = 0;
+    V3 trail_[MAX_TRAIL];
+    int16_t trail_link_[MAX_TRAIL];
+    int n_trail_ = 0;
+    float gate_x_[NREGIONS] = {};
+    float water_[NREGIONS] = {};
+    // trail points by coarse cell (32 m), for distance queries
+    static constexpr float BUCKET = 32;
+    static constexpr int BX = int(2 * HALF_W / BUCKET) + 2, BZ = int(WORLD_Z / BUCKET) + 2;
+    uint16_t bucket_first_[BX * BZ + 1];
+    uint16_t bucket_items_[MAX_TRAIL * 2];
+    CellCache<CellInfo> cells_;
+    CellCache<TreeSlot, 32> trees_;
+    void add_trail(V3 a, V3 b, uint32_t seed);
+    void index_trails();
+};
+
+// ---- the truck ----------------------------------------------------------------------------------
+struct Livery {
+    uint32_t shadow, mid, light;
+    const char *name;
+};
+const Livery &livery(int i);
+constexpr int NLIVERIES = 6;
+
+// What the truck is fitted with (the garage's parts that show).
+struct Kit {
+    int livery = 0;
+    bool winch = false, snorkel = false, lightbar = false, rack = false, armour = false;
+    int cans = 1;           // jerry cans in the bed (0..2)
+    float tyre_r = 0.52f;  // the tyres' radius
+    bool operator==(const Kit &o) const
+    {
+        return livery == o.livery && winch == o.winch && snorkel == o.snorkel && lightbar == o.lightbar && rack == o.rack && armour == o.armour &&
+               cans == o.cans && tyre_r == o.tyre_r;
+    }
+};
+
+using Spot = BodySpot;
+
+// How the truck looks this frame: what it wears, its lamps, its load.
+struct TruckLook {
+    static constexpr int MAX_SPOTS = VehicleFx::MAX_SPOTS;
+    float dirt = 0, dust = 0, snow = 0, wet = 0, tide = 0;  // tide: how high it waded (model y)
+    C3 dirt_col{90, 70, 50}, dust_col{200, 170, 120};
+    float dusk = 0;  // lamps on above 0.3
+    bool braking = false, reversing = false;
+    int cargo = 0;               // crates in the bed (0..4)
+    float ant_x = 0, ant_z = 0;  // the antenna tip's whip, model space
+    float time = 0;
+    Spot spots[MAX_SPOTS];
+    int n_spots = 0;
+    float cut_y = -1e9f;  // wading (or sunk in snow): the surface's height, world
+    bool cut_snow = false;
+};
+
+class TruckModel {
+public:
+    void build(const Kit &kit);
+    const Kit &kit() const
+    {
+        return kit_;
+    }
+    // The truck: its shadow, lamp pool, suspension, body and wheels, glows.
+    void draw(uint16_t *fb, const Camera &cam, const Light &light, const Vehicle &v, const TruckLook &look, World &world, uint16_t *mask);
+    Model model;
+    int64_t us[3] = {};  // with a clock: shadow and pool, suspension, this frame's parts (added up)
+
+private:
+    ModelFrame frame_;
+    Kit kit_;
+    int side_up_[2] = {-1, -1}, side_low_[2] = {-1, -1}, back_face_ = -1, screen_face_ = -1;
+    // set while drawing, for the antenna
+    const Vehicle *v_ = nullptr;
+    const TruckLook *look_ = nullptr;
+    const Light *light_ = nullptr;
+    static void special(void *ctx, int id, uint16_t *fb, const Camera &cam);
+    void side_extra(int s, const P2 *zy, int n, uint32_t col, float gloss);
+    void frame_box(const Xf &xf, V3 lo, V3 hi, uint32_t color, uint32_t slats);
+};
+
+// ---- drawing the world --------------------------------------------------------------------------
+struct Weather {
+    float rain = 0, snow = 0, dust = 0, cloud = 0;  // 0..1 each
+};
+// What a frame shows, set by the game.
+struct View {
+    Light light;
+    SkyStyle sky;
+    float time = 0, dusk = 0;
+    V3 wind{1, 0, 0.3f};
+    Weather weather;
+    MoteKind mote = MOTE_LEAF;
+    int motes = 0;  // how many motes are in the air
+    Fx *fx = nullptr;
+    Tracks *tracks = nullptr;
+    Splats *splats = nullptr;
+    Ripples *ripples = nullptr;
+    Motes *air = nullptr;
+    const Vehicle *truck = nullptr;
+    TruckModel *truck_model = nullptr;
+    const TruckLook *look = nullptr;
+    bool timing = false;  // time each kind of item (DrawStats::us; a clock call per item, so now and then)
+    uint64_t found = 0;   // the places found (by site)
+    int beacon = -1;     // a site the job leads to: a beam of light over it
+    uint16_t *mask = nullptr;
+};
+struct DrawStats {
+    int cells = 0, big = 0, items = 0;
+    int64_t us[11] = {};  // with a clock: time by item kind (0..9), then the sky (10)
+};
+
+class Scenery {
+public:
+    void build(World &world);
+    void draw(uint16_t *fb, const Camera &cam, World &world, const View &v, DrawStats *st = nullptr);
+    const int64_t *sky_us() const
+    {
+        return sky_.us;
+    }
+    void clear_sky_us()
+    {
+        sky_.us[0] = sky_.us[1] = 0;
+    }
+    static constexpr float DRAW = 38, NEAR = 14;  // how far the land goes; full detail within NEAR
+
+private:
+    Sky sky_;
+    Scene scene_;
+    float cover_[W / 2];  // where the land will cover the sky (Sky::set_cover)
+    // the ridge lines by azimuth for the regions round the camera (worked out when they change)
+    static constexpr int RIDGE_N = 512;
+    float ridge_[2][RIDGE_N + 1];
+    int ridge_a_ = -1, ridge_b_ = -1, ridge_k_ = -1;
+    static float ridge_profile(void *ctx, float az, int layer);
+    static constexpr int BIG_R = 12;                       // big cells either side of the camera's
+    uint8_t small_[(2 * BIG_R + 1) * (2 * BIG_R + 1)];     // which big cells are drawn as their four cells
+    // rocks by 16 m block (8 x 8 cells): which cells hold one
+    struct RockBlock {
+        uint8_t n;
+        uint8_t cell[14];  // x + 8 * z within the block
+    };
+    CellCache<RockBlock, 16> rock_blocks_;
+    // the light version: cells keep their triangles lit until the light changes enough
+    uint16_t light_v_ = 1;
+    V3 lit_sun_{0, 0, 0};
+    C3 lit_sun_col_{0, 0, 0}, lit_amb_col_{0, 0, 0};
+    float lit_k_ = 0, lit_wet_ = -1;
+    Model props_[NKINDS];
+    Model gate_open_, gate_shut_;
+    ModelFrame frame_;  // the props' scratch
+    struct F3 {
+        V3 v[4];
+        int n;
+        V3 nrm, c;
+        uint32_t col;
+        float d;
+    };
+    static constexpr int MAX_F3 = 72;
+    F3 f3_[MAX_F3];
+    int nf3_ = 0;
+    void f3(std::initializer_list<V3> pts, V3 inside, uint32_t col);
+    // Draws the faces made since the last call (far first), fogged as one thing dist away.
+    void solid(uint16_t *fb, const Camera &cam, const Light &l, float gloss = 0, float glow = 0, float dist = -1);
+    void prism(V3 base, float r, float h, int n, uint32_t col, float r_top = -1, V3 lean = {0, 0, 0});
+    void ball(V3 c, float rx, float ry, uint32_t col, uint32_t seed, bool coarse = false);
+    void blob(V3 c, float rx, float ry, uint32_t col, uint32_t seed, V3 sway);
+    void draw_cell(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, int j, float dist);
+    // fan: which sides (bit 0 -z, 1 +x, 2 +z, 3 -x) face full-detail cells: those get their middle corner (no cracks)
+    void draw_big(uint16_t *fb, const Camera &cam, World &w, const View &v, int bi, int bj, float dist, int fan);
+    const uint16_t *lit_cell(World &w, const View &v, const Camera &cam, int i, int j);  // its two triangles lit (cached)
+    void draw_rock(uint16_t *fb, const Camera &cam, const Light &l, const Rock &r, float dist);
+    void draw_tree(uint16_t *fb, const Camera &cam, World &w, const View &v, const Tree &t, float dist);
+    void draw_site(uint16_t *fb, const Camera &cam, World &w, const View &v, int s);
+    void draw_gate(uint16_t *fb, const Camera &cam, World &w, const View &v, int k);
+    void draw_beacon(uint16_t *fb, const Camera &cam, World &w, const View &v, int s);
+};
+
+// ---- the game's facts, shared by the files ------------------------------------------------------
+enum Part { P_ENGINE, P_TYRES, P_SUSPENSION, P_LOCKERS, P_WINCH, P_SNORKEL, P_TANK, P_LIGHTS, P_ARMOUR, P_RACK, NPARTS };
+struct PartInfo {
+    const char *name;
+    int tiers;
+    int price[4];
+    const char *what[4];
+};
+const PartInfo &part_info(int p);
+const char *site_kind_name(int k);
+const char *site_name(int i);
+float site_yaw(int s);  // how a site's buildings stand (the draw and the game agree)
+
+}  // namespace rb
+}  // namespace games

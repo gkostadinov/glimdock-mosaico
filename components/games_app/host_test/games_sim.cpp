@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Skyglide, Ridge Rally, Tiltway, Grid Siege and Echo Court get harder as a
-// run goes on, and runs end: a
+// run goes on, and runs end (Ridgeback, which never ends, is checked for its
+// pilot, its menus and its saved progress instead): a
 // simulation at 30 steps a second with fixed seeds (CMakeLists.txt says how
 // to build it). Each game's own pilot, the title screen's playing a real
 // run, stands in for a good player: it should get through the gentle first
@@ -23,7 +24,7 @@ using games::Hud;
 using games::Input;
 
 constexpr float DT = 1.0f / 30;
-constexpr int SKYGLIDE = 2, RALLY = 5, TILTWAY = 6, SIEGE = 7, ECHO = 8;
+constexpr int SKYGLIDE = 2, RALLY = 5, TILTWAY = 6, SIEGE = 7, ECHO = 8, RIDGEBACK = 9;
 int failures = 0;
 bool verbose = false;
 
@@ -123,6 +124,74 @@ void scripted(int game, const char *what, float limit, const Script &script, con
     check(!r.ending.empty() && strstr(r.ending.c_str(), ending), line);
 }
 
+// Ridgeback: the pilot drives the trails for minutes and finds places (they
+// pay); a played run opens its camp's menu, takes a job, keeps the job and the
+// Marks through save() and load(), and pays for paint.
+void ridgeback()
+{
+    printf("Ridgeback:\n");
+    {
+        auto g = games::make_game(RIDGEBACK);
+        g->set_bot(true);
+        g->reset(1, false);
+        Hud h;
+        g->hud(&h);
+        const int start = h.score;
+        for (int i = 0; i < 30 * 300 && !g->over(); ++i) {
+            g->step(DT, {});
+            g->take_events();
+        }
+        h = Hud{};
+        g->hud(&h);
+        printf("    pilot: %d Marks after 5 minutes (from %d), \"%s\"\n", h.score, start, h.line);
+        check(!g->over() && h.score > start, "the pilot drives on and finds places that pay");
+    }
+    auto g = games::make_game(RIDGEBACK);
+    g->reset(1, false);
+    auto step = [&](Input in) {
+        g->step(DT, in);
+        g->take_events();
+    };
+    for (int i = 0; i < 30; ++i) {
+        step({});
+    }
+    Input tap;
+    tap.action = true;
+    step(tap);
+    const games::Menu *m = g->menu();
+    check(m && m->open && strstr(m->title, "Camp"), "a tap at the camp opens its menu");
+    Input pick;
+    pick.choice = 0;
+    step(pick);
+    check(m->open && !strcmp(m->title, "Job board"), "the job board");
+    char job[64];
+    snprintf(job, sizeof(job), "%s", m->row[0]);
+    step(pick);
+    Hud h;
+    g->hud(&h);
+    printf("    took \"%s\": \"%s\"\n", job, h.line);
+    check(!m->open && (strstr(h.line, "Deliver") || strstr(h.line, "Scout") || strstr(h.line, "Trial")), "a job taken shows in the status line");
+    uint8_t blob[2048];
+    const int n = g->save(blob, sizeof(blob));
+    auto g2 = games::make_game(RIDGEBACK);
+    g2->reset(2, false);
+    const bool loaded = g2->load(blob, n);
+    Hud h2;
+    g2->hud(&h2);
+    printf("    saved %d bytes; loaded: \"%s\"\n", n, h2.line);
+    check(n > 0 && loaded && h2.score == h.score && !strncmp(h.line, h2.line, 12), "save and load keep the job and the Marks");
+    step(tap);
+    Input paint;
+    paint.choice = 4;
+    step(paint);
+    Input buy;
+    buy.choice = 1;
+    step(buy);
+    h = Hud{};
+    g->hud(&h);
+    check(!strncmp(m->title, "Paint", 5) && h.score == 0, "a new colour costs its 150 Marks");
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -172,6 +241,7 @@ int main(int argc, char **argv)
     scripted(ECHO, "never moving", 120, [](float, const Hud &) {
         return Input{};
     }, "Out of balls");
+    ridgeback();
     printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
     return failures ? 1 : 0;
 }

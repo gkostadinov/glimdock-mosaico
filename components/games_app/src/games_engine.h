@@ -11,8 +11,9 @@
 namespace games {
 
 constexpr int W = 240, H = 240;  // the game's frame
-// 0 Ember Crypt, 1 Starbore, 2 Skyglide, 3 Jellystorm, 4 Lunar Flip, 5 Ridge Rally, 6 Tiltway, 7 Grid Siege, 8 Echo Court
-constexpr int GAME_COUNT = 9;
+// 0 Ember Crypt, 1 Starbore, 2 Skyglide, 3 Jellystorm, 4 Lunar Flip, 5 Ridge Rally, 6 Tiltway, 7 Grid Siege, 8 Echo Court,
+// 9 Ridgeback
+constexpr int GAME_COUNT = 10;
 
 // What happened during a step, for sounds and haptics (take_events()).
 enum : uint32_t {
