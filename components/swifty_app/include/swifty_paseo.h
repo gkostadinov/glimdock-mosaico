@@ -7,9 +7,10 @@
 //
 // Swifty's tools: paseo_list_agents, paseo_read (an agent's latest reply or
 // progress), paseo_send (a message to an agent, or a new agent in a
-// workspace), paseo_workspaces and paseo_schedules (list, or run one now).
-// Anything that makes an agent act shows a card on the screen first and goes
-// ahead only when the person taps it.
+// workspace), paseo_follow (its steps on the screen while it works, then its
+// result; paseo_send follows by itself), paseo_workspaces and paseo_schedules
+// (list, or run one now). Anything that makes an agent act shows a card on the
+// screen first and goes ahead only when the person taps it.
 //
 // Service 0x4744 method 64 (CONTRIBUTING.md): a read-only call for testing
 // ("agents", "workspaces", "schedules" or "read NAME"), then its result.

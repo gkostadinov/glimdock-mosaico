@@ -241,6 +241,13 @@ and lists or runs schedules. Anything that makes an agent act shows a card on
 the board first and happens only on a tap. "My agent" means a Paseo agent; on a
 profile that may not use Paseo (a guest), Swifty says to sign in first.
 
+Once an agent has a task from Swifty (or when you ask Swifty to follow one),
+a card in the chat follows its work: its state, the time so far and its newest
+steps (thoughts, tools, its task list), every few seconds. When it finishes,
+fails or waits for your permission, Swifty tells you the result, so you can ask
+more about it. Tap Stop following to stop; following also ends after half an
+hour, or when someone else signs in.
+
 Set the daemon's address and password in Web settings (Paseo) or in the
 `swifty` section of the configuration (`paseo_url`, `paseo_token`, and
 `paseo_provider` if Swifty may start new agents). The daemon has to listen on

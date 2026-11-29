@@ -37,6 +37,7 @@ struct Msg {
     // without an answer: stopped before Swifty replied. What the person says
     // next is added to an open message, as one request said in parts.
     bool asked = false, open = false;
+    bool report = false;  // Swifty's own note (agent_report): nothing is added to it
 };
 
 struct Job {
@@ -44,6 +45,7 @@ struct Job {
     std::vector<Jpeg> photos;
     bool spoken;
     AgentEvents events;
+    bool report = false;
 };
 
 std::mutex lock;  // history
@@ -713,7 +715,7 @@ void run(Job &job)
     {
         std::lock_guard<std::mutex> g(lock);
         started = conversation;
-        if (!history.empty() && history.back().open) {
+        if (!job.report && !history.empty() && history.back().open && !history.back().report) {
             // The person stopped Swifty to say more: one request, said in parts.
             Msg &m = history.back();
             m.text += "\n" + job.text;
@@ -722,6 +724,7 @@ void run(Job &job)
         } else {
             Msg m{"user", job.text, "", "", job.photos};
             m.asked = true;
+            m.report = job.report;
             history.push_back(std::move(m));
         }
         trim_history();
@@ -868,6 +871,21 @@ bool agent_send(const std::string &text, const std::vector<Jpeg> &photos, bool s
         return false;
     }
     Job *job = new Job{text, photos, spoken, events};
+    if (xQueueSend(jobs, &job, 0) != pdTRUE) {
+        delete job;
+        busy = false;
+        return false;
+    }
+    return true;
+}
+
+bool agent_report(const std::string &text, const AgentEvents &events)
+{
+    if (!jobs || busy.exchange(true)) {
+        return false;
+    }
+    Job *job = new Job{text, {}, false, events};
+    job->report = true;
     if (xQueueSend(jobs, &job, 0) != pdTRUE) {
         delete job;
         busy = false;

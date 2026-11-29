@@ -29,6 +29,9 @@ struct AgentEvents {
 void agent_start();
 // Sends a message with optional photos; false while a reply is running.
 bool agent_send(const std::string &text, const std::vector<Jpeg> &photos, bool spoken, const AgentEvents &events);
+// Swifty's own note for the model (a followed Paseo agent's result, swifty_paseo_follow.h):
+// answered like the person's words, but never joined with them.
+bool agent_report(const std::string &text, const AgentEvents &events);
 void agent_stop();
 void agent_reset();  // a new conversation (a reply under way is not kept)
 bool agent_busy();

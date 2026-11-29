@@ -30,6 +30,7 @@
 #include "profiles.h"
 #include "swifty_app.h"
 #include "swifty_config.h"
+#include "swifty_paseo_follow.h"
 #include "swifty_paseo_proto.h"
 #include "swifty_paseo_ui.h"
 
@@ -250,6 +251,133 @@ bool confirm(const PaseoAsk &what, std::string &why)
     return yes;
 }
 
+// ---- following an agent (swifty_paseo_follow.h) -----------------------------------------
+namespace follow {
+constexpr int POLL_MS = 5000;     // a list (~0.7 s) and the activity (~1-2 s) each time
+constexpr int START_S = 20;       // not seen working by then: it already finished
+constexpr int LIMIT_S = 30 * 60;  // then Swifty says how far it got and stops
+constexpr int FAILURES = 4;       // Paseo unreachable this many times in a row: give up
+constexpr size_t STEPS = 3, STEP_BYTES = 80, REPORT_BYTES = 3500;  // a short card
+std::mutex lock;  // events, id and name
+PaseoFollowEvents events;
+std::string id, name;
+std::atomic<unsigned> generation{0};  // a new follow, or a stop, ends the one under way
+
+bool current(unsigned gen)
+{
+    return generation == gen;
+}
+
+// Waits ms, a quarter second at a time; false once this follow is over.
+bool wait(unsigned gen, int ms)
+{
+    for (int t = 0; t < ms && current(gen); t += 250) {
+        vTaskDelay(pdMS_TO_TICKS(250));
+    }
+    return current(gen);
+}
+
+std::string minutes(int seconds)
+{
+    return seconds < 90 ? std::to_string(seconds) + " s" : std::to_string((seconds + 30) / 60) + " min";
+}
+
+void task(void *arg)
+{
+    const unsigned gen = unsigned(uintptr_t(arg));
+    std::string agent_id;
+    PaseoFollowEvents ev;
+    PaseoProgress p;
+    {
+        std::lock_guard<std::mutex> g(lock);
+        agent_id = id, p.name = name, ev = events;
+    }
+    p.run = gen;
+    ESP_LOGI(TAG, "following an agent");
+    const int64_t began = esp_timer_get_time();
+    bool seen_working = false;
+    int failures = 0;
+    std::string content, report, outcome;
+    while (current(gen)) {
+        p.seconds = int((esp_timer_get_time() - began) / 1000000);
+        if (!swifty_paseo_allowed()) {
+            break;  // someone else signed in: nothing more of this agent shows
+        }
+        std::vector<paseo::Agent> agents;
+        std::string error;
+        if (!load_agents(agents, error)) {
+            if (++failures < FAILURES) {
+                wait(gen, POLL_MS);
+                continue;
+            }
+            p.state = "lost touch with Paseo", p.working = false;
+            outcome = "could no longer be followed: " + error;
+            break;
+        }
+        failures = 0;
+        const paseo::Agent *a = nullptr;
+        for (const paseo::Agent &x : agents)
+            if (x.id == agent_id) {
+                a = &x;
+            }
+        if (!a) {
+            p.state = "gone", p.working = false;
+            outcome = "is no longer among the recent agents (archived or deleted)";
+            break;
+        }
+        p.working = a->status == "running" || a->status == "initializing";
+        seen_working |= p.working;
+        JsonDocument q;
+        q["agentId"] = agent_id;
+        q["limit"] = 8;
+        JsonDocument s;
+        if (call("get_agent_activity", q, LIST_MS, s, error)) {
+            content = s["content"] | "";
+            p.steps = paseo::activity_steps(content, STEPS, STEP_BYTES);
+        }
+        // Paseo flags a finish nobody has read yet for attention too: only a
+        // permission (or a reason it has not named before) waits for the person.
+        const bool unread = a->attention == "finished" || a->attention == "error";
+        if (a->needs_you && !unread && (p.working || seen_working || p.seconds >= START_S)) {
+            p.state = a->attention == "permission" ? "needs your permission" : "needs you", p.working = false;
+            outcome = "is waiting for the person (" + (a->attention.empty() ? std::string("attention") : a->attention) +
+                      "); they answer it in Paseo";
+            break;
+        }
+        // Not working: done, once it was seen working (or never was, after a
+        // while: an unread finish from its turn before does not count sooner).
+        if (!p.working && (seen_working || p.seconds >= START_S)) {
+            const bool failed = a->status == "error" || a->attention == "error";
+            p.state = failed ? "failed" : "finished";
+            outcome = failed ? "stopped with an error" : "finished its turn";
+            break;
+        }
+        if (p.seconds >= LIMIT_S) {
+            p.state = "still working", p.working = false;
+            outcome = "is still working after " + minutes(p.seconds) +
+                      "; Swifty stopped following (the person can ask you to follow it again)";
+            break;
+        }
+        p.state = a->status == "initializing" ? "starting" : "working";
+        if (ev.progress && current(gen)) {
+            ev.progress(p);
+        }
+        wait(gen, POLL_MS);
+    }
+    if (current(gen) && !outcome.empty()) {
+        report = "[Swifty's own note, not the person's words] You followed the Paseo agent \"" + p.name + "\" for " +
+                 minutes(p.seconds) + "; it " + outcome + ". Its latest activity, oldest first:\n" +
+                 paseo::activity_tail(content.empty() ? "No activity to display." : content, REPORT_BYTES) +
+                 "\nTell the person its result (what it found, did or needs) in a few sentences.";
+        ESP_LOGI(TAG, "followed an agent for %d s: %s", p.seconds, p.state.c_str());
+        if (ev.ended) {
+            ev.ended(p, report);
+        }
+    }
+    vTaskDeleteWithCaps(nullptr);  // its stack is in PSRAM
+}
+}  // namespace follow
+
 // ---- the tools --------------------------------------------------------------------------
 void list_agents_tool(const char *a, char *out, size_t capacity)
 {
@@ -302,11 +430,37 @@ void read_tool(const char *a, char *out, size_t capacity)
         reply(out, capacity, why);
         return;
     }
+    const bool working = agent.status == "running" || agent.status == "initializing";
     const std::string head = paseo::agent_line(agent, time(nullptr)) + "\n" + SUMMARISE +
-                             " Say what it did or answered last, and whether it needs the person.\nIts latest activity, oldest first:\n";
+                             " Say what it did or answered last, and whether it needs the person." +
+                             (working ? " It is still working: offer to follow it (paseo_follow), which shows its steps "
+                              "and brings its result when done." : "") +
+                             "\nIts latest activity, oldest first:\n";
     const std::string content = s["content"] | "";
     const size_t room = capacity > head.size() + 64 ? capacity - head.size() - 64 : 256;
     reply(out, capacity, head + paseo::activity_tail(content, room));
+}
+
+void follow_tool(const char *a, char *out, size_t capacity)
+{
+    if (!ready(out, capacity)) {
+        return;
+    }
+    const std::string want = args_of(a)["agent"] | "";
+    if (want.empty()) {
+        reply(out, capacity, "Say which agent (a name from paseo_list_agents).");
+        return;
+    }
+    paseo::Agent agent;
+    std::string why;
+    if (!find_agent(want, agent, why)) {
+        reply(out, capacity, why);
+        return;
+    }
+    const std::string name = paseo::agent_name(agent);
+    paseo_follow(agent.id, name);
+    reply(out, capacity, "Following " + name + " (" + paseo::agent_state(agent, time(nullptr)) +
+          ") on the screen: its steps show as it works, and you get its result when it is done. Say so briefly.");
 }
 
 void send_tool(const char *a, char *out, size_t capacity)
@@ -348,8 +502,10 @@ void send_tool(const char *a, char *out, size_t capacity)
             return;
         }
         const std::string now = s["status"] | "";
+        paseo_follow(agent.id, name);
         reply(out, capacity, "Sent to " + name + (now.empty() ? "" : "; it is " + now + " now") +
-              ". paseo_read shows its reply when it is done.");
+              ". Swifty now follows its work on the screen and tells the person its result when it is done: "
+              "say so briefly, and do not ask them to check later.");
         return;
     }
     if (workspace.empty()) {
@@ -395,8 +551,13 @@ void send_tool(const char *a, char *out, size_t capacity)
         return;
     }
     const std::string id = s["agentId"] | "", now = s["status"] | "";
+    if (!id.empty()) {
+        paseo_follow(id, paseo::clip(title, 60));
+    }
     reply(out, capacity, "Started a new agent in " + ws_name + " [" + id.substr(0, 7) + "]" +
-          (now.empty() ? "" : "; it is " + now) + ". paseo_read shows its progress.");
+          (now.empty() ? "" : "; it is " + now) +
+          ". Swifty now follows its work on the screen and tells the person its result when it is done: say so "
+          "briefly, and do not ask them to check later.");
 }
 
 void workspaces_tool(const char *, char *out, size_t capacity)
@@ -536,6 +697,32 @@ esp_err_t rpc(const esp_iris_rpc_request_t *request, uint8_t *out, size_t capaci
 }
 }  // namespace
 
+namespace swifty {
+void paseo_follow_events(const PaseoFollowEvents &events)
+{
+    std::lock_guard<std::mutex> g(follow::lock);
+    follow::events = events;
+}
+
+void paseo_follow(const std::string &agent_id, const std::string &name)
+{
+    {
+        std::lock_guard<std::mutex> g(follow::lock);
+        follow::id = agent_id, follow::name = name;
+    }
+    const unsigned gen = ++follow::generation;  // the one under way ends
+    if (xTaskCreatePinnedToCoreWithCaps(follow::task, "swifty-follow", 16 * 1024, reinterpret_cast<void *>(uintptr_t(gen)),
+                                        3, nullptr, 0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
+        ESP_LOGW(TAG, "no task to follow the agent");
+    }
+}
+
+void paseo_follow_stop()
+{
+    ++follow::generation;
+}
+}  // namespace swifty
+
 extern "C" bool swifty_paseo_allowed(void)
 {
     // The profile signed in (profiles.h): Paseo needs its capability, which
@@ -570,6 +757,11 @@ extern "C" void swifty_paseo_start(void)
                         R"("title":{"type":"string","description":"A new agent's title, 60 characters at most"},)"
                         R"("interrupt":{"type":"boolean","description":"Stop the agent's current turn first"}},"required":["message"]})",
                         send_tool);
+    swifty_app_add_tool("paseo_follow",
+                        "Follow a Paseo agent that is working: its steps show on the screen as it goes, and you get its "
+                        "result when it is done, to tell the person. Giving an agent a task (paseo_send) follows it already.",
+                        R"({"type":"object","properties":{"agent":{"type":"string","description":"Its name or short id, from paseo_list_agents"}},"required":["agent"]})",
+                        follow_tool);
     swifty_app_add_tool("paseo_workspaces", "The person's Paseo workspaces (projects and worktrees), where new agents can start.",
                         R"({"type":"object","properties":{},"required":[]})", workspaces_tool);
     swifty_app_add_tool("paseo_schedules",

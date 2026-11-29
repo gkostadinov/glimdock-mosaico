@@ -582,6 +582,92 @@ std::string activity_tail(const std::string &content, size_t max_bytes)
     return head.empty() ? tidy : head + ":\n" + tidy;
 }
 
+namespace {
+// A long run of letters and digits (24 or more, with both) is most likely a
+// key, a token or a hash in an agent's command: on a screen on the wall it
+// shows as an ellipsis.
+std::string masked(const std::string &text)
+{
+    std::string out;
+    size_t i = 0;
+    while (i < text.size()) {
+        size_t j = i;
+        bool letter = false, digit = false;
+        while (j < text.size() && (isalnum(static_cast<unsigned char>(text[j])) || strchr("_-+=", text[j]))) {
+            letter |= isalpha(static_cast<unsigned char>(text[j])) != 0;
+            digit |= isdigit(static_cast<unsigned char>(text[j])) != 0;
+            ++j;
+        }
+        if (j > i) {
+            out += j - i >= 24 && letter && digit ? std::string("\xE2\x80\xA6") : text.substr(i, j - i);
+            i = j;
+        } else {
+            out += text[i++];
+        }
+    }
+    return out;
+}
+}  // namespace
+
+std::vector<std::string> activity_steps(const std::string &content, size_t count, size_t max_bytes)
+{
+    std::string rest = content;
+    const size_t gap = content.find("\n\n");
+    if (gap != std::string::npos && gap < 120 && content.compare(0, 8, "Showing ") == 0) {
+        rest = content.substr(gap + 2);
+    }
+    std::vector<std::string> steps;
+    size_t at = 0;
+    while (at <= rest.size()) {
+        size_t eol = rest.find('\n', at);
+        if (eol == std::string::npos) {
+            eol = rest.size();
+        }
+        std::string line = rest.substr(at, eol - at);
+        at = eol + 1;
+        // Whitespace closed up.
+        std::string tidy;
+        for (char c : line) {
+            const bool space = c == ' ' || c == '\t' || c == '\r';
+            if (!(space && (tidy.empty() || tidy.back() == ' '))) {
+                tidy += space ? ' ' : c;
+            }
+        }
+        while (!tidy.empty() && tidy.back() == ' ') {
+            tidy.pop_back();
+        }
+        if (tidy.empty() || tidy == "No activity to display." || tidy == "[Tasks]" || tidy == "[Compacted]" ||
+                tidy.compare(0, 7, "[User] ") == 0 || tidy == "[User]") {
+            continue;
+        }
+        std::string step;
+        if (tidy.compare(0, 6, "- [x] ") == 0 || tidy.compare(0, 6, "- [X] ") == 0) {
+            step = "\xE2\x9C\x93 " + tidy.substr(6);  // a check mark
+        } else if (tidy.compare(0, 6, "- [ ] ") == 0) {
+            step = "\xC2\xB7 " + tidy.substr(6);  // a middle dot
+        } else if (tidy.compare(0, 10, "[Thought] ") == 0) {
+            step = "Thinking: " + tidy.substr(10);
+        } else if (tidy[0] == '[') {
+            // "[Shell] smartctl -a /dev/sda" or "[Read]": a tool and what it did.
+            const size_t close = tidy.find(']');
+            if (close != std::string::npos && close > 1 && close < 40) {
+                const std::string name = tidy.substr(1, close - 1);
+                const size_t text = tidy.find_first_not_of(' ', close + 1);
+                step = text == std::string::npos ? name : name + ": " + tidy.substr(text);
+            } else {
+                step = tidy;
+            }
+        } else {
+            step = tidy;  // the agent's own words
+        }
+        steps.push_back(clip(masked(step), max_bytes));
+    }
+    if (steps.size() > count) {
+        steps.erase(steps.begin(), steps.end() - long(count));
+    }
+    return steps;
+}
+
 time_t parse_time(const std::string &iso)
 {
     int y, mo, d, h, mi, s;

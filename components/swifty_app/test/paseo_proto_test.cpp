@@ -239,6 +239,39 @@ void test_activity()
     CHECK(tail.size() >= 20 && tail.compare(tail.size() - 20, 20, "Final answer: ready.") == 0);
     CHECK_EQ(activity_tail("No activity to display.", 100), "No activity to display.");
 
+    // While following: short steps, newest last, without the person's prompt.
+    const std::string working =
+        "Showing 7 of 40 activities (limited to 7)\n\n"
+        "[User] Compare medium-firm mattresses\n"
+        "[Thought] I should   check TED's own page first\n"
+        "[Web Search] TED Matera firmness\n"
+        "[Tasks]\n"
+        "- [x] Read ted.bg\n"
+        "- [ ] Compare prices\n"
+        "[Read]\n"
+        "The Matera is medium-firm (7/10).";
+    const std::vector<std::string> steps = activity_steps(working, 5, 200);
+    CHECK(steps.size() == 5);
+    if (steps.size() == 5) {
+        CHECK_EQ(steps[0], "Web Search: TED Matera firmness");
+        CHECK_EQ(steps[1], "\xE2\x9C\x93 Read ted.bg");
+        CHECK_EQ(steps[2], "\xC2\xB7 Compare prices");
+        CHECK_EQ(steps[3], "Read");
+        CHECK_EQ(steps[4], "The Matera is medium-firm (7/10).");
+    }
+    const std::vector<std::string> all = activity_steps(working, 10, 30);
+    CHECK(all.size() == 6);
+    if (!all.empty()) {
+        CHECK_EQ(all[0], "Thinking: I should check TE\xE2\x80\xA6");  // spaces closed up, then clipped
+    }
+    CHECK(activity_steps("No activity to display.", 4, 100).empty());
+    const std::vector<std::string> keyed =
+        activity_steps("[Shell] curl -H x-key:M2ViZDAyZGI4MTY5ZDhlYWY4Y2Fj https://example.com/search_results_page", 4, 200);
+    CHECK(keyed.size() == 1);
+    if (!keyed.empty()) {
+        CHECK_EQ(keyed[0], "Shell: curl -H x-key:\xE2\x80\xA6 https://example.com/search_results_page");
+    }
+
     CHECK_EQ(clip("caf\xC3\xA9s!!", 7), "caf\xE2\x80\xA6");  // never half an é
     CHECK_EQ(clip("caf\xC3\xA9s!", 5), "ca\xE2\x80\xA6");
     CHECK_EQ(clip("short", 10), "short");

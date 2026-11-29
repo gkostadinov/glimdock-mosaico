@@ -34,6 +34,7 @@
 #include "swifty_figure.h"
 #include "swifty_md.h"
 #include "swifty_paseo.h"
+#include "swifty_paseo_follow.h"
 
 using namespace mui;
 using namespace swifty;
@@ -209,6 +210,11 @@ struct {
     bool adding = false, queued_spoken = false;
     std::string queued;
     lv_obj_t *queued_draft = nullptr;
+    // The card of the Paseo agent Swifty follows (swifty_paseo_follow.h), and
+    // its results waiting for Swifty to be free to tell them.
+    lv_obj_t *follow = nullptr, *follow_head = nullptr, *follow_steps = nullptr, *follow_stop = nullptr;
+    unsigned follow_run = 0, follow_stopped = 0;  // the card's follow, and the one the person stopped
+    std::vector<std::string> reports;
     std::string status = "Ready", last;
     unsigned conversation = 0;  // a new one (another person) drops replies still coming
     // posted from other tasks
@@ -613,32 +619,9 @@ void render_reply(bool final)
 
 void set_pill(const char *text, bool live);
 
-void send(const std::string &text, bool spoken, lv_obj_t *draft)
+// What the agent's reply does on the screen (a reply bubble begun first).
+AgentEvents reply_events()
 {
-    if (text.empty()) {
-        return;
-    }
-    if (agent_busy()) {
-        if (draft && U.adding) {  // the stopped answer is still winding down
-            lv_label_set_text(draft, text.c_str());
-            U.queued = text, U.queued_draft = draft, U.queued_spoken = spoken;
-        }
-        return;
-    }
-    U.adding = false;
-    std::vector<Jpeg> photos;
-    photos.swap(U.attached);
-    lv_obj_clean(U.attach_row);
-    if (draft) {
-        lv_label_set_text(draft, text.c_str());
-    } else {
-        add_user(text, photos);
-    }
-    begin_reply();
-    shoot(Shot::Send);
-    set_mood(Mood::Think);
-    U.status = "Thinking";
-    set_pill("Stop", false);
     AgentEvents ev;
     const unsigned conversation = U.conversation;
     ev.text = [conversation](const std::string & t) {
@@ -716,8 +699,115 @@ void send(const std::string &text, bool spoken, lv_obj_t *draft)
             }
         });
     };
-    if (!agent_send(text, photos, spoken, ev)) {
+    return ev;
+}
+
+void send(const std::string &text, bool spoken, lv_obj_t *draft)
+{
+    if (text.empty()) {
+        return;
+    }
+    if (agent_busy()) {
+        if (draft && U.adding) {  // the stopped answer is still winding down
+            lv_label_set_text(draft, text.c_str());
+            U.queued = text, U.queued_draft = draft, U.queued_spoken = spoken;
+        }
+        return;
+    }
+    U.adding = false;
+    std::vector<Jpeg> photos;
+    photos.swap(U.attached);
+    lv_obj_clean(U.attach_row);
+    if (draft) {
+        lv_label_set_text(draft, text.c_str());
+    } else {
+        add_user(text, photos);
+    }
+    begin_reply();
+    shoot(Shot::Send);
+    set_mood(Mood::Think);
+    U.status = "Thinking";
+    set_pill("Stop", false);
+    if (!agent_send(text, photos, spoken, reply_events())) {
         add_note("Swifty is still answering.");
+    }
+}
+
+// ---- following a Paseo agent ----------------------------------------------------------
+std::string took(int seconds)
+{
+    return seconds < 90 ? std::to_string(seconds) + " s" : std::to_string((seconds + 30) / 60) + " min";
+}
+
+void follow_done(const char *why)
+{
+    if (U.follow_head && lv_obj_is_valid(U.follow_head) && why) {
+        const std::string head = lv_label_get_text(U.follow_head);
+        lv_label_set_text(U.follow_head, (head + "  \xC2\xB7  " + why).c_str());
+    }
+    if (U.follow_stop && lv_obj_is_valid(U.follow_stop)) {
+        lv_obj_add_flag(U.follow_stop, LV_OBJ_FLAG_HIDDEN);
+    }
+    U.follow = U.follow_head = U.follow_steps = U.follow_stop = nullptr;
+}
+
+void follow_card(const PaseoProgress &p, bool ended)
+{
+    if (!U.built || p.run == U.follow_stopped) {
+        return;  // a step that was on its way when the person stopped it
+    }
+    const bool at_end = lv_obj_get_scroll_bottom(U.chat) < 40;
+    if (U.follow && lv_obj_is_valid(U.follow) && p.run != U.follow_run) {
+        follow_done("followed no more");  // another agent took its place
+    }
+    if (!U.follow || !lv_obj_is_valid(U.follow)) {
+        U.follow_run = p.run;
+        U.follow = bubble(false);
+        lv_obj_set_style_border_color(U.follow, lv_color_hex(SKY_DEEP), 0);
+        U.follow_head = text_label(U.follow, "", SKY, 14);
+        U.follow_steps = text_label(U.follow, "", TEXT2, 14);
+        U.follow_stop = text_label(U.follow, "Stop following", SKY_HI, 14);
+        lv_obj_add_flag(U.follow_stop, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_ext_click_area(U.follow_stop, 12);
+        lv_obj_add_event_cb(U.follow_stop, [](lv_event_t *) {
+            paseo_follow_stop();
+            U.follow_stopped = U.follow_run;
+            follow_done("stopped following");
+        }, LV_EVENT_CLICKED, nullptr);
+    }
+    const std::string head = std::string(ended ? "Followed " : "Following ") + p.name + "  \xC2\xB7  " + p.state +
+                             "  \xC2\xB7  " + took(p.seconds);
+    lv_label_set_text(U.follow_head, head.c_str());
+    std::string steps;
+    for (const std::string &step : p.steps) {
+        steps += (steps.empty() ? "" : "\n") + step;
+    }
+    lv_label_set_text(U.follow_steps, steps.empty() ? "Waiting for its first step\xE2\x80\xA6" : steps.c_str());
+    if (ended) {
+        follow_done(nullptr);
+    } else if (!agent_busy() && !U.listening && !U.recognizing && !U.reply) {
+        // While Swifty is free, the card stays the newest thing in the chat.
+        lv_obj_move_foreground(lv_obj_get_parent(U.follow));
+    }
+    if (at_end) {
+        scroll_end(false);
+    }
+}
+
+// A followed agent's result, for Swifty to tell the person (with no bubble of
+// the person's): now, or once Swifty is free.
+void report(const std::string &text)
+{
+    if (agent_busy() || U.listening || U.recognizing || !U.queued.empty()) {
+        U.reports.push_back(text);
+        return;
+    }
+    begin_reply();
+    set_mood(Mood::Think);
+    U.status = "Thinking";
+    set_pill("Stop", false);
+    if (!agent_report(text, reply_events())) {
+        U.reports.push_back(text);
     }
 }
 
@@ -1133,6 +1223,11 @@ void build(lv_obj_t *s)
         if (U.reply_dirty && lv_tick_elaps(U.reply_drawn) > 140) {
             render_reply(false);
         }
+        if (!U.reports.empty() && U.queued.empty() && !agent_busy() && !U.listening && !U.recognizing) {
+            std::string text = U.reports.front();
+            U.reports.erase(U.reports.begin());
+            report(text);
+        }
         if (!U.queued.empty() && !agent_busy()) {  // the stopped answer has ended
             std::string text;
             text.swap(U.queued);
@@ -1177,6 +1272,17 @@ extern "C" void swifty_app_init(const swifty_hooks_t *hooks)
     config_start();
     agent_start();
     swifty_paseo_start();
+    PaseoFollowEvents follow;
+    follow.progress = [](const PaseoProgress & p) {
+        post([p] { follow_card(p, false); });
+    };
+    follow.ended = [](const PaseoProgress & p, const std::string & text) {
+        post([p, text] {
+            follow_card(p, true);
+            if (!text.empty()) report(text);
+        });
+    };
+    paseo_follow_events(follow);
     esp_iris_rpc_register(0x4744, 41, say_rpc, nullptr);
     // Test hook: method 42, payload 1 starts listening and 0 stops, as the mic pill.
     esp_iris_rpc_register(0x4744, 42, [](const esp_iris_rpc_request_t *request, uint8_t *, size_t, size_t *size, void *) {
@@ -1195,6 +1301,9 @@ extern "C" void swifty_app_new_conversation(void)
     if (agent_busy()) {
         agent_stop();
     }
+    paseo_follow_stop();  // nothing of the last person's agents shows to the next
+    U.reports.clear();
+    U.follow = U.follow_head = U.follow_steps = U.follow_stop = nullptr;
     ++U.conversation;
     agent_reset();
     U.last.clear();

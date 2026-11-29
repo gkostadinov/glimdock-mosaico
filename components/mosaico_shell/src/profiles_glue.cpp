@@ -476,7 +476,7 @@ const ToolRule RULES[] = {
 const char *const READS[] = {"open_app", "device_status", "get_time", "level", "glimdock", "home_state", "home_status",
                              "vpn", "list_files", "read_file", "interaction_board", "show_photo", "web_search",
                              "list_shortcuts", "get_shortcut", "list_reminders", "paseo_list_agents", "paseo_read", "paseo_workspaces",
-                             "paseo_schedules"
+                             "paseo_schedules", "paseo_follow"
                             };
 // Families by prefix: Paseo's agents; machines once the collector can act.
 const struct {

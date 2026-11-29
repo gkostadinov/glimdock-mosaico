@@ -74,6 +74,12 @@ std::string describe_schedules(const std::vector<Schedule> &schedules, time_t no
 // The end of an agent's activity (get_agent_activity's content): its newest
 // lines, whole, within max_bytes.
 std::string activity_tail(const std::string &content, size_t max_bytes);
+// What to show while following an agent: the newest steps of its activity,
+// oldest first, one short line each (at most max_bytes): "Thinking: ...", a
+// tool and what it did ("Shell: smartctl -a /dev/sda"), a task ticked off,
+// the agent's own words. The person's prompts ([User]) are left out, and a
+// long run of letters and digits (a key, a token) shows as an ellipsis.
+std::vector<std::string> activity_steps(const std::string &content, size_t count, size_t max_bytes);
 
 // ISO 8601 UTC ("2026-11-27T18:48:56.980Z") to a time_t (0 when unreadable),
 // and "5 min ago" from it (empty while the board's clock is unset).
