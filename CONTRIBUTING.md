@@ -241,6 +241,10 @@ python mosaico.py account login
 python mosaico.py project upload projects/glimdock/dist/glimdock-VERSION.zip --create --yes --json
 ```
 
+Only a draft can be replaced with `--update`: while a version is in review it
+is refused (PROJECT_UNDER_REVIEW), and once the listing is published the next
+version has to be started on the website, signed in, before a ZIP goes to it.
+
 Covers, GIFs and the tour video come from the desktop preview's demo data,
 never from a real board: those would show your own hosts, rooms and photos.
 Regenerate them after UI changes (Pillow, ffmpeg and Chrome needed):

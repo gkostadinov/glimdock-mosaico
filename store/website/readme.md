@@ -15,10 +15,15 @@ wall companion for your homelab and home.
   printer and the pet feeder, paired with a one-time display code. What it
   sees and controls is the hub's choice, per device and per person.
 - **Swifty**: a voice and text assistant for any OpenAI-compatible model, with
-  push-to-talk speech, optional web search, and tools to open apps and control
-  the board (lights, IR TV remote, Interaction module). It keeps notes, lists
-  and schedules in its own folder on your NAS, and sets reminders that come up
-  over any app with a chime.
+  push-to-talk speech (your words show as you speak, with a speech server that
+  sends them as it goes), optional web search, and tools to open apps and
+  control the board (lights, IR TV remote, Interaction module). Hold the mic
+  while it answers to add to your question. It keeps each profile's chats on
+  your NAS, named by topic, to reopen from its Chats list; keeps notes, lists
+  and schedules in its own folder there; and sets reminders that come up over
+  any app with a chime. With [Paseo](https://paseo.sh), it gives your coding
+  agents tasks (after a tap to confirm), follows their work step by step and
+  tells you the result, even if the board locked meanwhile.
 - **Notes**: dictate a note, and Swifty fixes misheard words, punctuation and
   paragraphs and gives it a title. Notes are saved as Markdown in Swifty's
   folder on your NAS, one folder per profile, so a computer or phone opens them
@@ -89,7 +94,9 @@ The tour video under Attachments shows the apps in motion.
 ## Privacy
 
 The board only talks to the servers you configure. Web settings runs only while
-you switch it on. With the time zone on
+you switch it on. Swifty's chats and notes are kept in its folder on your NAS
+(never Guest's chats, never photos), so anyone who can read that share can read
+them. With the time zone on
 Automatic, it looks up its time zone from its public IP address at `ipapi.co`;
 choose a time zone in Settings to turn that off.
 

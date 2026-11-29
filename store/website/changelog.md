@@ -1,6 +1,30 @@
 # Changelog
 
-## Unreleased
+## 1.3.0
+
+- **Swifty shows your words as you speak**, sentence by sentence, with a speech
+  server that sends them as it goes (as Alibaba's DashScope does). Notes too.
+- **Swifty keeps your chats**: each profile's in Swifty's folder on the NAS,
+  back when you sign in or the board restarts, and only for you (never Guest's,
+  never photos). The **Chats** button lists them, named by their topic; tap one
+  to reopen it, or delete it. **New chat** keeps the one before.
+- **Hold the mic while Swifty answers** to stop it and add to your question:
+  a request said in parts stays one request, instead of a "Stopped." and a
+  question it forgot.
+- **Swifty follows your Paseo agents' work**: after it gives one a task, a card
+  shows the agent's steps as it goes, and Swifty tells you the result when it
+  is done. It keeps following while the board is locked, showing nothing to
+  whoever is at it, and the result waits for you to sign in. "My agent" means
+  your Paseo agents; a guest is told to sign in.
+- **Cyrillic** (Bulgarian, Russian, Ukrainian), the euro sign and a few more
+  symbols on every screen, instead of boxes.
+- Swifty takes a photo only when asked to look, and reads a spoken request
+  that came out misheard together with what was said before.
+- Fixed: switching to another Wi-Fi network could leave the board stuck on the
+  old one; Bulgarian web search results made every later Swifty reply fail; a
+  shortcut's question to a thinking model came back empty; a dictated note
+  added to one that was gone; the avatar's initial, the sign-in badge and the
+  alert count sat off their circles' centres.
 
 - **Notes**: a new app for dictated notes. Tap the mic or hold the AI key and
   speak; Swifty tidies the words (misheard words, punctuation, paragraphs),
@@ -65,77 +89,30 @@
 
 ## 1.2.0
 
-- **Wi-Fi in Settings**: tap the Wi-Fi card to see the networks around you and
-  join one, typing its password on the board (or Other network... for a hidden
-  one). A wrong password or a network out of reach takes the board back to the
-  one it was on. Networks you join are remembered, the board starts on the one
-  chosen last, and when that one is away it joins another network it knows.
-  Vibe Mode's network stays the default, and every app (Glimdock included)
+Not released to the store on its own: its changes came with 1.3.0.
+
+- **Wi-Fi in Settings**: see the networks around you and join one, typing its
+  password on the board (or a hidden one). A wrong password or a network out of
+  reach takes the board back; networks you join are remembered, and every app
   follows the board's choice.
-- **Games**: a new app with six retro 3D games, each with a title screen
-  where it plays itself, a pause when you leave, and a best score that is kept.
-  **Ember Crypt** is a lantern-lit crawl through crypts that grow as you go:
-  gather the shards to wake the gate before the oil runs out, and flare the
-  wisps away. **Starbore** sends a dart of a ship down a twisting neon bore:
-  slip through spinning bars, plates and half walls, sweep up orbs for the
-  shield, and pulse a gate away when it is too late to dodge. **Skyglide** is a
-  glider over hills and lakes at golden hour: thread the hoops for more time,
-  ride the thermals for height, and keep off the ground. **Jellystorm** holds
-  back swarms of glowing space jellies, with pearls for bigger guns, a pulse
-  bomb and a mother jelly every fourth wave. **Lunar Flip** is a moonbase
-  pinball table: bumpers, slingshots, lanes that raise the multiplier, drop
-  targets and a ball save; the flippers are the screen's halves (or the
-  Interaction module's buttons) and a shake nudges. **Ridge Rally** is a gravel
-  stage through autumn pines against the clock, with rivals to pass and
-  checkpoints for time. Drag a finger to steer
-  and tap for each game's action, or play with Tilt: hold the board the way you
-  like during a short countdown, then tilt it to steer (back towards you is up,
-  or forward in the crypt, in every game; Flip swaps them), turn it to look
-  around the crypt, and shake it for the action. The
-  Interaction module's buttons and lights join in when it is fitted, and the
-  games make short retro sounds at Glimdock's sound volume.
-- **Home screen pages**: the icons now sit on pages you swipe between, with
-  dots for the page you are on. Webcam, Interaction and Calculator are apps of
-  their own on the second page (Tools keeps the torch, level and compass).
-- **Edit the home screen**: hold an icon to make the icons jiggle, then drag
-  them where you like, onto other pages too (hold at the edge to turn the
-  page). The − hides an app; the + (or Settings, Home screen) brings hidden
-  apps back. The arrangement is kept across restarts and updates.
-- **Shortcuts**: one-tap tiles on the home screen, like Shortcuts on a phone.
-  Starters come from your Swifty Home rooms ("All lights off", "Living room
-  lights off", ...); make your own in Web settings, on the board or by asking
-  Swifty ("make me a shortcut that turns off the bedroom lights"). Steps: Swifty
-  Home lights (on, off, toggle, brightness, colour), scenes, plugs, the TV and
-  speaker, waits, TV remote keys, the Interaction module's lights, the screen's
-  brightness, opening an app and the flashlight. A tap shows a tick or a cross
-  and a toast with how it went or which step failed.
-- **Swifty's home control**: exact names win over near ones (a light called
-  "Bedroom lamp" no longer counts as the bedroom), and any of the hub's scenes
-  can be applied by name.
-- **VPN**: a new app that connects to your WireGuard server. While it is on,
-  all of the board's internet traffic, DNS included, goes through the tunnel,
-  and nothing goes around it; the local network stays direct. Paste a
-  WireGuard configuration in Web settings (or load it with
-  `mosaico-config.py`). The app has a big switch, says what is happening in
-  plain words, shows the tunnel address, last handshake and traffic, and can
-  connect at start-up. It reconnects by itself after Wi-Fi drops, and Swifty
-  can switch it.
-- **Webcam microphone**: in webcam mode the board is also a USB microphone
-  ("ESP-Mosaico Microphone", 48 kHz), so calls get its voice along with its
-  picture. The computer's input level and mute work; Swifty waits while the
-  computer uses it.
-- **Always-on display**: after a while unused (2 minutes by default; 30 seconds
-  to 10 minutes or off in Settings and Web settings) the app fades to low light
-  for a few seconds, then the screen becomes a dim clock on black with the date,
-  the next reminder and the battery. The clock is drawn once a minute, a few
-  pixels away each time, while the app under it rests. A touch, the AI key or a
-  reminder brings the app back as it was. In webcam mode the screen only dims.
-- **Keyboard**: the magnified key of the top row is no longer hidden behind
-  the field above the keyboard.
-- **Scrolling**: no more tear line (diagonal or upright) across the screen
-  while scrolling with the board turned sideways.
-- **Swifty after the camera**: speech no longer stops working after the camera
-  or webcam was used; the camera gives back its memory when it closes.
+- **Games**: six retro 3D games (Ember Crypt, Starbore, Skyglide, Jellystorm,
+  Lunar Flip, Ridge Rally), each with a title screen that plays itself and a
+  best score. Play by touch or by tilting the board; the Interaction module's
+  buttons and lights join in.
+- **Home screen pages** you swipe between, edited like on a phone: hold an
+  icon, drag icons across pages, hide apps and bring them back.
+- **Shortcuts**: one-tap tiles for Swifty Home lights, scenes, plugs and the
+  TV, waits, TV remote keys, the board's lights and more, made in Web
+  settings, on the board or by asking Swifty.
+- **VPN**: a WireGuard client that sends all of the board's internet traffic
+  through your server, reconnects after Wi-Fi drops and can connect at
+  start-up.
+- **Webcam microphone**: in webcam mode the board is a USB microphone too.
+- **Always-on display**: after a while unused, a dim clock with the date, the
+  next reminder and the battery.
+- Fixes: Swifty's home control prefers exact names and applies any scene; the
+  keyboard's magnified key; a tear line while scrolling sideways; speech
+  stopping after the camera was used.
 
 ## 1.1.0
 
