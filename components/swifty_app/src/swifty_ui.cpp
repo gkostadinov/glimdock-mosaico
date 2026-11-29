@@ -46,7 +46,10 @@ const char *TAG = "swifty";
 // The chat starts just below the bird (y -4 to 131): the bird redraws ~12
 // times a second, and any overlap redrew the chat's top bubbles with it, a cost
 // that grew with the conversation.
-constexpr int W = 480, FIG = 136, CHAT_X = 24, CHAT_Y = 132, CHAT_W = 432, CHAT_H = 266, BUBBLE = 360;
+// The bird at the top, the chat right under it (not over it: the bird's redraw
+// would redraw the chat too). A 112 px bird leaves the chat 288 px of height.
+constexpr int W = 480, FIG = 112, FIG_Y = -2, CHAT_X = 24, CHAT_Y = FIG + FIG_Y, CHAT_W = 432, CHAT_H = 398 - CHAT_Y,
+              BUBBLE = 360;
 constexpr uint32_t SKY = 0x35B2FF, SKY_HI = 0x7DF3FF, SKY_DEEP = 0x2B5CF2, BUBBLE_ME = 0x1F4FD8, BUBBLE_SWIFTY = 0x161A22;
 constexpr int BARS = 15;
 const int BAR_MAX[BARS] = {18, 22, 28, 36, 44, 52, 58, 64, 58, 52, 44, 36, 28, 22, 18};
@@ -1380,7 +1383,7 @@ void build(lv_obj_t *s)
         d.data_size = FIG * FIG * 4;
     }
     U.figure = lv_image_create(s);
-    lv_obj_set_pos(U.figure, (W - FIG) / 2, -4);
+    lv_obj_set_pos(U.figure, (W - FIG) / 2, FIG_Y);
     lv_image_set_src(U.figure, &U.fig_dsc[0]);
     lv_obj_add_flag(U.figure, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(U.figure, [](lv_event_t *) {
