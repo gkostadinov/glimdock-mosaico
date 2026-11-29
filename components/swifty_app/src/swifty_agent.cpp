@@ -33,6 +33,10 @@ constexpr int MAX_ROUNDS = 5, KEEP_PHOTOS = 2, MAX_TURNS = 24;
 struct Msg {
     std::string role, text, tool_calls, tool_call_id;
     std::vector<Jpeg> photos;
+    // The person's own words (not a tool's photo), and whether they were left
+    // without an answer: stopped before Swifty replied. What the person says
+    // next is added to an open message, as one request said in parts.
+    bool asked = false, open = false;
 };
 
 struct Job {
@@ -56,8 +60,8 @@ const char *SYSTEM =
     "Write for a small screen: short answers in Markdown (short paragraphs, **bold**, lists, `code`, small "
     "tables only when they help). Keep to about 80 words unless asked for more. No emoji.\n"
     "You can see through the board's camera with take_photo, show the person a photo with show_photo, read "
-    "the home with home_status and the time with get_time. When the person asks what you see or shows you "
-    "something, take a photo. For anything current or outside what you know (weather, news, prices, opening "
+    "the home with home_status and the time with get_time. Take a photo only when the person asks you to look "
+    "or what you see, never to work out what an unclear message means. For anything current or outside what you know (weather, news, prices, opening "
     "hours, facts you are unsure of) use web_search and answer from its results, naming the source briefly. "
     "Every app on this board also gives you tools: Glimdock (the homelab and Kordlet agents), Home (lights, "
     "music, TV, plugs), Camera and Gallery, Files (the NAS), Tools (torch, level) and the device itself "
@@ -66,6 +70,10 @@ const char *SYSTEM =
     "asked to remember or note something. For anything that should alert at a time, use add_reminder. Ask "
     "before anything that cannot be undone. "
     "To show a picture from the web, use Markdown ![alt](https://...) with a direct JPEG or PNG link.\n"
+    "The person mostly talks to you, and speech recognition writes down their words: names and brands may come "
+    "out misheard, spelled letter by letter (T E D) or partly in another language or script. Read them "
+    "generously, together with what they said just before (a request is often said in parts, one line at a "
+    "time), and when it is still unclear ask one short question.\n"
     "Begin a reply with exactly one mood tag when it fits: [pleased] for good news or thanks, [sorry] when you "
     "cannot help or something failed, [confused] when the request is unclear. Otherwise no tag.";
 
@@ -192,6 +200,46 @@ std::string model(const Config &c, std::string *error)
     return model_cache;
 }
 
+// Text as valid UTF-8: a tool's answer cut to its buffer, or a description
+// cut to its size, can end in half a letter (Cyrillic and most other scripts
+// take two bytes or more), and the model server then refuses every request
+// that carries it. Broken sequences are dropped.
+std::string utf8(const std::string &in)
+{
+    std::string out;
+    out.reserve(in.size());
+    const auto *p = reinterpret_cast<const unsigned char *>(in.data());
+    const size_t n = in.size();
+    for (size_t i = 0; i < n;) {
+        const unsigned char c = p[i];
+        const size_t len = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 && c >= 0xC2 ? 2 : (c & 0xF0) == 0xE0 ? 3
+                           : (c & 0xF8) == 0xF0 && c <= 0xF4 ? 4 : 0;
+        bool ok = len && i + len <= n;
+        for (size_t k = 1; ok && k < len; ++k) {
+            ok = (p[i + k] & 0xC0) == 0x80;
+        }
+        if (ok) {
+            out.append(in, i, len);
+            i += len;
+        } else {
+            ++i;
+        }
+    }
+    return out;
+}
+
+// The first max bytes of text, ending on a whole letter.
+std::string cut_text(const std::string &text, size_t max)
+{
+    if (text.size() <= max) {
+        return text;
+    }
+    while (max > 0 && (static_cast<unsigned char>(text[max]) & 0xC0) == 0x80) {
+        --max;  // text[max] continues a letter: cut before it
+    }
+    return text.substr(0, max);
+}
+
 std::string build_request(const std::string &model_name)
 {
     const bool dev = developer();
@@ -238,6 +286,19 @@ std::string build_request(const std::string &model_name)
     JsonObject sys = messages.add<JsonObject>();
     sys["role"] = "system";
     std::string system = std::string(dev ? DEVELOPER : SYSTEM) + "\nIt is " + now + ".";
+    if (config().paseo_ready()) {
+        // Otherwise "my agent" reads as Glimdock's, the only agents the prompt names.
+        system += "\nThe person's own agents are their Paseo agents: \"my agent\" means one of them unless they "
+                  "name Glimdock or Kordlet.";
+        system += tool_allowed("paseo_send")
+                  ? " When they want an agent to do something (look something up, check prices, fix code), find it "
+                  "with paseo_list_agents and give it the task with paseo_send; do not do the task yourself instead."
+                  : tool_allowed("paseo_list_agents")
+                  ? " This profile may read them (paseo_list_agents, paseo_read) but not give them a task: say so "
+                  "briefly, and that it works once they sign in as themselves; offer to do it yourself if you can."
+                  : " This profile may not use them: say so briefly, and that it works once they sign in as "
+                  "themselves; offer to do it yourself if you can.";
+    }
     {
         // Who is signed in and what they may not do.
         char who[480] = "";
@@ -249,7 +310,7 @@ std::string build_request(const std::string &model_name)
             system += std::string("\n") + who;
         }
     }
-    sys["content"] = system;
+    sys["content"] = utf8(system);
     std::lock_guard<std::mutex> g(lock);
     // Only the newest photos travel as images; older ones are mentioned.
     int photos_left = KEEP_PHOTOS;
@@ -277,15 +338,15 @@ std::string build_request(const std::string &model_name)
             if (m.text.empty() && !m.tool_calls.empty()) {
                 o["content"] = nullptr;
             } else {
-                o["content"] = m.text;
+                o["content"] = utf8(m.text);
             }
         } else if (!keep[i]) {
-            o["content"] = m.text + (m.text.empty() ? "" : " ") + "[an earlier photo, no longer attached]";
+            o["content"] = utf8(m.text) + (m.text.empty() ? "" : " ") + "[an earlier photo, no longer attached]";
         } else {
             JsonArray parts = o["content"].to<JsonArray>();
             JsonObject text = parts.add<JsonObject>();
             text["type"] = "text";
-            text["text"] = m.text.empty() ? "(photo)" : m.text;
+            text["text"] = m.text.empty() ? "(photo)" : utf8(m.text);
             for (const Jpeg &p : m.photos) {
                 if (!p || p->size() < 4 || (*p)[0] != 0xFF || (*p)[1] != 0xD8) {
                     continue;    // not a JPEG
@@ -520,7 +581,7 @@ std::string web_search(const std::string &query)
     for (JsonObjectConst r : doc["results"].as<JsonArrayConst>()) {
         std::string content = r["content"] | "";
         if (content.size() > 400) {
-            content = content.substr(0, 400) + "...";
+            content = cut_text(content, 400) + "...";
         }
         out += std::to_string(++i) + ". " + std::string(r["title"] | "") + " (" + std::string(r["url"] | "") + "): " + content + "\n";
     }
@@ -652,7 +713,17 @@ void run(Job &job)
     {
         std::lock_guard<std::mutex> g(lock);
         started = conversation;
-        history.push_back({"user", job.text, "", "", job.photos});
+        if (!history.empty() && history.back().open) {
+            // The person stopped Swifty to say more: one request, said in parts.
+            Msg &m = history.back();
+            m.text += "\n" + job.text;
+            m.photos.insert(m.photos.end(), job.photos.begin(), job.photos.end());
+            m.open = false;
+        } else {
+            Msg m{"user", job.text, "", "", job.photos};
+            m.asked = true;
+            history.push_back(std::move(m));
+        }
         trim_history();
     }
     // A reset meanwhile (another person signed in): nothing more goes into the history.
@@ -666,6 +737,10 @@ void run(Job &job)
     }
     std::string text;
     for (int round = 0; error.empty() && round < MAX_ROUNDS; ++round) {
+        if (stop) {  // while a tool ran
+            error = "Stopped.";
+            break;
+        }
         std::vector<Call> calls;
         text.clear();
         if (!complete(c, name, job.events, text, calls, error)) {
@@ -729,11 +804,28 @@ void run(Job &job)
         if (ours()) {
             history.push_back({"assistant", text, "", "", {}});
         }
+    } else if (stop) {
+        // Stopped by the person: the question stays. With part of a reply
+        // already shown, that part is kept as Swifty's answer; with none, the
+        // question stays open and what the person says next is added to it.
+        std::lock_guard<std::mutex> g(lock);
+        while (ours() && !history.empty() && !(history.back().role == "user" && history.back().asked)) {
+            history.pop_back();
+        }
+        if (ours() && !history.empty()) {
+            std::string said = text;
+            take_mood(said);
+            if (said.empty()) {
+                history.back().open = true;
+            } else {
+                history.push_back({"assistant", said + " (stopped)", "", "", {}});
+            }
+        }
     } else {
         ESP_LOGW(TAG, "reply failed: %s", error.c_str());
         // Keep the question out of the history, so a retry asks it afresh.
         std::lock_guard<std::mutex> g(lock);
-        while (ours() && !history.empty() && history.back().role != "user") {
+        while (ours() && !history.empty() && !(history.back().role == "user" && history.back().asked)) {
             history.pop_back();
         }
         if (ours() && !history.empty()) {

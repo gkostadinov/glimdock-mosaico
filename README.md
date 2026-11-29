@@ -30,7 +30,7 @@ All of these are rendered from the desktop preview's demo data (`host/media.py`)
 | --- | --- |
 | **Glimdock** | Homelab dashboard for a [Glimdock](https://github.com/gkostadinov/glimdock) collector: hosts, services, alerts, operations and the Kordlet agent chat; in full mode, restart, shut down or start the machines the collector allows (see [Machine control](#machine-control)). |
 | **Home** | Wall display for a self-hosted [Swifty Home](https://github.com/gkostadinov/swifty-home) hub: rooms, lights and scenes, music, TV, switches, air conditioning (power, temperature, mode, fan), the 3D printer, the pet feeder and litter box, and any other device the hub lists, paired with a one-time display code. What a display may see and control is the hub's choice, per device and per person (each profile can pair as a display of its own), including integrations the owner opens to it, such as Trinity mode with a tap to confirm. |
-| **Swifty** | Voice and text assistant: any OpenAI-compatible model, push-to-talk speech recognition over WebSocket (dictations of up to five minutes, which carry on through a dropped connection), optional Tavily web search, and tools to open apps and drive the board (lights, IR TV remote, Interaction board), make shortcuts, and read and message your [Paseo](https://paseo.sh) agents. A developer mode, for profiles allowed it, answers with code. It keeps notes, lists and schedules in its own folder on the NAS (the only place it may write), and sets reminders that come up over any app with a chime and a buzz, once or every day, weekday or week. |
+| **Swifty** | Voice and text assistant: any OpenAI-compatible model, push-to-talk speech recognition over WebSocket (dictations of up to five minutes, which carry on through a dropped connection), optional Tavily web search, and tools to open apps and drive the board (lights, IR TV remote, Interaction board), make shortcuts, and read and message your [Paseo](https://paseo.sh) agents. Holding the mic while it answers stops it and adds what you say to your question. A developer mode, for profiles allowed it, answers with code. It keeps notes, lists and schedules in its own folder on the NAS (the only place it may write), and sets reminders that come up over any app with a chime and a buzz, once or every day, weekday or week. |
 | **Notes** | Dictated notes (see [Notes](#notes)): tap the mic or hold the AI key and speak; Swifty fixes misheard words, punctuation and paragraphs, gives the note a title, and it is saved as Markdown in Swifty's folder on the NAS, where a computer or phone opens it too. List, read, rename, add to and delete notes, those written elsewhere included. |
 | **Camera** | Viewfinder, filters and photos for the camera module; finds front or rear by itself, gallery (tap for the photo alone, double-tap or pinch to zoom), NAS sync. The same camera signs people in to their profile by face, on the board. |
 | **Files** | The board's NAND storage and SMB shares, with image and text previews. |
@@ -238,7 +238,8 @@ doing?", "what did the homelab agent say?", "tell it to check the NAS disks",
 "run the nightly schedule now". It lists agents and their state, reads an
 agent's latest activity, sends a message to one or starts one in a workspace,
 and lists or runs schedules. Anything that makes an agent act shows a card on
-the board first and happens only on a tap.
+the board first and happens only on a tap. "My agent" means a Paseo agent; on a
+profile that may not use Paseo (a guest), Swifty says to sign in first.
 
 Set the daemon's address and password in Web settings (Paseo) or in the
 `swifty` section of the configuration (`paseo_url`, `paseo_token`, and

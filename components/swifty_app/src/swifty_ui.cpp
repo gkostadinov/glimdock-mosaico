@@ -203,6 +203,12 @@ struct {
     uint32_t reply_drawn = 0;
     std::vector<Jpeg> attached;
     bool listening = false, recognizing = false, ai_key = false;
+    // The person held the mic while Swifty was answering: that stopped it, and
+    // what they say now is added to the question. Words heard before the
+    // stopped answer has wound down wait in queued (with their bubble).
+    bool adding = false, queued_spoken = false;
+    std::string queued;
+    lv_obj_t *queued_draft = nullptr;
     std::string status = "Ready", last;
     unsigned conversation = 0;  // a new one (another person) drops replies still coming
     // posted from other tasks
@@ -609,9 +615,17 @@ void set_pill(const char *text, bool live);
 
 void send(const std::string &text, bool spoken, lv_obj_t *draft)
 {
-    if (text.empty() || agent_busy()) {
+    if (text.empty()) {
         return;
     }
+    if (agent_busy()) {
+        if (draft && U.adding) {  // the stopped answer is still winding down
+            lv_label_set_text(draft, text.c_str());
+            U.queued = text, U.queued_draft = draft, U.queued_spoken = spoken;
+        }
+        return;
+    }
+    U.adding = false;
     std::vector<Jpeg> photos;
     photos.swap(U.attached);
     lv_obj_clean(U.attach_row);
@@ -663,7 +677,26 @@ void send(const std::string &text, bool spoken, lv_obj_t *draft)
     ev.done = [conversation](const std::string & t, Shot mood, bool failed) {
         post([t, mood, failed, conversation] {
             if (conversation != U.conversation) return;
-            const std::string text = failed ? "*" + t + "*" : t;
+            const bool stopped = failed && t == "Stopped.";
+            const bool talking = U.listening || U.recognizing;
+            if (stopped && U.reply_text.empty() && U.reply && (U.adding || talking || !U.queued.empty())) {
+                // Stopped to say more before any reply: no bubble for it, the
+                // question goes again with the new words.
+                if (lv_obj_is_valid(U.reply)) {
+                    lv_obj_delete(lv_obj_get_parent(U.reply));
+                }
+                U.reply = U.reply_body = U.reply_tool = U.reply_done = U.reply_live = nullptr;
+                U.reply_text.clear();
+                U.reply_dirty = false;
+                if (!talking) {
+                    set_mood(Mood::Idle);
+                    set_pill(nullptr, false);
+                }
+                return;
+            }
+            // Stopped part way: what was said stays, marked.
+            const std::string text = stopped && !U.reply_text.empty() ? U.reply_text + "\n\n*Stopped.*"
+                                     : failed ? "*" + t + "*" : t;
             // What was laid out while streaming no longer matches (a failure in
             // italics, or a final text that differs): build it all again.
             if (text.compare(0, U.reply_done_len, U.reply_text, 0, U.reply_done_len) != 0) U.reply_live = nullptr;
@@ -671,13 +704,16 @@ void send(const std::string &text, bool spoken, lv_obj_t *draft)
             render_reply(true);
             if (U.reply_tool) lv_obj_add_flag(U.reply_tool, LV_OBJ_FLAG_HIDDEN);
             U.reply = U.reply_body = U.reply_tool = nullptr;
-            set_mood(Mood::Idle);
             U.react_failed = failed;
             U.react_len = int(t.size());
             U.react_mood = int(mood);
             U.last = t;
-            U.status = failed ? "Something went wrong" : "Ready";
-            set_pill(nullptr, false);
+            if (!talking)
+            {
+                set_mood(Mood::Idle);
+                U.status = failed ? "Something went wrong" : "Ready";
+                set_pill(nullptr, false);
+            }
         });
     };
     if (!agent_send(text, photos, spoken, ev)) {
@@ -713,9 +749,11 @@ void start_listening()
     if (U.listening || U.recognizing) {
         return;
     }
-    if (agent_busy()) {
+    // While Swifty answers, the mic stops it and listens at once: a tap only
+    // stops, held words are added to the question (swifty_agent.cpp keeps it).
+    const bool interrupting = agent_busy();
+    if (interrupting) {
         agent_stop();
-        return;
     }
     if (!config().asr_ready()) {
         add_note("Speech isn't set up yet. Add a speech server in Settings, Web settings.");
@@ -743,6 +781,7 @@ void start_listening()
         return;
     }
     U.listening = true;
+    U.adding = interrupting;
     U.status = "Listening";
     set_mood(Mood::Listen);
     U.draft = add_user("\xE2\x80\xA6", U.attached);
@@ -772,6 +811,12 @@ void stop_listening()
                     lv_obj_delete(lv_obj_get_parent(lv_obj_get_parent(draft)));
                 }
                 update_empty();
+                if (U.adding) {  // a tap on Stop: stopped, nothing to add
+                    U.adding = false;
+                    set_mood(Mood::Idle);
+                    set_pill(nullptr, false);
+                    return;
+                }
                 add_note(error.empty() ? "I didn't catch that." : error);
                 set_mood(Mood::Idle);
                 U.react_failed = true, U.react_len = 0, U.react_mood = int(Shot::Sorry);
@@ -1087,6 +1132,13 @@ void build(lv_obj_t *s)
         }
         if (U.reply_dirty && lv_tick_elaps(U.reply_drawn) > 140) {
             render_reply(false);
+        }
+        if (!U.queued.empty() && !agent_busy()) {  // the stopped answer has ended
+            std::string text;
+            text.swap(U.queued);
+            lv_obj_t *draft = U.queued_draft;
+            U.queued_draft = nullptr;
+            send(text, U.queued_spoken, draft && lv_obj_is_valid(draft) ? draft : nullptr);
         }
         // While Swifty is open, keep a speech connection ready for the next press
         // (asr_warm alone lapses 3 minutes after Swifty opened).
