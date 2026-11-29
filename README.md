@@ -193,6 +193,11 @@ it may change the network or the profiles.
 - **Guest** is what the board shows when nobody is signed in: by default Home
   and Swifty read-only, Tools, the Calculator and Games. The board goes back to
   it after five minutes unused (two in full mode).
+- **The lock screen** comes up when the board locks and at start: "Who's
+  using it?". Waking the board (a touch, the AI key) looks for a known face
+  for a few seconds and signs that person straight in, back in the app they
+  were using. Not recognised: tap your profile for its PIN pad, or Guest to
+  carry on as a guest. The camera runs only while it looks.
 - **Set them up** in Settings, Profiles (the badge in the status bar switches
   or locks), or in Web settings. Until a profile exists, the board works as it
   always has. A forgotten PIN is reset over USB from the computer

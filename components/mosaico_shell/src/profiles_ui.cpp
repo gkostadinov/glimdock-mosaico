@@ -39,7 +39,7 @@ const Accent &accent_of(const profile_t &p)
     return *PALETTE[p.color % PROFILE_COLORS];
 }
 
-enum class Page : uint8_t { None, Pick, Face, Pin, Intro, List, Edit, Rename, Enroll };
+enum class Page : uint8_t { None, Pick, Face, Pin, Intro, List, Edit, Rename, Enroll, Lock };
 enum class PinFor : uint8_t { SignIn, Set, Setup };
 
 struct {
@@ -68,6 +68,11 @@ struct {
     lv_obj_t *note = nullptr;
     lv_timer_t *note_timer = nullptr;
     std::vector<lv_obj_t *> badges;
+    // The lock screen: its circle (the camera's picture while it looks), words and wake check.
+    lv_obj_t *lock_preview = nullptr, *lock_title = nullptr, *lock_hint = nullptr;
+    lv_timer_t *lock_timer = nullptr;
+    int lock_x = 0, lock_y = 0, lock_size = 0;
+    bool lock_was_resting = false;
 } U;
 
 void wipe(char *s, size_t n)
@@ -234,6 +239,10 @@ void stop_timer()
         lv_timer_delete(U.timer);
         U.timer = nullptr;
     }
+    if (U.lock_timer) {
+        lv_timer_delete(U.lock_timer);
+        U.lock_timer = nullptr;
+    }
 }
 
 // A fresh page on the root: the old one, its timers and a face scan go.
@@ -246,6 +255,7 @@ lv_obj_t *frame(Page page)
     }
     U.page = box(U.root, 0, 0, PANEL, PANEL);
     U.scroller = U.dots = U.status = U.area = nullptr;
+    U.lock_preview = U.lock_title = U.lock_hint = nullptr;
     U.shown = page;
     ++U.generation;
     return U.page;
@@ -326,17 +336,11 @@ void close_note()
 // ---- the lock screen ------------------------------------------------------------------------
 void choose(uint8_t id);
 
-void pick_cb(lv_event_t *e)
+// Who signs in first, Guest last.
+std::vector<profile_t> people()
 {
-    choose(uint8_t(data_of(e)));
-}
-
-void pick_page()
-{
-    lv_obj_t *pg = frame(Page::Pick);
     profile_t all[SLOTS];
     const int count = profiles_list(all, SLOTS);
-    // Those who sign in first, Guest last.
     std::vector<profile_t> list;
     for (int i = 0; i < count; ++i)
         if (all[i].id != PROFILE_GUEST) {
@@ -346,6 +350,41 @@ void pick_page()
         if (all[i].id == PROFILE_GUEST) {
             list.push_back(all[i]);
         }
+    return list;
+}
+
+// A profile to tap: its avatar (ringed when current) with its sign-in's mark,
+// and its name under it, in a pitch-wide cell at (x, y).
+void profile_cell(lv_obj_t *pg, const profile_t &p, int x, int y, int pitch, int size, bool current, lv_event_cb_t cb)
+{
+    lv_obj_t *cell = box(pg, x, y, pitch, size + 30);
+    avatar(cell, (pitch - size) / 2, 0, size, p, current);
+    if (const char *g = signin_glyph(p)) {
+        const int b = std::max(22, size / 3);
+        lv_obj_t *badge = box(cell, (pitch + size) / 2 - b + 2, size - b + 2, b, b, LV_RADIUS_CIRCLE);
+        lv_obj_set_style_bg_color(badge, lv_color_hex(p.elevated ? AMBER.glow : FIELD), 0);
+        lv_obj_set_style_bg_opa(badge, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(badge, 2, 0);
+        lv_obj_set_style_border_color(badge, lv_color_black(), 0);
+        const int gs = b * 3 / 5;
+        lv_obj_t *mark = icon(badge, g, 0, 0, gs, p.elevated ? 0x2A1A05 : TEXT, 2.0f);
+        lv_obj_align(mark, LV_ALIGN_CENTER, 0, 0);  // inside the ring, not shifted by it
+    }
+    lv_obj_t *name = label(cell, p.name, 0, size + 6, pitch, current ? TEXT : TEXT2, 15, true, LV_TEXT_ALIGN_CENTER);
+    lv_label_set_long_mode(name, LV_LABEL_LONG_MODE_DOTS);
+    press_fx(cell);
+    on(cell, cb, as_data(p.id));
+}
+
+void pick_cb(lv_event_t *e)
+{
+    choose(uint8_t(data_of(e)));
+}
+
+void pick_page()
+{
+    lv_obj_t *pg = frame(Page::Pick);
+    const std::vector<profile_t> list = people();
     const int n = int(list.size());
     // One row up to four, two rows up to eight, three rows of three for nine:
     // each row as wide as the circle allows there.
@@ -367,24 +406,7 @@ void pick_page()
         const int x0 = PANEL / 2 - (in_row * pitch) / 2;
         for (int c = 0; c < in_row && index < n; ++c, ++index) {
             const profile_t &p = list[size_t(index)];
-            lv_obj_t *cell = box(pg, x0 + c * pitch, y, pitch, cell_h);
-            const bool current = p.id == profiles_current();
-            avatar(cell, (pitch - size) / 2, 0, size, p, current);
-            if (const char *g = signin_glyph(p)) {
-                const int b = std::max(22, size / 3);
-                lv_obj_t *badge = box(cell, (pitch + size) / 2 - b + 2, size - b + 2, b, b, LV_RADIUS_CIRCLE);
-                lv_obj_set_style_bg_color(badge, lv_color_hex(p.elevated ? AMBER.glow : FIELD), 0);
-                lv_obj_set_style_bg_opa(badge, LV_OPA_COVER, 0);
-                lv_obj_set_style_border_width(badge, 2, 0);
-                lv_obj_set_style_border_color(badge, lv_color_black(), 0);
-                const int gs = b * 3 / 5;
-                lv_obj_t *mark = icon(badge, g, 0, 0, gs, p.elevated ? 0x2A1A05 : TEXT, 2.0f);
-                lv_obj_align(mark, LV_ALIGN_CENTER, 0, 0);  // inside the ring, not shifted by it
-            }
-            lv_obj_t *name = label(cell, p.name, 0, size + 6, pitch, current ? TEXT : TEXT2, 15, true, LV_TEXT_ALIGN_CENTER);
-            lv_label_set_long_mode(name, LV_LABEL_LONG_MODE_DOTS);
-            press_fx(cell);
-            on(cell, pick_cb, as_data(p.id));
+            profile_cell(pg, p, x0 + c * pitch, y, pitch, size, p.id == profiles_current(), pick_cb);
         }
     }
     // Lock (when someone is signed in) and Cancel, side by side at the foot.
@@ -397,7 +419,7 @@ void pick_page()
         lv_obj_t *lock = fill_button(pg, PANEL / 2 - bw - 6, by, bw, 46, "Lock", VIOLET, 17);
         on(lock, [](lv_event_t *) {
             profiles_lock();
-            close_later();
+            go(Page::Lock);  // who's next: a face, or a profile's PIN
         });
     }
     lv_obj_t *cancel = field_button(pg, can_lock ? PANEL / 2 + 6 : (PANEL - bw) / 2, by, bw, 46, "Cancel", 17, TEXT2);
@@ -932,6 +954,208 @@ void choose(uint8_t id)
     } else {
         U.pin_for = PinFor::SignIn;
         go(Page::Pin);
+    }
+}
+
+// ---- the lock screen ------------------------------------------------------------------------
+// After a lock (the wait, the Lock button) and at start: who is at the board.
+// Waking it (a touch, the AI key, the clock going away) looks for a known face
+// for a few seconds and signs that profile straight in; otherwise a tap on a
+// profile goes to its PIN pad (its face page when it has no PIN), and Guest is
+// a tap. The camera runs only while it looks; the circle shows its picture.
+constexpr uint32_t LOCK_LOOK_MS = 8000;
+
+bool resting()
+{
+    return U.hooks.resting && U.hooks.resting();
+}
+
+bool faces_enrolled()
+{
+    for (const profile_t &p : people())
+        if (p.id != PROFILE_GUEST && profiles_face_enrolled(p.id)) {
+            return true;
+        }
+    return false;
+}
+
+void lock_words(const char *title, const char *hint, uint32_t color = TEXT3)
+{
+    if (U.lock_title) {
+        set_text(U.lock_title, title);
+    }
+    if (U.lock_hint) {
+        set_text(U.lock_hint, hint);
+        set_text_color(U.lock_hint, lv_color_hex(color));
+    }
+}
+
+const char *lock_idle_hint()
+{
+    return face_id_available() && faces_enrolled() ? "Tap the circle to look again, or your profile" : "Tap your profile";
+}
+
+// The camera off: the circle shows its outline again.
+void lock_look_end()
+{
+    stop_face();
+    if (U.lock_preview) {
+        lv_obj_delete(U.lock_preview);
+        U.lock_preview = nullptr;
+    }
+}
+
+void lock_face_done(face_id_match_t match, void *user)
+{
+    if (reinterpret_cast<uintptr_t>(user) != U.generation || U.shown != Page::Lock) {
+        return;  // the page moved on meanwhile
+    }
+    U.face_running = false;
+    lock_look_end();
+    if (match.result == FACE_ID_OK && match.profile < SLOTS && match.profile != PROFILE_GUEST) {
+        const uint8_t id = match.profile;
+        profiles_face_matched(id);
+        const profile_result_t r = profiles_sign_in(id);
+        if (r == PROFILE_OK) {
+            signed_in(id);
+            return;
+        }
+        if (r == PROFILE_ERR_NEED_PIN) {  // a PIN profile: the face only picks it
+            U.target = id;
+            U.back_to = Page::Lock;
+            U.pin_for = PinFor::SignIn;
+            U.message = "";
+            go(Page::Pin);
+            return;
+        }
+        lock_words("Who's using it?", profiles_result_text(r), WARN);
+        return;
+    }
+    switch (match.result) {
+    case FACE_ID_CANCELLED:
+        break;
+    case FACE_ID_OK:
+    case FACE_ID_NO_MATCH:
+        lock_words("Not recognised", "Tap your profile for its PIN", WARN);
+        break;
+    case FACE_ID_MANY_FACES:
+        lock_words("One face at a time", lock_idle_hint(), WARN);
+        break;
+    default:
+        lock_words("Who's using it?", lock_idle_hint());
+        break;
+    }
+}
+
+// Looks for a known face for LOCK_LOOK_MS (not while the board rests, and
+// only when a face is enrolled).
+void lock_look()
+{
+    if (U.shown != Page::Lock || U.face_running || resting() || !face_id_available() || !faces_enrolled()) {
+        return;
+    }
+    if (!U.lock_preview) {
+        U.lock_preview = face_id_preview_create(U.page, U.lock_x, U.lock_y, U.lock_size);
+    }
+    U.face_running = face_id_identify_start(LOCK_LOOK_MS, lock_face_done, reinterpret_cast<void *>(uintptr_t(U.generation)));
+    if (!U.face_running) {
+        lock_look_end();
+        lock_words("Who's using it?", "Tap your profile");
+        return;
+    }
+    lock_words("Looking for you\xE2\x80\xA6", "Look at the camera, or tap your profile", TEXT2);
+}
+
+// Woken (the board rested, now it does not): look. Resting: the camera off.
+void lock_tick(lv_timer_t *)
+{
+    if (U.shown != Page::Lock) {
+        return;
+    }
+    const bool rest = resting();
+    if (rest && U.face_running) {
+        lock_look_end();
+        lock_words("Who's using it?", lock_idle_hint());
+    }
+    if (!rest && U.lock_was_resting) {
+        lock_look();
+    }
+    U.lock_was_resting = rest;
+}
+
+// A profile tapped: its PIN pad when it has a PIN (the face was looked for
+// already), else as from the switcher (Guest and no sign-in: in at once; a
+// face without a PIN: its face page).
+void lock_pick_cb(lv_event_t *e)
+{
+    const uint8_t id = uint8_t(data_of(e));
+    profile_t p{};
+    if (!profiles_get(id, &p)) {
+        return;
+    }
+    lock_look_end();
+    if (id == profiles_current() || id == PROFILE_GUEST || !p.has_pin) {
+        choose(id);
+        U.back_to = Page::Lock;
+        return;
+    }
+    U.target = id;
+    U.back_to = Page::Lock;
+    U.face_fails = 0;
+    U.pin_for = PinFor::SignIn;
+    U.message = "";
+    go(Page::Pin);
+}
+
+void lock_page(bool look)
+{
+    lv_obj_t *pg = frame(Page::Lock);
+    const std::vector<profile_t> list = people();
+    const int n = int(list.size());
+    // The circle on top, the words, then the profiles: one row up to four, two
+    // up to eight, three of three for nine; the circle smaller for more rows.
+    const int rows = n <= 4 ? 1 : n <= 8 ? 2 : 3;
+    const int circle = rows == 1 ? 132 : rows == 2 ? 104 : 84;
+    const int size = rows == 1 ? 72 : rows == 2 ? 60 : 52, cell_h = size + 30, pitch = rows == 3 ? 100 : size + 34;
+    U.lock_size = circle;
+    U.lock_x = (PANEL - circle) / 2;
+    U.lock_y = rows == 1 ? 56 : rows == 2 ? 36 : 24;
+    lv_obj_t *face = box(pg, U.lock_x, U.lock_y, circle, circle, LV_RADIUS_CIRCLE);
+    lv_obj_set_style_bg_color(face, lv_color_hex(CARD), 0);
+    lv_obj_set_style_bg_opa(face, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(face, 2, 0);
+    lv_obj_set_style_border_color(face, lv_color_hex(EDGE), 0);
+    lv_obj_t *person = icon(face, "person", 0, 0, circle / 2, TEXT3, std::max(2.0f, circle / 48.0f));
+    lv_obj_align(person, LV_ALIGN_CENTER, 0, 0);
+    press_fx(face);
+    on(face, [](lv_event_t *) {
+        lock_look();  // a tap on the circle looks again
+    });
+    const int words = U.lock_y + circle + 18;
+    U.lock_title = centered(pg, "Who's using it?", words, TEXT, 22, true);
+    U.lock_hint = centered(pg, "", words + 32, TEXT3, 15, false, 360);
+    const int top = words + 66;
+    int index = 0;
+    for (int r = 0; r < rows; ++r) {
+        const int in_row = rows == 1 ? n : rows == 2 ? (r == 0 ? (n + 1) / 2 : n / 2) : 3;
+        const int y = top + r * (cell_h + 6);
+        const int x0 = PANEL / 2 - (in_row * pitch) / 2;
+        for (int c = 0; c < in_row && index < n; ++c, ++index) {
+            const profile_t &p = list[size_t(index)];
+            profile_cell(pg, p, x0 + c * pitch, y, pitch, size, false, lock_pick_cb);
+        }
+    }
+    on(pg, [](lv_event_t *) {
+        lock_look();  // a tap anywhere but a profile looks too
+    });
+    stagger(pg, 0, 14);
+    U.lock_was_resting = resting();
+    U.lock_timer = lv_timer_create(lock_tick, 300, nullptr);
+    lock_words("Who's using it?", !face_id_available() || !faces_enrolled() ? "Tap your profile"
+               : look ? "Look at the camera, or tap your profile"
+               : "Tap to sign in with your face, or your profile");
+    if (look) {
+        lock_look();
     }
 }
 
@@ -1575,6 +1799,7 @@ void show(Page page)
     case Page::Edit: edit_page(); break;
     case Page::Rename: rename_page(); break;
     case Page::Enroll: enroll_page(); break;
+    case Page::Lock: lock_page(true); break;
     case Page::None: break;
     }
 }
@@ -1652,6 +1877,43 @@ void profiles_ui_switcher()
     show(Page::Pick);
 }
 
+void profiles_ui_lock_screen(bool look)
+{
+    if (!profiles_configured()) {
+        return;
+    }
+    ensure_root();
+    lock_page(look);
+    if (U.hooks.clock_up && U.hooks.clock_up()) {
+        lv_obj_add_flag(U.root, LV_OBJ_FLAG_HIDDEN);  // under the always-on clock until it goes
+    }
+}
+
+void profiles_ui_resting(bool clock)
+{
+    if (!U.root) {
+        return;
+    }
+    if (clock) {
+        if (U.shown == Page::Lock) {
+            lock_look_end();
+            lock_words("Who's using it?", lock_idle_hint());
+        }
+        lv_obj_add_flag(U.root, LV_OBJ_FLAG_HIDDEN);  // the top layer would cover the clock
+    } else {
+        lv_obj_remove_flag(U.root, LV_OBJ_FLAG_HIDDEN);  // the lock screen looks on its next tick
+    }
+}
+
+bool profiles_ui_leave_lock()
+{
+    if (!U.root || U.shown != Page::Lock) {
+        return false;
+    }
+    profiles_ui_close();
+    return true;
+}
+
 void profiles_ui_sign_in(uint8_t id)
 {
     ensure_root();
@@ -1675,6 +1937,7 @@ void profiles_ui_close()
         lv_obj_delete(U.root);
     }
     U.root = U.page = U.scroller = U.dots = U.status = U.area = nullptr;
+    U.lock_preview = U.lock_title = U.lock_hint = nullptr;
     U.shown = U.go = Page::None;
     U.busy = false;
     ++U.generation;

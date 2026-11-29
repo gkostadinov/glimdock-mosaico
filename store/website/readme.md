@@ -51,7 +51,9 @@ wall companion for your homelab and home.
 - **Profiles**: who uses the board. Each person gets their own apps, home
   screen, Swifty permissions and Swifty Home pairing; Guest is for everyone
   else. Sign in with a glance at the camera (recognised on the board, never
-  sent anywhere) or a PIN; full mode unlocks the risky things.
+  sent anywhere) or a PIN; full mode unlocks the risky things. When the board
+  locks, waking it looks for your face and signs you straight back in, where
+  you left off; otherwise tap your profile for its PIN.
 - **Games**: nine retro 3D games. **Ember Crypt**, a lantern-lit crawl through
   crypts; **Starbore**, a neon tunnel flyer; **Skyglide**, a glider over hills
   and lakes at golden hour; **Jellystorm**, a wave shooter; **Lunar Flip**,

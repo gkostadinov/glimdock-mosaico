@@ -25,6 +25,10 @@ struct ProfilesUiHooks {
     // on it (both get arg). Unset: both run at once, here.
     void (*background)(void (*work)(void *), void (*done)(void *), void *arg) = nullptr;
     void (*haptic)(bool strong) = nullptr;
+    // The board rests (dimmed, or the always-on clock): the lock screen does
+    // not look for a face. The clock is up: the pages hide under it.
+    bool (*resting)() = nullptr;
+    bool (*clock_up)() = nullptr;
 };
 
 void profiles_ui_init(const ProfilesUiHooks &hooks);
@@ -32,6 +36,17 @@ void profiles_ui_init(const ProfilesUiHooks &hooks);
 void profiles_ui_switcher();
 // Straight to signing into one profile (its face, then its PIN).
 void profiles_ui_sign_in(uint8_t id);
+// The lock screen, after a lock and at start: on waking it looks for a known
+// face for a few seconds and signs that profile in; else a tap on a profile
+// goes to its PIN pad, and Guest is a tap. look: look at once (else on the
+// next wake or a tap on its circle). Nothing while profiles are off.
+void profiles_ui_lock_screen(bool look);
+// The always-on clock came up (true; the pages hide under it, the camera
+// stops) or went (false).
+void profiles_ui_resting(bool clock);
+// Closes the lock screen if it is up (the AI key held there: talk as whoever
+// is signed in). True when it was.
+bool profiles_ui_leave_lock();
 // Settings > Profiles: set up, the list, the editor.
 void profiles_ui_settings();
 void profiles_ui_close();

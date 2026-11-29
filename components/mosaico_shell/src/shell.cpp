@@ -647,6 +647,7 @@ void swifty_listen_async(void *on)
         return;
     }
     if (on) {
+        profiles_ui_leave_lock();  // held on the lock screen: talk as whoever is signed in (Guest)
         const int64_t t0 = esp_timer_get_time();
         if (shell.current != ShellApp::Swifty) {
             shell_show(ShellApp::Swifty);
@@ -1609,9 +1610,27 @@ static void load_layout(uint8_t id, char *out, size_t size)
 static void apply_profile()
 {
     static uint8_t applied = 0xFD;  // nobody yet
-    const uint8_t now = profiles_current();
+    // A lock keeps the app its profile was in: the same profile back reopens it
+    // (the default one may have had it closed).
+    static uint8_t locked_by = 0xFD;
+    static ShellApp locked_app = ShellApp::Launcher;
+    const uint8_t now = profiles_current(), before = applied;
     const bool someone_else = now != applied;
     applied = now;
+    ShellApp resume = ShellApp::Launcher;
+    if (someone_else && profiles_configured()) {
+        profiles_settings_t s{};
+        profiles_get_settings(&s);
+        if (now == s.default_id && before != s.default_id && before != 0xFD) {
+            locked_by = before;
+            locked_app = shell.current;
+        } else if (now == locked_by) {
+            resume = locked_app;
+            locked_by = 0xFD;
+        } else if (now != s.default_id) {
+            locked_by = 0xFD;  // someone else: the last one's app is theirs
+        }
+    }
     {
         // Home: the profile's own Swifty Home pairing (Guest and no profiles: the board's).
         profile_t who{};
@@ -1653,6 +1672,11 @@ static void apply_profile()
     if (shell.current != ShellApp::Launcher && profiles_app_access(shell.current) == PROFILE_ACCESS_HIDDEN) {
         shell_show(ShellApp::Launcher);
     }
+    if (resume != ShellApp::Launcher && shell.current == ShellApp::Launcher &&
+            profiles_app_access(resume) != PROFILE_ACCESS_HIDDEN) {
+        ESP_LOGI(TAG, "signed in again: back to %s", shell_app_name(resume));
+        shell_show(resume);
+    }
     refresh_launcher(nullptr);
 }
 
@@ -1690,6 +1714,7 @@ bool busy()
 // Gallery its photo (they draw nothing while the clock is up anyway).
 void pause(bool paused)
 {
+    profiles_ui_resting(paused);  // the profiles' pages are on the top layer, over the clock
     switch (shell.current) {
     case ShellApp::Launcher:
         if (!paused) {

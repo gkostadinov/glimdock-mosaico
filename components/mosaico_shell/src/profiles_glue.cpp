@@ -17,6 +17,7 @@
 #include <memory>
 
 #include "ArduinoJson.h"
+#include "always_on.h"
 #include "bsp/esp_mosaico.h"
 #include "esp_iris.h"
 #include "esp_log.h"
@@ -296,6 +297,9 @@ std::string apply(const char *json, size_t length, profile_editor_t by, bool rec
     } else if (op == "lock") {
         r = locked([&] {
             profiles_lock();
+            lv_async_call([](void *) {
+                profiles_ui_lock_screen(true);
+            }, nullptr);
             return PROFILE_OK;
         });
     } else if (op == "switch") {
@@ -635,14 +639,34 @@ void profiles_glue_start(void (*apply_fn)())
     hooks.apps = apps;
     hooks.app_count = n;
     hooks.background = ui_background;
+    hooks.resting = always_on_resting;
+    hooks.clock_up = always_on_showing;
     profiles_ui_init(hooks);
     profiles_on_change(changed, nullptr);
-    // The auto-lock: unused for the profile's time, back to the default one.
+    // The auto-lock: unused for the profile's time, back to the default one,
+    // and the lock screen, which looks for a face when the board wakes.
     lv_timer_create([](lv_timer_t *) {
         if (profiles_idle(lv_display_get_inactive_time(nullptr))) {
             ESP_LOGI(TAG, "locked after the board went unused");
+            profiles_ui_lock_screen(true);
         }
     }, 1000, nullptr);
+    // At start too, when someone besides the default profile can sign in. It
+    // looks on the first wake or a tap on its circle, not while the board
+    // is still connecting.
+    if (profiles_configured()) {
+        profiles_settings_t s{};
+        profiles_get_settings(&s);
+        profile_t all[SLOTS];
+        const int n = profiles_list(all, SLOTS);
+        bool others = false;
+        for (int i = 0; i < n; ++i) {
+            others |= all[i].id != s.default_id && all[i].id != PROFILE_GUEST;
+        }
+        if (others && profiles_current() == s.default_id) {
+            profiles_ui_lock_screen(false);
+        }
+    }
     iris_ext_register(60, profiles_rpc, nullptr);
     iris_ext_register(61, recovery_rpc, nullptr);
     ESP_LOGI(TAG, "%s; signed in: %u", profiles_configured() ? "profiles on" : "profiles off (one owner, as before)",
