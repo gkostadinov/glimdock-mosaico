@@ -7,7 +7,9 @@
 // road and every knock damage the car (a checkpoint mends a little); a wreck,
 // or the clock running out, ends the run. A shake (or a tap) is a short
 // boost. Everything is drawn with the shared engine: the road's quads, the
-// pines, rocks, logs, arches and cars as meshes, the dust as particles.
+// pines, rocks, logs, arches and cars as meshes; the dust, smoke, spray and
+// grit as the engine's effects (games_fx.h: solid clouds that billow and
+// drift, chunks that fly), lit by the setting sun.
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -16,6 +18,7 @@
 #include <vector>
 
 #include "games_3d.h"
+#include "games_fx.h"
 
 namespace games {
 namespace {
@@ -186,7 +189,7 @@ public:
         for (int i = 0; i < 5; ++i) {
             rivals_.push_back({18.0f + float(i) * 40, rng_.range(-0.5f, 0.5f), rng_.range(20, 27), 1 + i % 3});
         }
-        dust_.clear();
+        fx_.clear();
     }
 
     void step(float dt, const Input &input) override
@@ -243,20 +246,24 @@ public:
         }
         const int whole = int(points_);
         score_ += whole, points_ -= float(whole);
-        if (off && v_ > 6) {
-            Segment p = seg_at(s_);
-            const V3 at = car_world(p) + V3{0, 0.3f, 0};
-            dust_.burst(at, 2, 1.5f, hex(0xC8A070), 0.8f, 0.5f, fx_rng_, {0, 1.2f, 0});
-        } else if (v_ > 20 && fabsf(slip_) > 0.2f) {
-            const V3 at = car_world(seg_at(s_)) + V3{0, 0.2f, 0};
-            dust_.burst(at, 1, 1, hex(0xB08860), 0.6f, 0.4f, fx_rng_, {0, 1, 0});
+        ground_.y = car_world(seg_at(s_)).y;
+        if (off && v_ > 6) {  // off the road: a plume of dust, and grit
+            const V3 at = car_world(seg_at(s_)) + V3{0, 0.3f, 0};
+            for (int k = 0; k < 2; ++k) {
+                cloud(FX_DUST, at, 1.2f, fx_rng_.range(0.26f, 0.4f), fx_rng_.range(1.1f, 1.7f), 0xC8A070, 0.5f);
+            }
+            if (fx_rng_.f() < 0.5f) {
+                cloud(FX_GRIT, at, 3.f, fx_rng_.range(0.02f, 0.04f), 1.f, 0x9A7A56, 0);
+            }
+        } else if (v_ > 20 && fabsf(slip_) > 0.2f) {  // sliding on the gravel
+            cloud(FX_DUST, car_world(seg_at(s_)) + V3{0, 0.2f, 0}, 0.8f, fx_rng_.range(0.18f, 0.28f), fx_rng_.range(0.7f, 1.0f), 0xB08860, 0.35f);
         }
         smoke_ -= dt;
         if (damage_ > 0.5f && smoke_ <= 0) {  // a damaged car smokes
-            dust_.burst(car_world(seg_at(s_)) + V3{0, 0.9f, 0}, 1, 0.6f, hex(0x5A5450), 1.2f, 0.7f, fx_rng_, {0, 2.2f, 0});
+            cloud(FX_SMOKE, car_world(seg_at(s_)) + V3{0, 0.9f, 0}, 0.4f, 0.22f, 1.3f, 0x5A5450, 0.45f);
             smoke_ = 0.25f - 0.15f * damage_;
         }
-        dust_.step(dt, {0, 0.6f, 0});
+        fx_.step(dt, {0.4f, 0, 0.2f}, ground_);
         // rivals: driven, passed, bumped
         for (Rival &r : rivals_) {
             const float before = r.s - s_;
@@ -406,7 +413,11 @@ private:
                         v_ *= 0.9f;
                     }
                     slide_ = 0.9f;
-                    dust_.burst(car_world(seg_at(s_)) + V3{0, 0.2f, 0}, 6, 3, hex(0x9AB4D0), 0.5f, 0.5f, fx_rng_, {0, 2, 0});
+                    const V3 at = car_world(seg_at(s_)) + V3{0, 0.2f, 0};  // a splash: drops and spray
+                    for (int k = 0; k < 10; ++k) {
+                        cloud(FX_DROP, at, 3.f, fx_rng_.range(0.025f, 0.045f), 1.f, 0xDCEAF4, 0);
+                    }
+                    cloud(FX_MIST, at, 0.8f, 0.35f, 0.6f, 0xEEF4F8, 0.8f);
                 }
                 continue;
             }
@@ -427,8 +438,13 @@ private:
                 vd_ += d_ > g.hpos ? 1.8f : -1.8f;
                 v_ *= g.hazard == ROCK ? 0.35f : 0.4f;
                 bump_ = 1;
-                dust_.burst(car_world(seg_at(s_)) + V3{0, 0.5f, 0}, 10, 4, hex(g.hazard == ROCK ? 0x9A9088 : 0xB08050), 0.7f, 0.5f, fx_rng_,
-                {0, 1.5f, 0});
+                const V3 at = car_world(seg_at(s_)) + V3{0, 0.5f, 0};  // a knock: chips flying, a puff of dust
+                for (int k = 0; k < 10; ++k) {
+                    cloud(FX_GRIT, at, 4.f, fx_rng_.range(0.03f, 0.06f), 1.f, g.hazard == ROCK ? 0x9A9088 : 0xB08050, 0);
+                }
+                for (int k = 0; k < 3; ++k) {
+                    cloud(FX_DUST, at, 1.5f, fx_rng_.range(0.3f, 0.45f), 1.2f, 0xB89870, 0.5f);
+                }
             } else if (gap < 0.3f && !demo_) {
                 const int points = 100 * stage_;
                 score_ += points;
@@ -591,7 +607,33 @@ private:
     bool clean_ = true;  // no damage since the last checkpoint
     char callout_[64] = "", ending_[48] = "";
     std::vector<Rival> rivals_;
-    Particles dust_;
+    // effects: a flat ground at the car's road (they live near it), a low sun ahead
+    struct RoadGround : FxWorld {
+        float y = 0;
+        float ground(float, float) const override
+        {
+            return y;
+        }
+    } ground_;
+    Fx fx_;
+    Light light_ = sunset();
+    int fx_order_[Fx::MAX] = {};
+    static Light sunset()
+    {
+        Light l;
+        l.sun = norm(V3{0.78f, 0.22f, 0.62f});
+        l.sun_col = C3{255, 176, 112}, l.amb_col = C3{184, 160, 200};
+        l.sun_k = 0.8f, l.amb_k = 0.62f;
+        l.haze = HAZE, l.fog0 = 20, l.fog1 = 90;
+        return l;
+    }
+    // An effect thrown from at: up and out at speed, its size, life, colour and growth.
+    void cloud(FxKind kind, V3 at, float speed, float size, float life, uint32_t colour, float grow)
+    {
+        const V3 v{fx_rng_.range(-speed, speed), fx_rng_.range(0.4f, 1.2f) * speed, fx_rng_.range(-speed, speed)};
+        fx_.emit(kind, at + V3{fx_rng_.range(-0.3f, 0.3f), 0, fx_rng_.range(-0.3f, 0.3f)}, v, size, life,
+                 mixhex(colour, fx_rng_.f() < 0.5f ? 0x000000 : 0xFFFFFF, fx_rng_.f() * 0.06f), 1, grow);
+    }
     Camera cam_;
     Profile prof_{{"sky", "road", "scenery", "cars"}};
 };
@@ -719,7 +761,25 @@ void Rally::render(uint16_t *fb)
         }
     }
     prof_.mark(1);
-    dust_.draw(fb, cam_);
+    {  // the effects, far first; clouds between the camera and the car thin over it
+        FxView view;
+        view.light = light_screen(cam_, light_.sun);
+        const V3 cc = cam_.to_cam(car + V3{0, 0.5f, 0});
+        if (cc.z > 0.5f) {
+            const P2 s = cam_.project(cc);
+            view.avoid_x = s.x, view.avoid_y = s.y, view.avoid_r = 1.6f * cam_.focal / cc.z, view.avoid_depth = cc.z;
+        }
+        const int n = fx_.count();
+        for (int i = 0; i < n; ++i) {
+            fx_order_[i] = i;
+        }
+        std::sort(fx_order_, fx_order_ + n, [&](int a, int b) {
+            return cam_.to_cam(fx_.bit(a).p).z > cam_.to_cam(fx_.bit(b).p).z;
+        });
+        for (int i = 0; i < n; ++i) {
+            fx_.draw(fb, cam_, light_, fx_order_[i], view);
+        }
+    }
     prof_.mark(2);
     // the car, sliding a little
     Pose pose;
