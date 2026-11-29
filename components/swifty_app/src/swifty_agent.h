@@ -63,6 +63,11 @@ bool agent_chats_kept();
 void agent_chats_list(std::function<void(const std::vector<ChatInfo> &)> done);
 void agent_chat_open(const std::string &id);
 void agent_chat_delete(const std::string &id);
+// The chat under way: its id (given when it starts, so a follow can belong to
+// it), and whether it went quiet long enough (3 minutes) that opening Swifty
+// starts a new one.
+std::string agent_current_chat();
+bool agent_chat_stale();
 // What the chat shows of the conversation: the person's words and Swifty's replies.
 struct Said {
     bool mine;

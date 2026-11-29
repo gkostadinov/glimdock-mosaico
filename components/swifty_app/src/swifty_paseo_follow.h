@@ -4,8 +4,9 @@
 // agent's state and newest steps every few seconds and shows them on a card
 // in the chat (swifty_ui.cpp). When the agent's turn ends (finished, failed,
 // or waiting for the person), Swifty is handed its latest activity and tells
-// the person the result. One agent is followed at a time, for at most half an
-// hour. The follow belongs to the profile that asked: it goes on while the
+// the person the result, in the chat where it was asked (a new chat or
+// another one shows none of it; the result waits for that chat). One agent is
+// followed at a time, for at most half an hour. The follow belongs to the profile that asked: it goes on while the
 // board is locked or someone else is signed in, showing them nothing, and its
 // result waits for that profile to sign in again (swifty_ui.cpp). It stops if
 // that profile is deleted or may no longer use Paseo.
@@ -27,6 +28,7 @@ struct PaseoProgress {
     bool working = false;            // its turn is still under way
     unsigned run = 0;                // which follow this is: a new one replaces the card
     uint8_t owner = 0;               // the profile that asked (profiles.h): only it sees any of this
+    std::string chat;                // the chat it was asked in (agent_current_chat): only there it shows
 };
 
 struct PaseoFollowEvents {

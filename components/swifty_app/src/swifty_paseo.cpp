@@ -28,6 +28,7 @@
 #include "iris_ext.h"
 #include "freertos/task.h"
 #include "profiles.h"
+#include "swifty_agent.h"
 #include "swifty_app.h"
 #include "swifty_config.h"
 #include "swifty_paseo_follow.h"
@@ -260,7 +261,7 @@ constexpr int FAILURES = 4;       // Paseo unreachable this many times in a row:
 constexpr size_t STEPS = 3, STEP_BYTES = 80, REPORT_BYTES = 3500;  // a short card
 std::mutex lock;  // events, id and name
 PaseoFollowEvents events;
-std::string id, name;
+std::string id, name, chat;
 uint8_t owner = PROFILE_GUEST;        // the profile that asked
 std::atomic<unsigned> generation{0};  // a new follow, or a stop, ends the one under way
 
@@ -305,7 +306,7 @@ void task(void *arg)
     PaseoProgress p;
     {
         std::lock_guard<std::mutex> g(lock);
-        agent_id = id, p.name = name, ev = events, p.owner = owner;
+        agent_id = id, p.name = name, ev = events, p.owner = owner, p.chat = chat;
     }
     p.run = gen;
     ESP_LOGI(TAG, "following an agent");
@@ -724,6 +725,7 @@ void paseo_follow(const std::string &agent_id, const std::string &name)
     {
         std::lock_guard<std::mutex> g(follow::lock);
         follow::id = agent_id, follow::name = name, follow::owner = profiles_current();
+        follow::chat = agent_current_chat();  // the tool runs in a turn of this chat
     }
     const unsigned gen = ++follow::generation;  // the one under way ends
     if (xTaskCreatePinnedToCoreWithCaps(follow::task, "swifty-follow", 16 * 1024, reinterpret_cast<void *>(uintptr_t(gen)),

@@ -67,7 +67,8 @@ constexpr uint8_t NOBODY = 0xFF;
 uint8_t owner = NOBODY;
 std::string owner_name;
 bool owner_known = false;  // set by agent_switch, or by the first load after the start
-std::string current_chat;  // the id of the chat under way (empty: a new one, named at its first save)
+std::string current_chat;  // the id of the chat under way (given when it starts; kept from its first save)
+time_t chat_active = 0;     // when its last turn ended (0: nothing said in it yet)
 // Its title by topic, once the model gave one after the first reply (until
 // then the list shows the person's first words).
 std::string chat_topic;
@@ -728,6 +729,7 @@ std::string run_tool(const Call &call, const AgentEvents &ev, Jpeg *photo)
 // the chats of profiles that are gone.
 constexpr const char *KEPT_DIR = "Chats";
 constexpr size_t MAX_CHATS = 40;
+constexpr time_t CHAT_FRESH_S = 3 * 60;  // a chat quiet longer is not carried on when Swifty opens
 struct Save {
     uint8_t profile = NOBODY;
     std::string name, chat, title, json;
@@ -804,8 +806,13 @@ std::string kept_json(const std::string &title, bool named, time_t updated)
     return out;
 }
 
-// After a turn: the chat under way goes to the keeper task to write (a new
-// chat gets its id now).
+// A new chat's id: its start time and a little randomness.
+std::string new_chat_id()
+{
+    return std::to_string((long long)time(nullptr)) + "-" + std::to_string(esp_random() % 1000);
+}
+
+// After a turn: the chat under way goes to the keeper task to write.
 void keep()
 {
     Save save;
@@ -816,7 +823,7 @@ void keep()
         }
         save.updated = time(nullptr);
         if (current_chat.empty()) {
-            current_chat = std::to_string((long long)save.updated) + "-" + std::to_string(esp_random() % 1000);
+            current_chat = new_chat_id();
         }
         save.profile = owner, save.name = owner_name, save.chat = current_chat;
         save.named = chat_named;
@@ -913,11 +920,14 @@ bool write_index(uint8_t id, const std::string &name, const Index &index)
 
 // A chat's messages from its file (false when it cannot be read, or is another profile's).
 bool read_chat(uint8_t id, const std::string &name, const std::string &chat, std::vector<Msg> &out,
-               std::string *topic = nullptr)
+               std::string *topic = nullptr, time_t *updated = nullptr)
 {
     JsonDocument d;
     if (!read_json(kept_folder(id) + "/" + chat + ".json", d) || name != (d["profile"] | "")) {
         return false;
+    }
+    if (updated) {
+        *updated = time_t(d["updated"] | 0LL);
     }
     if (topic) {
         *topic = (d["named"] | false) ? std::string(d["title"] | "") : std::string();
@@ -938,7 +948,7 @@ bool read_chat(uint8_t id, const std::string &name, const std::string &chat, std
 // request are still the same. replace: even over what was said meanwhile (an
 // opened chat); otherwise only into an empty conversation.
 void take_chat(uint8_t id, const std::string &chat, std::vector<Msg> &loaded, bool replace,
-               const std::string &topic = "")
+               const std::string &topic = "", time_t updated = 0)
 {
     std::lock_guard<std::mutex> g(lock);
     if (owner != id) {
@@ -947,6 +957,7 @@ void take_chat(uint8_t id, const std::string &chat, std::vector<Msg> &loaded, bo
     if (replace || history.empty()) {
         history.swap(loaded);
         current_chat = chat;
+        chat_active = history.empty() ? 0 : (updated ? updated : time(nullptr));
         chat_topic = topic;
         chat_named = !topic.empty();
         ++conversation;  // a reply still coming belongs to the chat before
@@ -961,8 +972,15 @@ void do_load(uint8_t id, const std::string &name)
     Index index = read_index(id, name);
     std::vector<Msg> loaded;
     std::string chat = index.current, topic;
-    if (!chat.empty() && !read_chat(id, name, chat, loaded, &topic)) {
+    time_t updated = 0;
+    if (!chat.empty() && !read_chat(id, name, chat, loaded, &topic, &updated)) {
         chat.clear();
+    }
+    // Only a chat that was going on a moment ago comes back by itself; an
+    // older one waits in the Chats list, and the person starts afresh.
+    const time_t now = time(nullptr);
+    if (!chat.empty() && updated > 1700000000 && now > 1700000000 && now - updated > CHAT_FRESH_S) {
+        chat.clear(), loaded.clear(), topic.clear();
     }
     // The one file a profile had before the list: it becomes the first chat,
     // and goes only once it is safely there (a read that fails leaves it for
@@ -1001,7 +1019,14 @@ void do_load(uint8_t id, const std::string &name)
             files_swifty_delete(old.c_str(), why, sizeof(why));
         }
     }
-    take_chat(id, chat, loaded, false, topic);
+    if (chat.empty()) {
+        std::lock_guard<std::mutex> g(lock);  // nothing to take: the load is done all the same
+        if (owner == id && kept_pending) {
+            kept_pending = false;
+        }
+        return;
+    }
+    take_chat(id, chat, loaded, false, topic, updated);
 }
 
 // A title by topic for a chat, from the model (no tools, a few words).
@@ -1182,8 +1207,9 @@ void keeper(void *)
         if (id != NOBODY && !open.empty()) {
             std::vector<Msg> loaded;
             std::string topic;
-            if (read_chat(id, name, open, loaded, &topic)) {
-                take_chat(id, open, loaded, true, topic);
+            time_t updated = 0;
+            if (read_chat(id, name, open, loaded, &topic, &updated)) {
+                take_chat(id, open, loaded, true, topic, updated);
                 bool ok;
                 Index index = read_index(id, name, &ok);
                 if (ok) {
@@ -1351,6 +1377,10 @@ void run(Job &job)
         }
     }
     if (ours()) {
+        {
+            std::lock_guard<std::mutex> g(lock);
+            chat_active = time(nullptr);
+        }
         keep();
     }
     if (job.events.done) {
@@ -1433,7 +1463,8 @@ void agent_reset()
     std::lock_guard<std::mutex> g(lock);
     history.clear();
     ++conversation;
-    current_chat.clear();  // a new chat: the last one stays in the list
+    current_chat = new_chat_id();  // a new chat: the last one stays in the list
+    chat_active = 0;
     chat_topic.clear(), chat_named = false;
 }
 
@@ -1449,7 +1480,8 @@ void agent_switch()
         owner = kept ? now : NOBODY;
         owner_name = kept ? p.name : "";
         owner_known = true;
-        current_chat.clear();
+        current_chat = new_chat_id();
+        chat_active = 0;
         chat_topic.clear(), chat_named = false;
         kept_pending = kept && files_swifty_ready();  // without a share, nothing is to load
         kept_loaded = false;
@@ -1518,6 +1550,22 @@ void agent_chat_open(const std::string &id)
     kept_poke();
 }
 
+std::string agent_current_chat()
+{
+    std::lock_guard<std::mutex> g(lock);
+    return current_chat;
+}
+
+bool agent_chat_stale()
+{
+    std::lock_guard<std::mutex> g(lock);
+    if (history.empty() || !chat_active) {
+        return false;  // nothing said in it: nothing to start afresh from
+    }
+    const time_t now = time(nullptr);
+    return now - chat_active > CHAT_FRESH_S;
+}
+
 void agent_chat_delete(const std::string &id)
 {
     {
@@ -1525,7 +1573,8 @@ void agent_chat_delete(const std::string &id)
         if (current_chat == id) {  // the open one: a new chat takes its place
             history.clear();
             ++conversation;
-            current_chat.clear();
+            current_chat = new_chat_id();
+            chat_active = 0;
             chat_topic.clear(), chat_named = false;
         }
     }

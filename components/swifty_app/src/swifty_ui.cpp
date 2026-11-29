@@ -222,7 +222,12 @@ struct {
     // meanwhile): given to Swifty in their chat when they are back.
     uint8_t viewer = 0xFF;
     uint32_t viewer_since = 0;  // lv_tick of the change: a chat that takes long to load is not waited for
-    std::map<uint8_t, std::vector<std::string>> parked;
+    // A result waits for its profile and for the chat it was asked in.
+    struct Parked {
+        std::string chat, name, text;
+        bool noted = false;  // the person was told (or taken to that chat) once
+    };
+    std::map<uint8_t, std::vector<Parked>> parked;
     std::vector<std::string> reports;
     std::string status = "Ready", last;
     unsigned conversation = 0;  // a new one (another person) drops replies still coming
@@ -421,6 +426,34 @@ void add_note(const std::string &text)
 {
     lv_obj_t *b = bubble(false);
     text_label(b, text, TEXT2, 15);
+    scroll_end();
+}
+
+void chat_opening();
+
+// A note that opens a chat when tapped (a followed agent's result waits there).
+void chat_note(const std::string &text, const std::string &chat)
+{
+    lv_obj_t *b = bubble(false);
+    lv_obj_set_style_border_color(b, lv_color_hex(SKY_DEEP), 0);
+    text_label(b, text, SKY, 15);
+    lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
+    auto *id = new std::string(chat);
+    lv_obj_add_event_cb(b, [](lv_event_t *e) {
+        const std::string *id = static_cast<std::string *>(lv_event_get_user_data(e));
+        if (lv_event_get_code(e) == LV_EVENT_DELETE) {
+            delete id;
+            return;
+        }
+        if (lv_event_get_code(e) != LV_EVENT_CLICKED) {
+            return;
+        }
+        if (agent_busy() || U.listening || U.recognizing || *id == agent_current_chat()) {
+            return;
+        }
+        agent_chat_open(*id);
+        chat_opening();
+    }, LV_EVENT_ALL, id);
     scroll_end();
 }
 
@@ -1201,7 +1234,13 @@ void chats_pick(lv_event_t *e)
         return;  // it is the one open
     }
     agent_chat_open(chat.id);
-    U.opening = true;  // drawn when it is in (the timer below)
+    chat_opening();
+}
+
+// A chat asked for (agent_chat_open) is on its way: drawn when it is in (the timer).
+void chat_opening()
+{
+    U.opening = true;
     U.reply = U.reply_body = U.reply_tool = U.reply_done = U.reply_live = U.draft = nullptr;
     lv_obj_clean(U.chat);
     update_empty();
@@ -1456,12 +1495,30 @@ void build(lv_obj_t *s)
                 set_pill(nullptr, false);
             }
         }
-        // Results that waited for this person: theirs now their chat is in.
+        // Results that waited for this person: told in their own chat; for
+        // another chat, a note says so once, and a tap on it opens that chat.
         if (!U.parked.empty() && chat_settled()) {
             const auto mine = U.parked.find(U.viewer);
             if (mine != U.parked.end()) {
-                U.reports.insert(U.reports.end(), mine->second.begin(), mine->second.end());
-                U.parked.erase(mine);
+                const std::string now = agent_current_chat();
+                const bool free = U.active && !agent_busy() && !U.listening && !U.recognizing && !U.opening;
+                auto &list = mine->second;
+                for (auto it = list.begin(); it != list.end();) {
+                    if (it->chat == now) {
+                        U.reports.push_back(it->text);
+                        it = list.erase(it);
+                        continue;
+                    }
+                    if (!it->noted && free) {
+                        it->noted = true;
+                        chat_note(it->name + " finished. Tap here to open the chat you asked it from, "
+                                  "where Swifty tells you its result.", it->chat);
+                    }
+                    ++it;
+                }
+                if (list.empty()) {
+                    U.parked.erase(mine);
+                }
             }
         }
         if (!U.reports.empty() && U.queued.empty() && !agent_busy() && !U.listening && !U.recognizing) {
@@ -1514,24 +1571,25 @@ extern "C" void swifty_app_init(const swifty_hooks_t *hooks)
     agent_start();
     swifty_paseo_start();
     PaseoFollowEvents follow;
-    // Only the profile that asked sees a follow; while someone else is signed
-    // in (or its chat is still loading), its result waits.
+    // Only the profile that asked sees a follow, and only in the chat it was
+    // asked in; while someone else is signed in, another chat is open (or its
+    // chat is still loading), its result waits.
     follow.progress = [](const PaseoProgress & p) {
         post([p] {
-            if (p.owner == U.viewer) follow_card(p, false);
+            if (p.owner == U.viewer && p.chat == agent_current_chat()) follow_card(p, false);
         });
     };
     follow.ended = [](const PaseoProgress & p, const std::string & text) {
         post([p, text] {
-            if (p.owner == U.viewer && chat_settled()) {
+            if (p.owner == U.viewer && chat_settled() && p.chat == agent_current_chat()) {
                 follow_card(p, true);
                 if (!text.empty()) {
                     report(text);
                 }
             } else if (!text.empty())
             {
-                U.parked[p.owner].push_back(text);
-                ESP_LOGI(TAG, "a followed agent's result waits for its profile to sign in");
+                U.parked[p.owner].push_back({p.chat, p.name, text});
+                ESP_LOGI(TAG, "a followed agent's result waits for its chat");
             }
         });
     };
@@ -1561,8 +1619,11 @@ extern "C" void swifty_app_new_conversation(void)
     // A follow goes on (it belongs to whoever asked); results still to tell
     // wait for that person, and nothing of theirs shows to the next.
     if (!U.reports.empty()) {
-        std::vector<std::string> &later = U.parked[U.viewer];
-        later.insert(later.end(), U.reports.begin(), U.reports.end());
+        auto &later = U.parked[U.viewer];
+        const std::string chat = agent_current_chat();
+        for (const std::string &text : U.reports) {
+            later.push_back({chat, "Your agent", text});
+        }
         U.reports.clear();
     }
     U.viewer = profiles_current();
@@ -1605,6 +1666,11 @@ extern "C" void swifty_app_open(lv_obj_t *screen)
         }
     } else {
         refresh_hint();
+        // Opened again after a pause: a new chat (the last stays in the list).
+        // Within a few minutes it carries on, as after a quick look elsewhere.
+        if (!agent_busy() && !U.listening && !U.recognizing && agent_chat_stale()) {
+            new_chat(nullptr);
+        }
     }
     swifty_app_set_active(true);
 }
