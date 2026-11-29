@@ -12,9 +12,13 @@ test RPC reports only results, similarities and timings.
   `human_face_recognition` 0.3 (MobileFaceNet `mfn_s8_v1`: an aligned 112 x 112
   crop to a unit vector). Both list the ESP32-S31 and build it with the
   ESP32-P4 model files and PIE kernels. The weights are in the app image.
-- **Frames**: 240 x 240 BGR888, the camera's 640 x 640 centre as the viewfinder
-  shows it, upright in the UI's rotation and mirrored for the front camera,
-  borrowed from the camera app (`camera_app_borrow`, below).
+- **Frames**: 240 x 240 BGR888, the camera's 640 x 640 centre upright in the
+  UI's rotation as the front camera shows it, mirrored (as a person sees
+  themselves), borrowed from the camera app (`camera_app_borrow`, below).
+  Always as the front camera: the camera's saved facing is a guess, and a
+  wrong one turned the picture upside down at 90 and 270 degrees. A face
+  recognised or enrolled sets that facing to front
+  (`camera_app_facing_person`).
 - **Enrollment**: five embeddings of exactly one face, near frontal, with an
   eye distance of at least 32 frame pixels (~80 cm or closer). Samples whose
   cosine with their mean is under 0.70 are dropped and more are taken. The

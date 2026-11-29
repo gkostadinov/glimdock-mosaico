@@ -1651,12 +1651,17 @@ void borrow_preempt()
     }
 }
 
-// Upright in the UI's rotation as the person sees it: the front camera
-// mirrored, the rear as a window, whatever the Camera's flip button says.
+// Upright in the UI's rotation as the person sees themselves: always as the
+// front camera, mirrored, whatever the Camera's flip button says. Face ID only
+// works with the camera facing the person at the screen, and the saved facing
+// is a guess (the swivel and turn checks, the button) that can be wrong: going
+// by it turned the picture upside down at 90 and 270 degrees, and no face was
+// found. Faced away, the picture is of no use either way, and frame's rear
+// (the guess) still lets face ID say so.
 uint8_t borrow_setting()
 {
     if (ppa_probed) {
-        const Mat want = want_mat(int(bsp_display_get_rotation()), G.back, false);
+        const Mat want = want_mat(int(bsp_display_get_rotation()), false, false);
         for (uint8_t i = 0; i < 16; ++i)
             if (ppa_mats[i] == want) {
                 return i;
@@ -2511,11 +2516,18 @@ extern "C" void camera_app_start(lv_obj_t *screen)
             nvs_close(h);
         }
         build_ui(screen);
-        esp_iris_rpc_register(RPC_SERVICE, RPC_LIST, rpc_list, nullptr);
-        esp_iris_rpc_register(RPC_SERVICE, RPC_READ, rpc_read, nullptr);
-        esp_iris_rpc_register(RPC_SERVICE, RPC_FLASH, rpc_flash, nullptr);
-        esp_iris_rpc_register(RPC_SERVICE, RPC_SHOOT, rpc_shoot, nullptr);
-        esp_iris_rpc_register(RPC_SERVICE, RPC_STATE, rpc_state, nullptr);
+        // ESP-Iris holds 32 handlers and fails the rest without a word; these
+        // come last, when the camera first starts, so say so if one is lost.
+        const struct {
+            uint16_t method;
+            esp_iris_rpc_handler_t handler;
+        } rpcs[] = {{RPC_LIST, rpc_list}, {RPC_READ, rpc_read}, {RPC_FLASH, rpc_flash}, {RPC_SHOOT, rpc_shoot},
+            {RPC_STATE, rpc_state}
+        };
+        for (const auto &r : rpcs)
+            if (esp_iris_rpc_register(RPC_SERVICE, r.method, r.handler, nullptr) != ESP_OK) {
+                ESP_LOGW(TAG, "RPC %u not registered (ESP-Iris's handler table is full)", unsigned(r.method));
+            }
         esp_register_shutdown_handler(camera_app_shutdown);
         // Syncs the Camera's own photos to the NAS (network only: PSRAM stack).
         xTaskCreatePinnedToCoreWithCaps(upload_task, "cam-upload", 12 * 1024, nullptr, 2, &uploader, 0,
@@ -2778,6 +2790,20 @@ extern "C" camera_borrow_result_t camera_app_borrow(const camera_borrow_t *borro
     ensure_capture_task();
     ESP_LOGD(TAG, "face ID borrows the camera (%d px frames)", borrow->size);  // every look of a camera trigger
     return CAMERA_BORROW_OK;
+}
+
+extern "C" void camera_app_facing_person(void)
+{
+    if (!G.started || !G.back) {
+        return;
+    }
+    G.back = false;
+    G.facing_known = true;
+    trust_facing(false);
+    note_facing("face ID");
+    ESP_LOGI(TAG, "the camera faces the person (face ID saw them)");
+    save_prefs();
+    G.ui_dirty = true;
 }
 
 extern "C" void camera_app_borrow_pause(bool paused)

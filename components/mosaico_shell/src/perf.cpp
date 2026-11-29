@@ -3,9 +3,10 @@
 // scrolls (service 0x4744):
 //   method 11: payload 1 resets; replies the frames, average render and
 //              flush-wait times and frame rate since the reset.
-//   method 12: scrolls the biggest scrollable thing on the active screen back
-//              and forth for 3 s, as a finger would, frame by frame; the stats
-//              are reset at its start and logged at its end.
+//   RPC 54 sub-command 68 (iris_ext.h): scrolls the biggest scrollable thing
+//              on the active screen back and forth for 3 s, as a finger
+//              would, frame by frame; the stats are reset at its start and
+//              logged at its end. 66, 69, 70 and 67: the rest (CONTRIBUTING.md).
 #include "perf.h"
 
 #include "frame_sync.h"
@@ -20,6 +21,7 @@
 #include "esp_heap_caps.h"
 #include "esp_iris.h"
 #include "esp_log.h"
+#include "iris_ext.h"
 #include "esp_memory_utils.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -496,9 +498,12 @@ void perf_start(lv_display_t *display)
         esp_timer_start_periodic(stall, 250000);
     }
     esp_iris_rpc_register(RPC_SERVICE, 11, stats_rpc, nullptr);
-    esp_iris_rpc_register(RPC_SERVICE, 12, scroll_rpc, nullptr);
-    esp_iris_rpc_register(RPC_SERVICE, 13, mark_rpc, nullptr);
-    esp_iris_rpc_register(RPC_SERVICE, 14, cpu_rpc, nullptr);
-    esp_iris_rpc_register(RPC_SERVICE, 15, prof_rpc, nullptr);
-    esp_iris_rpc_register(RPC_SERVICE, 16, mem_rpc, nullptr);
+    // The rest go through RPC 54 (iris_ext.h): ESP-Iris holds 32 handlers, the
+    // OTA and recovery support takes three, and the camera's, registered last,
+    // were being lost (RPC 21 to 24).
+    iris_ext_register(66, mark_rpc, nullptr);
+    iris_ext_register(67, prof_rpc, nullptr);
+    iris_ext_register(68, scroll_rpc, nullptr);
+    iris_ext_register(69, cpu_rpc, nullptr);
+    iris_ext_register(70, mem_rpc, nullptr);
 }

@@ -77,8 +77,8 @@ int camera_app_photos_state(void);
 
 // Face ID (components/face_id) borrows the camera while no other mode uses it.
 // Frames are square BGR888 (the PPA's RGB888 byte order), the sensor's centre
-// as the viewfinder shows it, upright in the UI's rotation and mirrored for the
-// front camera (as a person sees themselves). frame runs on the capture task
+// upright in the UI's rotation as the front camera shows it, mirrored (as a
+// person sees themselves), whatever the saved facing says; rear is that guess. frame runs on the capture task
 // with the borrow's lock held: copy and return. Streaming pauses the NAND, as
 // the Camera does. Needs camera_app_start first.
 typedef struct {
@@ -93,6 +93,10 @@ typedef struct {
 typedef enum { CAMERA_BORROW_OK, CAMERA_BORROW_BUSY, CAMERA_BORROW_NOT_STARTED, CAMERA_BORROW_INVALID } camera_borrow_result_t;
 // BUSY while another mode owns the camera (nothing changes then).
 camera_borrow_result_t camera_app_borrow(const camera_borrow_t *borrow);
+// Face ID recognised or enrolled someone: the camera faces the person. Sets
+// the saved facing to front if it said rear (the Camera then shows the right
+// way up too). LVGL task.
+void camera_app_facing_person(void);
 // Stops the stream (the camera closes and its DMA memory comes back) and
 // starts it again, keeping the borrow.
 void camera_app_borrow_pause(bool paused);

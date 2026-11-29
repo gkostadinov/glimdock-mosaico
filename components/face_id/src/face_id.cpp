@@ -932,6 +932,9 @@ void finish(face_id_result_t result, int profile, float similarity, const Outcom
         C->outcome.gen = 0;
     }
     xTaskNotifyGive(C->worker);
+    if (result == FACE_ID_OK && profile >= 0 && (kind == Op::Identify || kind == Op::Enroll)) {
+        camera_app_facing_person();  // a known face at the screen: the camera faces the person
+    }
     if (kind == Op::Enroll && result == FACE_ID_OK) {
         // The worker writes the set only during an enrollment, and none runs now.
         // A set that ended early is padded from its last pose, so sets keep

@@ -30,7 +30,7 @@ holds the checks).
   stacks and the display's transfers need it: when it ran out, the speech
   connection failed and retried until the board slowed down. Give tasks that
   never touch flash a PSRAM stack (`xTaskCreatePinnedToCoreWithCaps`), and
-  check what each app keeps with RPC 16. A task that needs an internal stack
+  check what each app keeps with RPC 54 · 70. A task that needs an internal stack
   but works only now and then can end when idle and be started again: the
   Camera's capture task does that (8 KB back while no camera is in use). The
   board's module manager (`module_scan`, `module_event`, 4 KB each, in the
@@ -46,7 +46,7 @@ holds the checks).
 
 ## Keeping the UI fast
 
-Measure on the board (RPC 11, 14, 15 and 16 below) before and after a change.
+Measure on the board (RPC 11 and 54 · 67 to 54 · 70 below) before and after a change.
 What the measurements taught so far:
 
 - **LVGL redraws on every set**, of the same value too. Periodic updaters use
@@ -116,10 +116,11 @@ The shell registers RPCs on service `0x4744` (18244), callable with
 | --- | --- | --- |
 | 10 | none, or `01 r` / `02 e` / `03 m` | Orientation: accelerometer, gravity, rotation; force a rotation, toggle auto-rotate or set the axis map. While a game is played: the gyroscope, the turn about the vertical, the gyro's learned sense and its rest bias. |
 | 11 | `01` resets | Frame statistics: frames, render, flush-wait and layout times, and how long frames take to reach the panel (rows; column strips at 90 and 270), with how many took over two refreshes (a seam shows) and how many column frames had their strips made taller so as not to outrun the scan. |
-| 13, 14 | none | Mark, then CPU per task since the mark. |
-| 15 | seconds (starts) / none (result) | Time spent in every LVGL timer callback, by address (symbolise with `addr2line`). |
-| 16 | none | Internal and DMA memory (free, largest block, lowest, blocks) and every task whose stack is in internal RAM, with its unused bytes. |
-| 24 | none | Camera facing and why. |
+| 54 · 68 | none | Scrolls the biggest scrollable thing on screen back and forth for 3 s, as a finger would; RPC 11's statistics are reset at its start and logged at its end. |
+| 54 · 66, then 54 · 69 | none | Mark, then CPU per task since the mark. |
+| 54 · 67 | seconds (starts) / none (result) | Time spent in every LVGL timer callback, by address (symbolise with `addr2line`). |
+| 54 · 70 | none | Internal and DMA memory (free, largest block, lowest, blocks) and every task whose stack is in internal RAM, with its unused bytes. |
+| 24 | none | Camera facing and why (front or rear: the swivel and turn checks, the button, or face ID, which sets front when it recognises someone). |
 | 30 | app (`00` launcher … `07` Gallery, `08` Webcam, `09` Interaction, `0A` Calculator, `0B` VPN, `0C` Games, `0D` Notes), then a Tools tab (`00` torch, `01` level, `02` compass; the old `03`–`05` open Calculator, Interaction and Webcam), a Glimdock page (`00` Systems, `01` Clock, … `0A` Agents) or a game's title screen (`00` Ember Crypt … `05` Ridge Rally, `06` Tiltway, `07` Grid Siege, `08` Echo Court, `FF` the picker) | Opens an app. |
 | 40 | op `00` status; `01` begin (u32 size), `02` chunk, `03` commit, `04` abort; `05` status from an offset (u32) | The board configuration that `tools/mosaico-config.py` reads and writes. The status is longer than one reply: read it with `05` a page at a time until an empty page. |
 | 41, 42 | text / `01`, `00` | Swifty says something / listens. |
