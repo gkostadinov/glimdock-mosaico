@@ -22,6 +22,19 @@ inline float mixf(float a, float b, float k)
 {
     return a + (b - a) * k;
 }
+// x to a whole power by squaring (powf is slow on the board).
+inline float ipow(float x, int n)
+{
+    float r = 1;
+    while (n > 0) {
+        if (n & 1) {
+            r *= x;
+        }
+        x *= x;
+        n >>= 1;
+    }
+    return r;
+}
 inline float smoothstep(float e0, float e1, float x)
 {
     const float t = clampf((x - e0) / (e1 - e0), 0, 1);
@@ -65,10 +78,20 @@ inline uint16_t unspread(uint32_t x)
     x &= 0x07E0F81Fu;
     return uint16_t(x | (x >> 16));
 }
-// a towards b by k (0..32).
+// Half of a 1/32 step in each spread channel: blends round instead of
+// truncating (truncated, many faint blends on one pixel creep towards green:
+// its 6 bits survive the truncation that the 5-bit red and blue do not).
+constexpr uint32_t ROUND565 = 0x02008010u;
+// a towards b by k (0..32), rounded.
 inline uint16_t mix565(uint16_t a, uint16_t b, int k)
 {
-    return unspread((spread(a) * uint32_t(32 - k) + spread(b) * uint32_t(k)) >> 5);
+    return unspread((spread(a) * uint32_t(32 - k) + spread(b) * uint32_t(k) + ROUND565) >> 5);
+}
+// A 4x4 ordered dither threshold, 0..1, for patterns of whole pixels.
+inline float bayer(int x, int y)
+{
+    static const uint8_t B[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+    return (float(B[y & 3][x & 3]) + 0.5f) / 16;
 }
 // c scaled by k (0..32).
 inline uint16_t scale565(uint16_t c, int k)

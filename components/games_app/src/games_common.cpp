@@ -84,6 +84,18 @@ float value_noise(float x, float y, int period, uint32_t seed)
 }
 
 namespace {
+// floor and ceiling to int without the library (the board's are slow)
+inline int ifloor(float x)
+{
+    const int i = int(x);
+    return i - int(x < float(i));
+}
+inline int iceil(float x)
+{
+    const int i = int(x);
+    return i + int(x > float(i));
+}
+
 // The rows of a convex polygon: span(y, x1, x2) for each, clipped to the frame.
 template <class Span>
 inline void scan_poly(const P2 *pts, int n, Span span)
@@ -107,7 +119,7 @@ inline void scan_poly(const P2 *pts, int n, Span span)
         const P2 &lo = a.y < b.y ? a : b, &hi = a.y < b.y ? b : a;
         edges[m++] = {lo.y, hi.y, lo.x, (hi.x - lo.x) / (hi.y - lo.y)};
     }
-    const int y1 = std::max(0, int(ceilf(ymin - 0.5f))), y2 = std::min(H - 1, int(floorf(ymax - 0.5f)));
+    const int y1 = std::max(0, iceil(std::max(ymin, -1.f) - 0.5f)), y2 = std::min(H - 1, ifloor(std::min(ymax, float(H + 1)) - 0.5f));
     for (int y = y1; y <= y2; ++y) {
         const float yc = float(y) + 0.5f;
         float xl = 1e9f, xr = -1e9f;
@@ -119,7 +131,7 @@ inline void scan_poly(const P2 *pts, int n, Span span)
                 xr = std::max(xr, x);
             }
         }
-        const int x1 = std::max(0, int(ceilf(xl - 0.5f))), x2 = std::min(W - 1, int(floorf(xr - 0.5f)));
+        const int x1 = std::max(0, iceil(std::max(xl, -1.f) - 0.5f)), x2 = std::min(W - 1, ifloor(std::min(xr, float(W + 1)) - 0.5f));
         if (x1 <= x2) {
             span(y, x1, x2);
         }
@@ -149,7 +161,7 @@ void tint_poly(uint16_t *fb, const P2 *pts, int n, uint16_t color, int k, bool t
     scan_poly(pts, n, [&](int y, int x1, int x2) {
         for (int x = x1; x <= x2; ++x) {
             uint16_t &p = fb[at(x, y, transposed)];
-            p = unspread((spread(p) * keep + add) >> 5);
+            p = unspread((spread(p) * keep + add + ROUND565) >> 5);
         }
     });
 }

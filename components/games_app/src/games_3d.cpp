@@ -35,13 +35,19 @@ bool Camera::screen(V3 world, P2 *out, float *depth) const
 int Camera::clip(const V3 *v, int n, P2 *out) const
 {
     int m = 0;
-    for (int i = 0; i < n && m < 15; ++i) {
+    for (int i = 0; i < n; ++i) {  // at most 16 corners out (a 16-gon whole)
         const V3 &a = v[i], &b = v[(i + 1) % n];
         const bool ia = a.z >= near, ib = b.z >= near;
         if (ia) {
+            if (m >= 16) {
+                break;
+            }
             out[m++] = project(a);
         }
         if (ia != ib) {
+            if (m >= 16) {
+                break;
+            }
             const float t = (near - a.z) / (b.z - a.z);
             out[m++] = project({a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, near});
         }
