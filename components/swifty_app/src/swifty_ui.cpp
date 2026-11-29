@@ -34,6 +34,7 @@
 #include "swifty_figure.h"
 #include "swifty_md.h"
 #include "swifty_paseo.h"
+#include "profiles.h"
 #include "swifty_paseo_follow.h"
 
 using namespace mui;
@@ -214,6 +215,7 @@ struct {
     // its results waiting for Swifty to be free to tell them.
     lv_obj_t *follow = nullptr, *follow_head = nullptr, *follow_steps = nullptr, *follow_stop = nullptr;
     unsigned follow_run = 0, follow_stopped = 0;  // the card's follow, and the one the person stopped
+    bool opening = false;  // a chat from the Chats screen is on its way in
     std::vector<std::string> reports;
     std::string status = "Ready", last;
     unsigned conversation = 0;  // a new one (another person) drops replies still coming
@@ -794,6 +796,34 @@ void follow_card(const PaseoProgress &p, bool ended)
     }
 }
 
+// The conversation kept for the person signed in (swifty_agent.h), drawn as
+// the chat: their words and Swifty's replies.
+void show_kept()
+{
+    if (!U.built) {
+        return;
+    }
+    U.reply = U.reply_body = U.reply_tool = U.reply_done = U.reply_live = U.draft = nullptr;
+    lv_obj_clean(U.chat);
+    for (const Said &said : agent_transcript()) {
+        if (said.mine) {
+            add_user(said.text, {});
+            continue;
+        }
+        begin_reply();
+        U.reply_text = said.text;
+        render_reply(true);
+        if (U.reply_tool) {
+            lv_obj_add_flag(U.reply_tool, LV_OBJ_FLAG_HIDDEN);
+        }
+        U.reply = U.reply_body = U.reply_tool = nullptr;
+    }
+    U.reply_text.clear();
+    U.reply_dirty = false;
+    update_empty();
+    scroll_end(false);
+}
+
 // A followed agent's result, for Swifty to tell the person (with no bubble of
 // the person's): now, or once Swifty is free.
 void report(const std::string &text)
@@ -1090,12 +1120,183 @@ void new_chat(lv_event_t *)
     if (agent_busy() || U.listening || U.recognizing) {
         return;
     }
-    agent_reset();
+    agent_reset();  // the chat before stays in the Chats list
+    U.opening = false;
     lv_obj_clean(U.chat);
     U.attached.clear();
     lv_obj_clean(U.attach_row);
     update_empty();
     shoot(Shot::Hello);
+}
+
+// ---- the Chats screen ------------------------------------------------------------------
+// The person's kept chats (swifty_agent.h), newest first: tap one to open it,
+// the bin twice to delete it. Only ever the chats of the profile signed in.
+struct {
+    lv_obj_t *panel = nullptr, *list = nullptr, *status = nullptr;
+    std::vector<ChatInfo> chats;
+    std::string armed;  // the chat whose bin was tapped once
+    unsigned asked = 0;  // the newest list asked for (an older answer is dropped)
+} C;
+
+std::string when(time_t t)
+{
+    if (t < 1700000000) {
+        return "";  // the clock was not set
+    }
+    const time_t now = time(nullptr);
+    struct tm today, at;
+    localtime_r(&now, &today);
+    localtime_r(&t, &at);
+    char buf[40];
+    const bool year = at.tm_year == today.tm_year;
+    if (year && at.tm_yday == today.tm_yday) {
+        strftime(buf, sizeof(buf), "Today, %H:%M", &at);
+    } else if (year && today.tm_yday - at.tm_yday == 1) {
+        strftime(buf, sizeof(buf), "Yesterday, %H:%M", &at);
+    } else if (year) {
+        strftime(buf, sizeof(buf), "%e %b, %H:%M", &at);
+    } else {
+        strftime(buf, sizeof(buf), "%e %b %Y", &at);
+    }
+    return buf[0] == ' ' ? buf + 1 : buf;
+}
+
+void chats_close()
+{
+    if (C.panel && lv_obj_is_valid(C.panel)) {
+        lv_obj_delete(C.panel);
+    }
+    C.panel = C.list = C.status = nullptr;
+    C.chats.clear();
+    C.armed.clear();
+    ++C.asked;
+}
+
+void chats_fill();
+
+void chats_pick(lv_event_t *e)
+{
+    const size_t i = size_t(uintptr_t(lv_event_get_user_data(e)));
+    if (i >= C.chats.size()) {
+        return;
+    }
+    const ChatInfo chat = C.chats[i];
+    chats_close();
+    if (chat.current || agent_busy() || U.listening || U.recognizing) {
+        return;  // it is the one open
+    }
+    agent_chat_open(chat.id);
+    U.opening = true;  // drawn when it is in (the timer below)
+    U.reply = U.reply_body = U.reply_tool = U.reply_done = U.reply_live = U.draft = nullptr;
+    lv_obj_clean(U.chat);
+    update_empty();
+}
+
+void chats_bin(lv_event_t *e)
+{
+    const size_t i = size_t(uintptr_t(lv_event_get_user_data(e)));
+    if (i >= C.chats.size()) {
+        return;
+    }
+    const ChatInfo chat = C.chats[i];
+    if (C.armed != chat.id) {
+        C.armed = chat.id;  // a second tap deletes
+        chats_fill();
+        return;
+    }
+    agent_chat_delete(chat.id);
+    if (chat.current) {  // the open one: the chat starts afresh
+        lv_obj_clean(U.chat);
+        update_empty();
+    }
+    C.chats.erase(C.chats.begin() + long(i));
+    C.armed.clear();
+    chats_fill();
+}
+
+void chats_fill()
+{
+    if (!C.panel) {
+        return;
+    }
+    lv_obj_clean(C.list);
+    if (C.chats.empty()) {
+        lv_label_set_text(C.status, "No chats kept yet. They are kept for you in Swifty's folder on the NAS, "
+                          "once a share is set up for it.");
+        set_hidden(C.status, false);
+        return;
+    }
+    set_hidden(C.status, true);
+    constexpr int ROW_W = W - 48;
+    for (size_t i = 0; i < C.chats.size(); ++i) {
+        const ChatInfo &c = C.chats[i];
+        lv_obj_t *row = box(C.list, 0, 0, ROW_W, 68, 18);
+        lv_obj_set_style_bg_color(row, lv_color_hex(c.current ? BUBBLE_SWIFTY : FIELD), 0);
+        lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(row, c.current ? 1 : 0, 0);
+        lv_obj_set_style_border_color(row, lv_color_hex(SKY_DEEP), 0);
+        lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
+        press_fx(row);
+        lv_obj_add_event_cb(row, chats_pick, LV_EVENT_CLICKED, reinterpret_cast<void *>(uintptr_t(i)));
+        lv_obj_t *title = label(row, c.title.c_str(), 16, 12, ROW_W - 92, TEXT, 16, true);
+        lv_label_set_long_mode(title, LV_LABEL_LONG_MODE_DOTS);
+        const std::string at = when(c.updated);
+        label(row, (c.current ? (at.empty() ? std::string("Open now") : "Open now \xC2\xB7 " + at) : at).c_str(), 16, 39,
+              ROW_W - 92, c.current ? SKY : TEXT3, 13);
+        lv_obj_t *bin = box(row, ROW_W - 64, 10, 52, 48, 16);
+        lv_obj_add_flag(bin, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_ext_click_area(bin, 6);
+        lv_obj_add_event_cb(bin, chats_bin, LV_EVENT_CLICKED, reinterpret_cast<void *>(uintptr_t(i)));
+        if (C.armed == c.id) {
+            lv_obj_set_style_bg_color(bin, lv_color_hex(RED), 0);
+            lv_obj_set_style_bg_opa(bin, LV_OPA_20, 0);
+            label(bin, "Delete", 0, 15, 52, RED, 13, true, LV_TEXT_ALIGN_CENTER);
+        } else {
+            icon(bin, "trash", 15, 13, 22, TEXT3);
+        }
+    }
+}
+
+void chats_show(lv_event_t *)
+{
+    if (C.panel || agent_busy() || U.listening || U.recognizing) {
+        return;
+    }
+    C.panel = box(U.screen, 0, 0, W, W);
+    lv_obj_set_style_bg_color(C.panel, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(C.panel, LV_OPA_COVER, 0);
+    lv_obj_add_flag(C.panel, LV_OBJ_FLAG_CLICKABLE);  // nothing under it takes a touch
+    lv_obj_t *back = round_button(C.panel, 56, 40, 48, "back");
+    lv_obj_add_event_cb(back, [](lv_event_t *) {
+        chats_close();
+    }, LV_EVENT_CLICKED, nullptr);
+    label(C.panel, "Chats", 120, 50, W - 240, TEXT, 24, true, LV_TEXT_ALIGN_CENTER);
+    lv_obj_t *fresh = round_button(C.panel, 376, 40, 48, "pencil");
+    lv_obj_add_event_cb(fresh, [](lv_event_t *) {
+        chats_close();
+        new_chat(nullptr);
+    }, LV_EVENT_CLICKED, nullptr);
+    C.list = box(C.panel, 24, 108, W - 48, W - 120);
+    lv_obj_add_flag(C.list, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scroll_dir(C.list, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(C.list, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_set_flex_flow(C.list, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(C.list, 10, 0);
+    C.status = label(C.panel, "Loading\xE2\x80\xA6", 48, 140, W - 96, TEXT2, 16, false, LV_TEXT_ALIGN_CENTER);
+    wrap_label(C.status);
+    if (!agent_chats_kept()) {
+        lv_label_set_text(C.status, "Chats are kept for people who sign in, not for Guest.");
+        return;
+    }
+    const unsigned asked = ++C.asked;
+    agent_chats_list([asked](const std::vector<ChatInfo> &chats) {
+        post([asked, chats] {
+            if (asked != C.asked || !C.panel) return;
+            C.chats = chats;
+            chats_fill();
+        });
+    });
 }
 
 void refresh_hint()
@@ -1141,6 +1342,8 @@ void build(lv_obj_t *s)
     }, LV_EVENT_CLICKED, nullptr);
     lv_obj_t *fresh = round_button(s, 376, 40, 48, "pencil");
     lv_obj_add_event_cb(fresh, new_chat, LV_EVENT_CLICKED, nullptr);
+    lv_obj_t *chats = round_button(s, 316, 40, 48, "history");
+    lv_obj_add_event_cb(chats, chats_show, LV_EVENT_CLICKED, nullptr);
 
     U.chat = box(s, CHAT_X, CHAT_Y, CHAT_W, CHAT_H);
     lv_obj_add_flag(U.chat, LV_OBJ_FLAG_SCROLLABLE);
@@ -1223,6 +1426,12 @@ void build(lv_obj_t *s)
         if (U.reply_dirty && lv_tick_elaps(U.reply_drawn) > 140) {
             render_reply(false);
         }
+        // The person's kept conversation, once it is loaded from the NAS.
+        if (!agent_busy() && !U.listening && !U.recognizing && (U.opening || lv_obj_get_child_count(U.chat) == 0) &&
+                agent_kept_take_loaded()) {
+            U.opening = false;
+            show_kept();
+        }
         if (!U.reports.empty() && U.queued.empty() && !agent_busy() && !U.listening && !U.recognizing) {
             std::string text = U.reports.front();
             U.reports.erase(U.reports.begin());
@@ -1283,6 +1492,10 @@ extern "C" void swifty_app_init(const swifty_hooks_t *hooks)
         });
     };
     paseo_follow_events(follow);
+    // A profile deleted: its kept conversation goes with it.
+    profiles_on_change([](void *) {
+        agent_kept_forget_gone();
+    }, nullptr);
     esp_iris_rpc_register(0x4744, 41, say_rpc, nullptr);
     // Test hook: method 42, payload 1 starts listening and 0 stops, as the mic pill.
     esp_iris_rpc_register(0x4744, 42, [](const esp_iris_rpc_request_t *request, uint8_t *, size_t, size_t *size, void *) {
@@ -1305,7 +1518,12 @@ extern "C" void swifty_app_new_conversation(void)
     U.reports.clear();
     U.follow = U.follow_head = U.follow_steps = U.follow_stop = nullptr;
     ++U.conversation;
-    agent_reset();
+    U.queued.clear();
+    U.queued_draft = nullptr;
+    U.adding = false;
+    U.opening = false;
+    chats_close();  // the last person's list goes with them
+    agent_switch();  // the person signed in now: their own kept conversation, if any
     U.last.clear();
     if (!U.built) {
         return;
@@ -1319,7 +1537,7 @@ extern "C" void swifty_app_new_conversation(void)
     lv_obj_clean(U.attach_row);
     U.status = "Ready";
     set_pill(nullptr, false);
-    update_empty();
+    show_kept();
     refresh_hint();
 }
 
@@ -1329,6 +1547,7 @@ extern "C" void swifty_app_open(lv_obj_t *screen)
         U.built = true;
         build(screen);
         shoot(Shot::Hello);
+        agent_kept_begin();  // the conversation kept for the person signed in, loaded in the background
     } else {
         refresh_hint();
     }

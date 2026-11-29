@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <functional>
 #include <mutex>
 
 #include "ArduinoJson.h"
@@ -17,15 +18,23 @@
 #include "esp_crt_bundle.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
+#include "esp_random.h"
+#include "files_app.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
 #include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "home_app.h"
 #include "mbedtls/base64.h"
+#include "profiles.h"
 #include "swifty_config.h"
 
 namespace swifty {
+// One request with the caller's instructions, no tools (further down).
+bool ask_with(const char *instructions, const std::string &question, const Jpeg &photo, int max_tokens, std::string &answer,
+              std::string &error, int timeout_ms);
+
 namespace {
 const char *TAG = "swifty-agent";
 constexpr int MAX_ROUNDS = 5, KEEP_PHOTOS = 2, MAX_TURNS = 24;
@@ -51,6 +60,19 @@ struct Job {
 std::mutex lock;  // history
 std::vector<Msg> history;
 std::atomic<unsigned> conversation{0};  // bumped by agent_reset: a reply from before it is not kept
+// Whose conversation it is (agent_switch), under lock: a profile id, or NOBODY
+// (Guest's is never kept). owner_name guards against a profile deleted and its
+// id given to someone new before its file could go.
+constexpr uint8_t NOBODY = 0xFF;
+uint8_t owner = NOBODY;
+std::string owner_name;
+bool owner_known = false;  // set by agent_switch, or by the first load after the start
+std::string current_chat;  // the id of the chat under way (empty: a new one, named at its first save)
+// Its title by topic, once the model gave one after the first reply (until
+// then the list shows the person's first words).
+std::string chat_topic;
+bool chat_named = false;
+std::atomic<bool> kept_pending{true};  // the owner's kept conversation is still to load
 std::atomic<bool> busy{false}, stop{false};
 QueueHandle_t jobs = nullptr;
 std::string model_cache;
@@ -696,6 +718,499 @@ std::string run_tool(const Call &call, const AgentEvents &ev, Jpeg *photo)
     return "Unknown tool " + call.name + ".";
 }
 
+// ---- kept conversations (swifty_agent.h) ------------------------------------------------
+// Each profile's chats, in Swifty's folder on the NAS: Chats/profile-<id>/ (or
+// Chats/owner/ before profiles), one file a chat (<id>.json) and index.json
+// (each chat's title and time, newest first, and the one open). The board's own
+// storage is Vibe Mode's and NVS has no room. A task of its own does the NAS
+// work (seconds when the share is slow): loads after a change of person, saves
+// after each turn, lists, opens and deletes for the Chats screen, and forgets
+// the chats of profiles that are gone.
+constexpr const char *KEPT_DIR = "Chats";
+constexpr size_t MAX_CHATS = 40;
+struct Save {
+    uint8_t profile = NOBODY;
+    std::string name, chat, title, json;
+    time_t updated = 0;
+    bool named = false;  // title is a topic already
+    std::string about;   // otherwise, what the chat is about so far, for naming it
+};
+std::mutex kept_lock;  // the requests below
+SemaphoreHandle_t kept_wake = nullptr;
+bool want_load = false, want_sweep = false;
+Save to_save;                              // the newest turn to write (profile NOBODY: none)
+std::string to_open, to_delete;            // a chat to open, or to delete, for the Chats screen
+std::function<void(const std::vector<ChatInfo> &)> want_list;  // the Chats screen asks
+std::atomic<bool> kept_loaded{false};      // a load finished: the chat may show it
+
+std::string kept_folder(uint8_t id)
+{
+    return std::string(KEPT_DIR) + (id == PROFILE_IMPLICIT ? "/owner" : "/profile-" + std::to_string(id));
+}
+
+void kept_poke()
+{
+    if (kept_wake) {
+        xSemaphoreGive(kept_wake);
+    }
+}
+
+// A chat's title: the person's first words in it.
+std::string chat_title()
+{
+    for (const Msg &m : history)
+        if (m.role == "user" && m.asked && !m.report && !m.text.empty()) {
+            std::string t = m.text;
+            std::replace(t.begin(), t.end(), '\n', ' ');
+            return cut_text(t, 60) + (t.size() > 60 ? "\xE2\x80\xA6" : "");
+        }
+    return "Chat";
+}
+
+// A chat as it is kept: the profile's name, its title and time, the messages,
+// photos left out (a note says one was there). Under lock.
+std::string kept_json(const std::string &title, bool named, time_t updated)
+{
+    JsonDocument d;
+    d["profile"] = owner_name;
+    d["title"] = utf8(title);
+    if (named) {
+        d["named"] = true;
+    }
+    d["updated"] = (long long)updated;
+    JsonArray list = d["messages"].to<JsonArray>();
+    for (const Msg &m : history) {
+        JsonObject o = list.add<JsonObject>();
+        o["role"] = m.role;
+        o["text"] = utf8(m.photos.empty() ? m.text : m.text + (m.text.empty() ? "" : " ") + "[a photo, not kept]");
+        if (!m.tool_calls.empty()) {
+            o["calls"] = m.tool_calls;
+        }
+        if (!m.tool_call_id.empty()) {
+            o["call"] = m.tool_call_id;
+        }
+        if (m.asked) {
+            o["asked"] = true;
+        }
+        if (m.open) {
+            o["open"] = true;
+        }
+        if (m.report) {
+            o["report"] = true;
+        }
+    }
+    std::string out;
+    serializeJson(d, out);
+    return out;
+}
+
+// After a turn: the chat under way goes to the keeper task to write (a new
+// chat gets its id now).
+void keep()
+{
+    Save save;
+    {
+        std::lock_guard<std::mutex> g(lock);
+        if (owner == NOBODY || kept_pending || history.empty()) {
+            return;  // Guest's, or one not loaded yet: it would replace what was kept
+        }
+        save.updated = time(nullptr);
+        if (current_chat.empty()) {
+            current_chat = std::to_string((long long)save.updated) + "-" + std::to_string(esp_random() % 1000);
+        }
+        save.profile = owner, save.name = owner_name, save.chat = current_chat;
+        save.named = chat_named;
+        save.title = chat_named ? chat_topic : chat_title();
+        if (!chat_named) {
+            // The person's first words and Swifty's first reply, to name it by.
+            std::string said, reply;
+            for (const Msg &m : history) {
+                if (m.role == "user" && m.asked && !m.report && said.size() < 900) {
+                    said += cut_text(m.text, 600) + "\n";
+                } else if (m.role == "assistant" && m.tool_calls.empty() && !m.text.empty() && reply.empty()) {
+                    reply = m.text;
+                    take_mood(reply);
+                    reply = cut_text(reply, 700);
+                }
+            }
+            if (!said.empty() && !reply.empty()) {
+                save.about = "The person said:\n" + said + "Swifty replied:\n" + reply;
+            }
+        }
+        save.json = kept_json(save.title, save.named, save.updated);
+    }
+    {
+        std::lock_guard<std::mutex> g(kept_lock);
+        to_save = std::move(save);
+    }
+    kept_poke();
+}
+
+// ---- on the keeper task ----
+struct Index {
+    std::string current;
+    std::vector<ChatInfo> chats;  // newest first
+};
+
+bool read_json(const std::string &path, JsonDocument &d)
+{
+    char why[160] = "";
+    size_t size = 0;
+    char *text = files_swifty_read(path.c_str(), &size, why, sizeof(why));
+    if (!text) {
+        return false;
+    }
+    const bool ok = deserializeJson(d, text, size) == DeserializationError::Ok;
+    free(text);
+    return ok;
+}
+
+// A profile's index (empty when there is none, or it is another profile's).
+// ok is false when it is there but could not be read (a slow share): it must
+// not be written over then, or the older chats would drop out of it.
+Index read_index(uint8_t id, const std::string &name, bool *ok = nullptr)
+{
+    Index index;
+    JsonDocument d;
+    const std::string path = kept_folder(id) + "/index.json";
+    const bool read = read_json(path, d);
+    if (ok) {
+        *ok = read || !files_swifty_exists(path.c_str());
+    }
+    if (read && name == (d["profile"] | "")) {
+        index.current = d["current"] | "";
+        for (JsonObjectConst c : d["chats"].as<JsonArrayConst>()) {
+            ChatInfo info;
+            info.id = c["id"] | "";
+            info.title = c["title"] | "";
+            info.updated = time_t(c["updated"] | 0LL);
+            if (!info.id.empty()) {
+                index.chats.push_back(info);
+            }
+        }
+    }
+    return index;
+}
+
+bool write_index(uint8_t id, const std::string &name, const Index &index)
+{
+    JsonDocument d;
+    d["profile"] = name;
+    d["current"] = index.current;
+    JsonArray list = d["chats"].to<JsonArray>();
+    for (const ChatInfo &c : index.chats) {
+        JsonObject o = list.add<JsonObject>();
+        o["id"] = c.id;
+        o["title"] = c.title;
+        o["updated"] = (long long)c.updated;
+    }
+    std::string json;
+    serializeJson(d, json);
+    char why[160] = "";
+    const std::string path = kept_folder(id) + "/index.json";
+    return files_swifty_write(path.c_str(), json.data(), json.size(), false, why, sizeof(why));
+}
+
+// A chat's messages from its file (false when it cannot be read, or is another profile's).
+bool read_chat(uint8_t id, const std::string &name, const std::string &chat, std::vector<Msg> &out,
+               std::string *topic = nullptr)
+{
+    JsonDocument d;
+    if (!read_json(kept_folder(id) + "/" + chat + ".json", d) || name != (d["profile"] | "")) {
+        return false;
+    }
+    if (topic) {
+        *topic = (d["named"] | false) ? std::string(d["title"] | "") : std::string();
+    }
+    for (JsonObjectConst o : d["messages"].as<JsonArrayConst>()) {
+        Msg m{o["role"] | "", o["text"] | "", o["calls"] | "", o["call"] | "", {}};
+        m.asked = o["asked"] | false;
+        m.open = o["open"] | false;
+        m.report = o["report"] | false;
+        if (!m.role.empty()) {
+            out.push_back(std::move(m));
+        }
+    }
+    return true;
+}
+
+// Puts loaded messages in place as the chat under way, if the person and the
+// request are still the same. replace: even over what was said meanwhile (an
+// opened chat); otherwise only into an empty conversation.
+void take_chat(uint8_t id, const std::string &chat, std::vector<Msg> &loaded, bool replace,
+               const std::string &topic = "")
+{
+    std::lock_guard<std::mutex> g(lock);
+    if (owner != id) {
+        return;
+    }
+    if (replace || history.empty()) {
+        history.swap(loaded);
+        current_chat = chat;
+        chat_topic = topic;
+        chat_named = !topic.empty();
+        ++conversation;  // a reply still coming belongs to the chat before
+    }
+    kept_pending = false;
+    kept_loaded = true;
+    ESP_LOGI(TAG, "chat loaded: %u messages", unsigned(history.size()));
+}
+
+void do_load(uint8_t id, const std::string &name)
+{
+    Index index = read_index(id, name);
+    std::vector<Msg> loaded;
+    std::string chat = index.current, topic;
+    if (!chat.empty() && !read_chat(id, name, chat, loaded, &topic)) {
+        chat.clear();
+    }
+    // The one file a profile had before the list: it becomes the first chat,
+    // and goes only once it is safely there (a read that fails leaves it for
+    // the next time).
+    char why[160] = "";
+    const std::string old = std::string(KEPT_DIR) + (id == PROFILE_IMPLICIT ? "/owner.json" : "/profile-" + std::to_string(id) + ".json");
+    if (index.chats.empty() && files_swifty_exists(old.c_str())) {
+        JsonDocument d;
+        bool done = false;
+        if (!read_json(old, d)) {
+            ESP_LOGW(TAG, "the chat from before the list could not be read; it stays");
+        } else if (name != (d["profile"] | "")) {
+            done = true;  // another profile's, from before its number was given again
+        } else {
+            std::string json;
+            const time_t now = time(nullptr);
+            const std::string moved = std::to_string((long long)now) + "-0";
+            d["title"] = "Chat";
+            d["updated"] = (long long)now;
+            serializeJson(d, json);
+            const std::string path = kept_folder(id) + "/" + moved + ".json";
+            Index fresh;
+            fresh.current = moved;
+            fresh.chats.push_back(ChatInfo{moved, "Chat", now});
+            std::vector<Msg> got;
+            if (files_swifty_write(path.c_str(), json.data(), json.size(), false, why, sizeof(why)) &&
+                    write_index(id, name, fresh) && read_chat(id, name, moved, got)) {
+                index = fresh, chat = moved, loaded.swap(got);
+                done = true;
+                ESP_LOGI(TAG, "the chat from before the list is now the first in it");
+            } else {
+                ESP_LOGW(TAG, "moving the chat from before the list failed (%s); it stays", why);
+            }
+        }
+        if (done) {
+            files_swifty_delete(old.c_str(), why, sizeof(why));
+        }
+    }
+    take_chat(id, chat, loaded, false, topic);
+}
+
+// A title by topic for a chat, from the model (no tools, a few words).
+const char NAME_SYSTEM[] =
+    "You name chats for a list on a small screen. Reply with a title of two to five words naming the topic of "
+    "the conversation (what it is about, not how it starts), in the language the person used. No quotes, no "
+    "ending punctuation, no emoji.";
+
+void name_chat(Save &save)
+{
+    if (save.named || save.about.empty() || !config().llm_ready()) {
+        return;
+    }
+    std::string title, error;
+    if (!ask_with(NAME_SYSTEM, save.about, Jpeg(), 48, title, error, 20000)) {
+        ESP_LOGW(TAG, "naming the chat failed: %s", error.c_str());
+        return;  // its first words for now; named at its next save
+    }
+    // One line, without quotes or a full stop around it.
+    title = title.substr(0, title.find('\n'));
+    while (!title.empty() && strchr(" \t\"'*.`", title.back())) {
+        title.pop_back();
+    }
+    while (!title.empty() && strchr(" \t\"'*`", title.front())) {
+        title.erase(0, 1);
+    }
+    title = utf8(cut_text(title, 60));
+    if (title.empty()) {
+        return;
+    }
+    JsonDocument d;
+    if (deserializeJson(d, save.json) != DeserializationError::Ok) {
+        return;
+    }
+    d["title"] = title;
+    d["named"] = true;
+    save.json.clear();
+    serializeJson(d, save.json);
+    save.title = title, save.named = true;
+    std::lock_guard<std::mutex> g(lock);
+    if (owner == save.profile && current_chat == save.chat) {
+        chat_topic = title, chat_named = true;  // later saves keep it
+    }
+    ESP_LOGI(TAG, "chat named by its topic");
+}
+
+void do_save(const Save &save)
+{
+    char why[160] = "";
+    const std::string path = kept_folder(save.profile) + "/" + save.chat + ".json";
+    if (!files_swifty_write(path.c_str(), save.json.data(), save.json.size(), false, why, sizeof(why))) {
+        ESP_LOGW(TAG, "keeping the chat failed: %s", why);
+        return;
+    }
+    bool ok;
+    Index index = read_index(save.profile, save.name, &ok);
+    if (!ok) {
+        ESP_LOGW(TAG, "the chat list could not be read: kept, but listed next time");
+        return;
+    }
+    index.chats.erase(std::remove_if(index.chats.begin(), index.chats.end(), [&](const ChatInfo & c) {
+        return c.id == save.chat;
+    }), index.chats.end());
+    index.chats.insert(index.chats.begin(), ChatInfo{save.chat, save.title, save.updated});
+    while (index.chats.size() > MAX_CHATS) {  // the oldest go
+        files_swifty_delete((kept_folder(save.profile) + "/" + index.chats.back().id + ".json").c_str(), why, sizeof(why));
+        index.chats.pop_back();
+    }
+    index.current = save.chat;
+    write_index(save.profile, save.name, index);
+    ESP_LOGI(TAG, "chat kept: %u bytes, %u chats", unsigned(save.json.size()), unsigned(index.chats.size()));
+}
+
+void do_delete(uint8_t id, const std::string &name, const std::string &chat)
+{
+    char why[160] = "";
+    files_swifty_delete((kept_folder(id) + "/" + chat + ".json").c_str(), why, sizeof(why));
+    bool ok;
+    Index index = read_index(id, name, &ok);
+    if (!ok) {
+        return;
+    }
+    index.chats.erase(std::remove_if(index.chats.begin(), index.chats.end(), [&](const ChatInfo & c) {
+        return c.id == chat;
+    }), index.chats.end());
+    if (index.current == chat) {
+        index.current.clear();
+    }
+    write_index(id, name, index);
+}
+
+// Profiles that are gone (or Guest's, or the owner's from before profiles):
+// their chats go.
+void kept_sweep()
+{
+    static files_entry_t entries[24];
+    char why[160] = "";
+    const int n = files_swifty_list(KEPT_DIR, entries, 24, why, sizeof(why));
+    for (int i = 0; i < n; ++i) {
+        unsigned id = 0;
+        const std::string name = entries[i].name;
+        bool gone = false;
+        if (name == "owner" || name == "owner.json") {
+            gone = profiles_configured();
+        } else if (sscanf(name.c_str(), "profile-%u", &id) == 1) {
+            profile_t p{};
+            gone = id > 0xFF || id == PROFILE_GUEST || !profiles_get(uint8_t(id), &p);
+        }
+        if (!gone) {
+            continue;
+        }
+        const std::string path = std::string(KEPT_DIR) + "/" + name;
+        if (entries[i].dir) {
+            static files_entry_t inner[MAX_CHATS + 8];
+            const int m = files_swifty_list(path.c_str(), inner, int(MAX_CHATS + 8), why, sizeof(why));
+            for (int k = 0; k < m; ++k)
+                if (!inner[k].dir) {
+                    files_swifty_delete((path + "/" + inner[k].name).c_str(), why, sizeof(why));
+                }
+            // The empty folder stays: files_app has no call to remove one.
+        } else {
+            files_swifty_delete(path.c_str(), why, sizeof(why));
+        }
+        ESP_LOGI(TAG, "forgot the chats of a profile that is gone");
+    }
+}
+
+// Network only (SMB): a PSRAM stack is fine.
+void keeper(void *)
+{
+    for (;;) {
+        // Woken by a request; every 20 s it tries again a load the NAS was not ready for.
+        xSemaphoreTake(kept_wake, pdMS_TO_TICKS(20000));
+        bool load, sweep;
+        Save save;
+        std::string open, del;
+        std::function<void(const std::vector<ChatInfo> &)> list;
+        {
+            std::lock_guard<std::mutex> g(kept_lock);
+            load = want_load, sweep = want_sweep;
+            want_sweep = false;
+            save = std::move(to_save);
+            to_save = Save{};
+            open.swap(to_open), del.swap(to_delete);
+            list.swap(want_list);
+        }
+        uint8_t id;
+        std::string name;
+        {
+            std::lock_guard<std::mutex> g(lock);
+            id = owner, name = owner_name;
+        }
+        if (!files_swifty_ready()) {
+            if (list) {
+                list({});  // the screen says there is no NAS share
+            }
+            continue;  // nothing is kept without one (a load waits for it)
+        }
+        if (sweep) {
+            kept_sweep();
+        }
+        if (save.profile != NOBODY && save.profile == id) {  // never written for someone else
+            name_chat(save);
+            do_save(save);
+        }
+        if (id != NOBODY && !del.empty()) {
+            do_delete(id, name, del);
+        }
+        if (load) {
+            {
+                std::lock_guard<std::mutex> g(kept_lock);
+                want_load = false;
+            }
+            if (id != NOBODY) {
+                do_load(id, name);
+            }
+        }
+        if (id != NOBODY && !open.empty()) {
+            std::vector<Msg> loaded;
+            std::string topic;
+            if (read_chat(id, name, open, loaded, &topic)) {
+                take_chat(id, open, loaded, true, topic);
+                bool ok;
+                Index index = read_index(id, name, &ok);
+                if (ok) {
+                    index.current = open;
+                    write_index(id, name, index);
+                }
+            }
+        }
+        if (list) {
+            std::vector<ChatInfo> chats;
+            if (id != NOBODY) {
+                Index index = read_index(id, name);
+                std::string now;
+                {
+                    std::lock_guard<std::mutex> g(lock);
+                    now = current_chat;
+                }
+                for (ChatInfo &c : index.chats) {
+                    c.current = c.id == now;
+                }
+                chats.swap(index.chats);
+            }
+            list(chats);
+        }
+    }
+}
+
 void trim_history()
 {
     // Drop whole turns from the front, never splitting a tool exchange.
@@ -835,6 +1350,9 @@ void run(Job &job)
             history.pop_back();
         }
     }
+    if (ours()) {
+        keep();
+    }
     if (job.events.done) {
         job.events.done(error.empty() ? shown : error, mood, !error.empty());
     }
@@ -861,6 +1379,8 @@ void agent_start()
         return;
     }
     jobs = xQueueCreate(2, sizeof(Job *));
+    kept_wake = xSemaphoreCreateBinary();
+    xTaskCreatePinnedToCoreWithCaps(keeper, "swifty-kept", 16 * 1024, nullptr, 3, nullptr, 0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     // HTTP and JSON only (no flash writes), so the stack can live in PSRAM.
     xTaskCreatePinnedToCoreWithCaps(worker, "swifty-agent", 24 * 1024, nullptr, 4, nullptr, 0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 }
@@ -913,6 +1433,123 @@ void agent_reset()
     std::lock_guard<std::mutex> g(lock);
     history.clear();
     ++conversation;
+    current_chat.clear();  // a new chat: the last one stays in the list
+    chat_topic.clear(), chat_named = false;
+}
+
+void agent_switch()
+{
+    const uint8_t now = profiles_current();
+    profile_t p{};
+    const bool kept = !(profiles_configured() && now == PROFILE_GUEST) && profiles_get(now, &p);
+    {
+        std::lock_guard<std::mutex> g(lock);
+        history.clear();
+        ++conversation;
+        owner = kept ? now : NOBODY;
+        owner_name = kept ? p.name : "";
+        owner_known = true;
+        current_chat.clear();
+        chat_topic.clear(), chat_named = false;
+        kept_pending = kept;
+        kept_loaded = false;
+    }
+    {
+        std::lock_guard<std::mutex> g(kept_lock);
+        want_load = kept;
+        to_save = Save{};  // the last person's turn is not written over theirs
+        to_open.clear(), to_delete.clear();
+    }
+    kept_poke();
+}
+
+void agent_kept_begin()
+{
+    bool known;
+    {
+        std::lock_guard<std::mutex> g(lock);
+        known = owner_known;
+    }
+    if (!known) {
+        agent_switch();  // the first time Swifty opens: the profile signed in now
+    }
+}
+
+bool agent_kept_pending()
+{
+    return kept_pending;
+}
+
+bool agent_kept_take_loaded()
+{
+    return kept_loaded.exchange(false);
+}
+
+void agent_kept_forget_gone()
+{
+    {
+        std::lock_guard<std::mutex> g(kept_lock);
+        want_sweep = true;
+    }
+    kept_poke();
+}
+
+bool agent_chats_kept()
+{
+    std::lock_guard<std::mutex> g(lock);
+    return owner != NOBODY;
+}
+
+void agent_chats_list(std::function<void(const std::vector<ChatInfo> &)> done)
+{
+    {
+        std::lock_guard<std::mutex> g(kept_lock);
+        want_list = std::move(done);
+    }
+    kept_poke();
+}
+
+void agent_chat_open(const std::string &id)
+{
+    {
+        std::lock_guard<std::mutex> g(kept_lock);
+        to_open = id;
+    }
+    kept_poke();
+}
+
+void agent_chat_delete(const std::string &id)
+{
+    {
+        std::lock_guard<std::mutex> g(lock);
+        if (current_chat == id) {  // the open one: a new chat takes its place
+            history.clear();
+            ++conversation;
+            current_chat.clear();
+            chat_topic.clear(), chat_named = false;
+        }
+    }
+    {
+        std::lock_guard<std::mutex> g(kept_lock);
+        to_delete = id;
+    }
+    kept_poke();
+}
+
+std::vector<Said> agent_transcript()
+{
+    std::lock_guard<std::mutex> g(lock);
+    std::vector<Said> out;
+    for (const Msg &m : history) {
+        if (m.role == "user" && m.asked && !m.report && !m.text.empty()) {
+            out.push_back({true, m.text});
+        } else if (m.role == "assistant" && m.tool_calls.empty() && !m.text.empty()) {
+            std::string text = m.text;
+            take_mood(text);
+            out.push_back({false, text});
+        }
+    }
+    return out;
 }
 
 // ---- one question, outside the chat (swifty_app_ask) -----------------------------------------
