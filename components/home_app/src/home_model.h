@@ -61,7 +61,14 @@ Derived build();
 LightsSummary lights_summary(const std::vector<Item> &bulbs);
 JsonObjectConst capability(const JsonObjectConst &dev, const char *name);
 // web core/status.js: title and hint for a family-role display. tm may be null.
-std::pair<std::string, std::string> status_sentence(const Derived &d, const struct tm *local, const std::string &noresp);
+// The home page's heading: a greeting for the time of day (with the person's
+// first name when the hub knows it), and under it the date, or what needs
+// attention instead (alert: a device that isn't reporting or didn't answer).
+struct Heading {
+    std::string title, hint;
+    bool alert = false;
+};
+Heading status_sentence(const Derived &d, const struct tm *local, const std::string &noresp);
 // Readable text for a JSON scalar (Lua tostring of a decoded value).
 std::string to_text(JsonVariantConst value);
 // "medium_high" -> "Medium high": a hub word as a person reads it.

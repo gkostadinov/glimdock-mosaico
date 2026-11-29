@@ -319,29 +319,34 @@ LightsSummary lights_summary(const std::vector<Item> &bulbs)
     return s;
 }
 
-std::pair<std::string, std::string> status_sentence(const Derived &d, const struct tm *local, const std::string &noresp)
+Heading status_sentence(const Derived &d, const struct tm *local, const std::string &noresp)
 {
     if (!hub.state) {
-        return {"Swifty Home", ""};
+        return {"Swifty Home", "", false};
     }
     static const char *const days[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
     static const char *const months[] = {"January", "February", "March", "April", "May", "June",
                                          "July", "August", "September", "October", "November", "December"
                                         };
-    std::string who = hub.me ? std::string((*hub.me)["session"]["user_name"] | "") : std::string();
-    if (who.empty()) {
-        who = hub.cfg.name.empty() ? "Wall display" : hub.cfg.name;
-    }
+    const std::string person = hub.me ? std::string((*hub.me)["session"]["user_name"] | "") : std::string();
+    const std::string who = !person.empty() ? person : hub.cfg.name.empty() ? "Wall display" : hub.cfg.name;
     std::string when = who;
     if (local) {
         when = std::string(days[local->tm_wday % 7]) + " " + std::to_string(local->tm_mday) + " " +
                months[local->tm_mon % 12] + " \xC2\xB7 " + who;
     }
-    if (d.camera && hub.status.live && d.camera->known && d.camera->has_streaming && !d.camera->streaming) {
-        return {"The camera is not answering.", "Tap Camera to see more."};
+    // The heading greets; what is wrong goes under it, where the date was.
+    std::string title = !local ? "Hello" : local->tm_hour >= 5 && local->tm_hour < 12 ? "Good morning"
+                        : local->tm_hour >= 12 && local->tm_hour < 18 ? "Good afternoon"
+                        : local->tm_hour >= 18 && local->tm_hour < 23 ? "Good evening" : "Good night";
+    if (!person.empty()) {
+        title += ", " + person.substr(0, person.find(' '));  // the first name
     }
-    if (!noresp.empty()) return {"The " + noresp + " didn't answer.", "Nothing changed. Try again when you like."};
-    if (!hub.status.live) return {"Dry-run. No device is contacted.", when};
+    if (d.camera && hub.status.live && d.camera->known && d.camera->has_streaming && !d.camera->streaming) {
+        return {title, "The camera isn't answering: tap Camera to see more.", true};
+    }
+    if (!noresp.empty()) return {title, "The " + noresp + " didn't answer. Nothing changed.", true};
+    if (!hub.status.live) return {title, "Dry run: no device is contacted.", true};
     std::vector<std::string> quiet;
     for (const Item &b : d.bulbs) if (!b.known) {
             quiet.push_back(b.name);
@@ -351,9 +356,9 @@ std::pair<std::string, std::string> status_sentence(const Derived &d, const stru
             }) if (*k && !(*k)->known) {
             quiet.push_back((*k)->name);
         }
-    if (quiet.size() == 1) return {quiet[0] + " is not reporting.", when};
-    if (quiet.size() > 1) return {std::to_string(quiet.size()) + " devices are not reporting.", when};
-    return {"All is well at home.", when};
+    if (quiet.size() == 1) return {title, quiet[0] + " isn't reporting.", true};
+    if (quiet.size() > 1) return {title, std::to_string(quiet.size()) + " devices aren't reporting.", true};
+    return {title, when, false};
 }
 
 }  // namespace home

@@ -18,10 +18,17 @@
   your Paseo agents; a guest is told to sign in.
 - **Cyrillic** (Bulgarian, Russian, Ukrainian), the euro sign and a few more
   symbols on every screen, instead of boxes.
+- **A new chat when you come back**: opening Swifty (or holding the AI key)
+  after a few quiet minutes starts afresh; the chat before waits in Chats. A
+  followed agent's card and result stay in the chat you asked from, and a note
+  you can tap takes you there.
+- **Home greets you**: "Good evening, Alex", with the date below, or what
+  needs attention (a device that isn't reporting) in amber.
 - Swifty takes a photo only when asked to look, and reads a spoken request
   that came out misheard together with what was said before.
-- Fixed: switching to another Wi-Fi network could leave the board stuck on the
-  old one; Bulgarian web search results made every later Swifty reply fail; a
+- Fixed: scrolling with the board turned sideways broke text into pieces that
+  moved apart; switching to another Wi-Fi network could leave the board stuck on
+  the old one; Bulgarian web search results made every later Swifty reply fail; a
   shortcut's question to a thinking model came back empty; a dictated note
   added to one that was gone; the avatar's initial, the sign-in badge and the
   alert count sat off their circles' centres.

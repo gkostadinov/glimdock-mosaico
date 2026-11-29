@@ -616,7 +616,7 @@ void render_launcher(int radius)
     glim.alerts = 3;  // the icon badge
     home_summary_t home{};
     home.started = home.paired = home.connected = true;
-    strcpy(home.title, "All is well at home.");
+    strcpy(home.title, "Good evening");
     home.lights = true;
     home.lights_pct = 68;
     home.lights_on = 2;

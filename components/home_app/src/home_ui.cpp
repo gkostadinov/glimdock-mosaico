@@ -933,7 +933,8 @@ void home_page()
 {
     struct tm local {};
     const bool timed = displayClockTm(time(nullptr), uint8_t(prefs_clock_zone()), local);
-    auto [title, hint] = status_sentence(G.d, timed ? &local : nullptr, G.noresp);
+    const Heading heading = status_sentence(G.d, timed ? &local : nullptr, G.noresp);
+    const std::string &title = heading.title, &hint = heading.hint;
     lv_obj_t *sc = scroller(G.root, 0);
     float y = 12;
     text(sc, title, PAD + 2, y, 250, c.text, fit(title, 250, 18, true, 13), semi());
@@ -943,7 +944,7 @@ void home_page()
     lv_obj_t *more = pressable(box(sc, VIEW - 46, 8, 36, 36, more_o));
     text(more, "\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2", 0, 9, 36, c.text2, 12, semi(LV_TEXT_ALIGN_CENTER));
     click(more, [] { open(Page::Settings); });
-    text(sc, hint, PAD + 2, y + 26, 250, c.text2, 10);
+    text(sc, hint, PAD + 2, y + 26, 250, heading.alert ? c.amber : c.text2, 10);
     y += 48;
     // Rooms with something this display can see (web home.js), as tall pills
     // in a row that keeps its place across refreshes.
@@ -2315,9 +2316,9 @@ extern "C" void home_app_summary(home_summary_t *out)
     const Derived d = build();
     struct tm local {};
     const bool timed = displayClockTm(time(nullptr), uint8_t(prefs_clock_zone()), local);
-    auto [title, hint] = status_sentence(d, timed ? &local : nullptr, G.noresp);
-    strlcpy(out->title, title.c_str(), sizeof(out->title));
-    strlcpy(out->hint, hint.c_str(), sizeof(out->hint));
+    const Heading heading = status_sentence(d, timed ? &local : nullptr, G.noresp);
+    strlcpy(out->title, heading.title.c_str(), sizeof(out->title));
+    strlcpy(out->hint, heading.hint.c_str(), sizeof(out->hint));
     if (!d.bulbs.empty()) {
         const LightsSummary l = lights_summary(d.bulbs);
         out->lights = true;
