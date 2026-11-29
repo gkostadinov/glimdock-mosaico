@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- **Ridgeback**, a tenth game: an off-road expedition in a 4x4 pickup across
+  four regions, from pine hills and autumn birches to red mesas and a snowy
+  pass. Crawl over rocks, through mud, sand, rivers and deep snow with low
+  range, lockers and aired-down tyres; winch to a tree or a rock when stuck.
+  Camps give you jobs (cargo to deliver, places to scout, timed trials), fuel,
+  repairs, paint and a garage of ten parts in four tiers; places you find fill
+  the logbook and the map fills in as you go. Reputation opens the pass to the
+  next region. Day turns to night, rain, dust and snow come and go, and the
+  truck gets muddy, dusty, wet and snowed on. It never ends, and your progress
+  is kept.
+- **Ridge Rally's dust** billows and drifts, its puddles splash and its knocks
+  throw chips, with the new effects.
+- Games can have their own buttons, short messages, a menu card and saved
+  progress; a few drawing helpers are faster for every game.
+
 ## 1.3.0
 
 The board recognises you when you come back, and Swifty listens live,
