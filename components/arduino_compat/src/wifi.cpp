@@ -26,6 +26,42 @@ char board_ssid[33], board_password[65];
 std::mutex callbacks_mutex;
 std::vector<std::pair<WiFiEvent_t, WiFiEventCb>> callbacks;
 
+// A station config waiting for the driver. esp_wifi_set_config refuses
+// (ESP_ERR_WIFI_STATE) while the station is busy connecting, which with
+// auto-reconnect retrying a network that is gone is most of the time; the
+// disconnect begin() asks for ends that attempt, and its event applies this.
+std::mutex pending_mutex;
+wifi_config_t pending_config;
+bool pending = false;
+
+enum class Apply : uint8_t { None, Done, Busy, Failed };
+
+Apply apply_pending()
+{
+    std::lock_guard<std::mutex> lock(pending_mutex);
+    if (!pending) {
+        return Apply::None;
+    }
+    const esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &pending_config);
+    if (err == ESP_ERR_WIFI_STATE) {
+        return Apply::Busy;
+    }
+    pending = false;
+    memset(&pending_config, 0, sizeof(pending_config));
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "station config: %s", esp_err_to_name(err));
+        return Apply::Failed;
+    }
+    return Apply::Done;
+}
+
+void drop_pending()
+{
+    std::lock_guard<std::mutex> lock(pending_mutex);
+    pending = false;
+    memset(&pending_config, 0, sizeof(pending_config));
+}
+
 void dispatch(WiFiEvent_t event, const WiFiEventInfo_t &info)
 {
     std::vector<WiFiEventCb> matching;
@@ -81,7 +117,12 @@ void WiFiClass::handle_event(int32_t id, void *data, bool ip_event)
                      : WL_DISCONNECTED;
         ESP_LOGW(TAG, "station disconnected, reason %u", unsigned(event->reason));
         dispatch(ARDUINO_EVENT_WIFI_STA_DISCONNECTED, info);
-        if (sta_wanted && auto_reconnect_ && !reconnect_held) {
+        // A network begin() switched to while the station was busy: it is
+        // free now. Never retry the old network over a switch still waiting.
+        const Apply switched = apply_pending();
+        if (switched == Apply::Busy) {
+            ESP_LOGW(TAG, "station still busy; the network switch waits");
+        } else if (sta_wanted && !reconnect_held && (switched == Apply::Done || auto_reconnect_)) {
             esp_wifi_connect();
         }
         break;
@@ -137,7 +178,7 @@ void WiFiClass::setBoardNetwork(const char *ssid, const char *password)
 void WiFiClass::holdReconnect(bool hold)
 {
     reconnect_held = hold;
-    if (!hold && init() && sta_wanted && sta_status != WL_CONNECTED) {
+    if (!hold && init() && sta_wanted && sta_status != WL_CONNECTED && apply_pending() != Apply::Busy) {
         esp_wifi_connect();
     }
 }
@@ -171,30 +212,40 @@ wl_status_t WiFiClass::begin(const char *ssid, const char *password)
         return WL_CONNECT_FAILED;
     }
     wifi_config_t config{};
-    // Same network as the one already joined: keep the association.
-    if (esp_wifi_get_config(WIFI_IF_STA, &config) == ESP_OK && sta_wanted &&
-            !strncmp(reinterpret_cast<const char *>(config.sta.ssid), ssid, sizeof(config.sta.ssid)) &&
-            !strncmp(reinterpret_cast<const char *>(config.sta.password), password ? password : "",
-                     sizeof(config.sta.password))) {
+    // Same network as the one already joined: keep the association (and
+    // forget a switch elsewhere still waiting for the station).
+    const bool same = esp_wifi_get_config(WIFI_IF_STA, &config) == ESP_OK && sta_wanted &&
+                      !strncmp(reinterpret_cast<const char *>(config.sta.ssid), ssid, sizeof(config.sta.ssid)) &&
+                      !strncmp(reinterpret_cast<const char *>(config.sta.password), password, sizeof(config.sta.password));
+    memset(&config, 0, sizeof(config));
+    if (same) {
+        drop_pending();
         return status();
     }
-    config = {};
-    strlcpy(reinterpret_cast<char *>(config.sta.ssid), ssid, sizeof(config.sta.ssid));
-    if (password) {
-        strlcpy(reinterpret_cast<char *>(config.sta.password), password, sizeof(config.sta.password));
+    {
+        std::lock_guard<std::mutex> lock(pending_mutex);
+        memset(&pending_config, 0, sizeof(pending_config));
+        strlcpy(reinterpret_cast<char *>(pending_config.sta.ssid), ssid, sizeof(pending_config.sta.ssid));
+        strlcpy(reinterpret_cast<char *>(pending_config.sta.password), password, sizeof(pending_config.sta.password));
+        pending_config.sta.threshold.authmode = password[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
+        pending_config.sta.pmf_cfg.capable = true;
+        pending = true;
     }
-    config.sta.threshold.authmode = password && password[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
-    config.sta.pmf_cfg.capable = true;
     sta_wanted = true;
     esp_wifi_disconnect();
     sta_status = WL_DISCONNECTED;
-    esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &config);
-    memset(&config, 0, sizeof(config));
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "station config: %s", esp_err_to_name(err));
+    switch (apply_pending()) {
+    case Apply::Done:
+        esp_wifi_connect();
+        break;
+    case Apply::Busy:  // the disconnect's event switches it (handle_event)
+        ESP_LOGI(TAG, "station busy connecting; switching networks once it stops");
+        break;
+    case Apply::None:  // that event came first and switched it already
+        break;
+    case Apply::Failed:
         return WL_CONNECT_FAILED;
     }
-    esp_wifi_connect();
     return status();
 }
 
@@ -237,6 +288,7 @@ bool WiFiClass::disconnect(bool)
         return false;
     }
     sta_wanted = false;
+    drop_pending();
     sta_ip = 0;
     sta_status = WL_DISCONNECTED;
     return esp_wifi_disconnect() == ESP_OK;
@@ -248,7 +300,7 @@ bool WiFiClass::reconnect()
         return false;
     }
     esp_wifi_disconnect();
-    return esp_wifi_connect() == ESP_OK;
+    return apply_pending() != Apply::Busy && esp_wifi_connect() == ESP_OK;
 }
 
 bool WiFiClass::setSleep(bool)

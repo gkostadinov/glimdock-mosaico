@@ -30,6 +30,7 @@ constexpr int64_t OFFLINE_BEFORE_FALLBACK_US = 30 * 1000000LL;
 constexpr int64_t FALLBACK_RETRY_US = 90 * 1000000LL;
 constexpr int64_t RETURN_CHECK_US = 3 * 60 * 1000000LL;
 constexpr int64_t SCAN_START_TIMEOUT_US = 4 * 1000000LL, SCAN_TIMEOUT_US = 10 * 1000000LL;
+constexpr int64_t RADIO_CHECK_US = 10 * 1000000LL;
 
 struct Known {
     std::string ssid, password;
@@ -64,7 +65,7 @@ int64_t scan_since = 0;
 std::atomic<bool> scan_done{false};
 std::vector<BoardWifiNetwork> results;
 
-int64_t offline_since = 0, next_fallback = 0, next_return_check = 0;
+int64_t offline_since = 0, next_fallback = 0, next_return_check = 0, next_radio_check = 0;
 
 int64_t now_us()
 {
@@ -215,8 +216,21 @@ void apply(const Known &k)
     }
     WiFi.setBoardNetwork(want.ssid.c_str(), want.password.c_str());
     glimdock_app_set_platform_wifi(want.ssid.c_str(), want.password.c_str());
-    WiFi.begin(want.ssid.c_str(), want.password.c_str());
+    if (WiFi.begin(want.ssid.c_str(), want.password.c_str()) == WL_CONNECT_FAILED) {
+        ESP_LOGW(TAG, "the radio refused the network; asking again shortly");  // radio_on_want() does
+    }
     offline_since = now_us();
+}
+
+// Whether the radio is set up for want (begin() can be refused, or still be
+// waiting for the station to stop retrying the network it was on).
+bool radio_on_want()
+{
+    wifi_config_t config{};
+    const bool same = esp_wifi_get_config(WIFI_IF_STA, &config) == ESP_OK &&
+                      !strncmp(reinterpret_cast<const char *>(config.sta.ssid), want.ssid.c_str(), sizeof(config.sta.ssid));
+    mbedtls_platform_zeroize(&config, sizeof(config));
+    return same;
 }
 
 // The network to start on: the chosen one, else the last saved, else Vibe Mode's.
@@ -453,6 +467,17 @@ void board_wifi_poll()
     }
     if (!offline_since) {
         offline_since = now;
+    }
+    // Offline with the radio still on another network than want: a switch it
+    // never took. Ask again (keeping the time offline, for the fallback below).
+    if (scan == Scan::None && now > next_radio_check) {
+        next_radio_check = now + RADIO_CHECK_US;
+        if (!radio_on_want()) {
+            ESP_LOGW(TAG, "the radio is still on another network; switching again");
+            const int64_t since = offline_since;
+            apply(want);
+            offline_since = since;
+        }
     }
     // Away from the network for a while: another one it knows may be in range.
     const size_t candidates = saved.size() + (!vibe.ssid.empty() && !find_saved(vibe.ssid) ? 1 : 0);
