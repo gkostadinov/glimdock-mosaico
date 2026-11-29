@@ -22,6 +22,7 @@ enum : uint32_t {
     EV_OVER = 1u << 3,    // the game ended
     EV_POWER = 1u << 4,   // the game's action (a flare), a refill
     EV_WARN = 1u << 5,    // running low (oil, time, height)
+    EV_SAVE = 1u << 6,    // progress worth keeping now: the app saves the game's blob (save())
 };
 
 // Steering in -1..1 (x right, y forward or up the screen) from a finger or a
@@ -32,9 +33,34 @@ enum : uint32_t {
 // (level is the middle), rather than a drag's push. left, right: held down
 // (a finger on that half of the screen, or the Interaction module's button:
 // flippers); shake: the board was shaken (a nudge).
+// button: one of the game's own HUD buttons was tapped (its index, else -1);
+// choice: a row of the game's menu was tapped (its index; -2: closed).
 struct Input {
     float x = 0, y = 0, turn = 0;
     bool action = false, absolute = false, left = false, right = false, shake = false;
+    int button = -1, choice = -1;
+};
+
+// A game's own buttons, in a row along the bottom (toggles light up when on).
+constexpr int HUD_BUTTONS = 4;
+struct HudButton {
+    char label[12] = "";  // empty: not shown
+    bool on = false;
+};
+
+// A card the app shows over the frame while it is open (a camp's garage, a
+// job board): a title, a line or two, up to six rows (each its words and a
+// note on the right; a row not enabled is shown but can't be tapped) and a
+// way out. The game changes seq whenever its words change.
+constexpr int MENU_ROWS = 6;
+struct Menu {
+    uint32_t seq = 0;
+    bool open = false;
+    char title[32] = "", body[120] = "";
+    int rows = 0;
+    char row[MENU_ROWS][40] = {}, note[MENU_ROWS][20] = {};
+    bool enabled[MENU_ROWS] = {};
+    char close[16] = "Close";
 };
 
 // What the app shows over the frame.
@@ -49,6 +75,9 @@ struct Hud {
     const char *meter2_name = "";
     int stage = 0;                 // how far into its difficulty a run is (0: the game has no stages)
     char line[64] = "";            // a short status: "Depth 2 · 3 of 6 shards"
+    HudButton button[HUD_BUTTONS];  // the game's own buttons (Input::button)
+    char toast[64] = "";            // a short message shown for a moment when toast_seq changes
+    uint32_t toast_seq = 0;
 };
 
 class Game {
@@ -63,6 +92,22 @@ public:
     virtual const char *ending() const = 0;
     // The frame is drawn column-major (x * H + y): see games_common.h.
     virtual bool transposed() const
+    {
+        return false;
+    }
+    // A card to show over the frame (nullptr or not open: none).
+    virtual const Menu *menu() const
+    {
+        return nullptr;
+    }
+    // Progress kept between runs: the game's blob (at most capacity bytes;
+    // returns its size, 0: nothing to keep), and back (after reset(), for a
+    // played run; false: not taken, the run starts afresh).
+    virtual int save(uint8_t *, int) const
+    {
+        return 0;
+    }
+    virtual bool load(const uint8_t *, int)
     {
         return false;
     }

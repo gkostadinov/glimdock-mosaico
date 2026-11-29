@@ -16,6 +16,11 @@
 // (levelled to however it is held when a game starts or resumes), turning the
 // board turns Ember Crypt's view (gyroscope), and a shake is the action. The
 // Interaction sub-board's buttons are the action too, and its lights flash.
+//
+// A game may also have its own buttons along the bottom (Hud::button), short
+// messages (Hud::toast), a card of choices over the frame (Game::menu()) and
+// progress kept in NVS (Game::save()/load(): blob "save<game>", written here
+// on the LVGL task when the game asks with EV_SAVE, read back for a new run).
 #include "games_app.h"
 
 #include <math.h>
@@ -26,6 +31,7 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <new>
 
 #include "esp_log.h"
 #include "games_common.h"
@@ -112,7 +118,7 @@ const Info INFO[games::GAME_COUNT] = {
         {0xB0F8FF, 0x7A3CFF, 0x5AF0FF, 0x0C0A30, 0x22185A, 0x0A0826}
     },
 };
-constexpr int THUMB = 104, FRAME_MS = 33;
+constexpr int THUMB = 104, FRAME_MS = 33, SAVE_CAP = 2048, LOG_CAP = 384;
 #ifndef ESP_PLATFORM
 bool preview_autoplay = false;  // the host preview: played games steer themselves
 #endif
@@ -147,8 +153,15 @@ struct Shared {
     bool hold_left = false, hold_right = false;  // fingers on the screen's halves (flippers)
     float pad_x = 0, pad_y = 0;
     int taps = 0;
+    int button = -1, choice = -1;  // a game's button, a row of its menu, tapped (-2: the menu closed)
+    uint8_t *load = nullptr;        // the saved progress for a new run of load_game (load_len bytes)
+    int load_len = 0, load_game = -1;
     // from the game task, for the run reset_seq started
     games::Hud hud;
+    games::Menu *menu = nullptr;  // (in PSRAM)
+    uint8_t *save = nullptr;  // progress to keep (the LVGL task writes it to NVS)
+    int save_len = 0, save_game = -1;
+    bool save_pending = false;
     uint32_t result_seq = 0;
     bool over = false;
     const char *ending = "";
@@ -161,6 +174,8 @@ struct Task {
     std::atomic<bool> active{false};
     std::atomic<int> pending{-1}, shown{0};
     uint16_t *frame[3] = {}, *thumbs[games::GAME_COUNT] = {};
+    uint8_t *scratch = nullptr;  // the task's own copy of a save
+    char *log = nullptr;         // the profile's words for the log line
     std::atomic<bool> transposed[3] = {};  // each frame's layout (games_common.h)
     lv_image_dsc_t thumb_dsc[games::GAME_COUNT] = {};
     std::unique_ptr<games::Game> games[games::GAME_COUNT];
@@ -197,6 +212,19 @@ struct {
     // hud
     lv_obj_t *hud = nullptr, *h_score = nullptr, *h_line = nullptr, *h_fill = nullptr, *h_name = nullptr;
     lv_obj_t *h_name2 = nullptr, *h_track2 = nullptr, *h_fill2 = nullptr;  // a second meter (Ridge Rally's car)
+    lv_obj_t *h_btn[games::HUD_BUTTONS] = {}, *h_toast = nullptr;  // the game's own buttons, its messages
+    char shown_btn[games::HUD_BUTTONS][12] = {};
+    bool shown_on[games::HUD_BUTTONS] = {};
+    uint32_t shown_toast = 0;
+    int64_t toast_until = 0;
+    // the game's menu card
+    lv_obj_t *menu = nullptr, *m_title = nullptr, *m_body = nullptr, *m_row[games::MENU_ROWS] = {}, *m_text[games::MENU_ROWS] = {};
+    lv_obj_t *m_note[games::MENU_ROWS] = {}, *m_close = nullptr;
+    uint32_t shown_menu = 0;
+    bool menu_up = false;
+    uint8_t *save_copy = nullptr;  // the LVGL task's copy of a save, for NVS
+    games::Hud *hud_copy = nullptr;  // tick()'s copies (in PSRAM, off the LVGL task's stack)
+    games::Menu *menu_copy = nullptr;
     // cards
     lv_obj_t *paused = nullptr, *over = nullptr, *o_title = nullptr, *o_reason = nullptr, *o_score = nullptr, *o_best = nullptr;
     lv_obj_t *resume = nullptr, *again = nullptr;
@@ -258,6 +286,34 @@ void save_best(int game)
         nvs_commit(h);
         nvs_close(h);
     }
+}
+
+// A game's progress: kept as a blob, read back for a new run (LVGL task).
+void save_progress(int game, const uint8_t *data, int len)
+{
+    nvs_handle_t h;
+    if (nvs_open("games", NVS_READWRITE, &h) == ESP_OK) {
+        char key[8];
+        snprintf(key, sizeof(key), "save%d", game);
+        if (nvs_set_blob(h, key, data, size_t(len)) == ESP_OK) {
+            nvs_commit(h);
+        }
+        nvs_close(h);
+    }
+}
+
+int load_progress(int game, uint8_t *out, int cap)
+{
+    nvs_handle_t h;
+    if (nvs_open("games", NVS_READONLY, &h) != ESP_OK) {
+        return 0;
+    }
+    char key[8];
+    snprintf(key, sizeof(key), "save%d", game);
+    size_t len = size_t(cap);
+    const bool ok = nvs_get_blob(h, key, out, &len) == ESP_OK;
+    nvs_close(h);
+    return ok ? int(len) : 0;
 }
 
 // 12,340
@@ -373,7 +429,7 @@ void make_thumbnails()
 // One turn of the task: step, draw, hand the frame over. False: nothing to do.
 bool frame_once()
 {
-    int game, taps;
+    int game, taps, button, choice;
     bool demo, run, tilt, flip, down, thumbs_wanted, hold_left, hold_right;
     int64_t hold_until;
     float pad_x, pad_y;
@@ -386,6 +442,8 @@ bool frame_once()
         reset_seq = T.s.reset_seq, level_seq = T.s.level_seq;
         down = T.s.down, pad_x = T.s.pad_x, pad_y = T.s.pad_y, taps = T.s.taps;
         T.s.taps = 0;
+        button = T.s.button, choice = T.s.choice;
+        T.s.button = T.s.choice = -1;
         thumbs_wanted = T.s.thumbs_wanted;
     }
     if (thumbs_wanted && !T.thumbs_done) {
@@ -405,6 +463,19 @@ bool frame_once()
         T.reset_seq = reset_seq;
         g.set_bot(false);  // (the host preview's pilot plays only the run it was given)
         g.reset(uint32_t(t0) ^ 0x5A5A1234u, demo);
+        if (!demo && T.scratch) {  // a played run goes on from the progress kept
+            int len = 0;
+            {
+                std::lock_guard<std::mutex> l(T.s.m);
+                if (T.s.load_game == game && T.s.load_len > 0) {
+                    len = std::min(T.s.load_len, SAVE_CAP);
+                    memcpy(T.scratch, T.s.load, size_t(len));
+                }
+            }
+            if (len > 0) {
+                g.load(T.scratch, len);
+            }
+        }
         g.take_events();
         T.level_now = true;
     }
@@ -422,20 +493,35 @@ bool frame_once()
         T.level_now = true;
     }
     const bool live = !demo && !holding;
-    const games::Input in = read_input(dt, tilt && !demo, down && !demo, pad_x, pad_y, live ? taps : 0, flip, live && hold_left,
-                                       live && hold_right);
+    games::Input in = read_input(dt, tilt && !demo, down && !demo, pad_x, pad_y, live ? taps : 0, flip, live && hold_left,
+                                 live && hold_right);
+    in.button = live ? button : -1;
+    in.choice = live ? choice : -1;
     if (!holding) {
         g.step(dt, in);
     }
     games::Hud hud;
     g.hud(&hud);
     const uint32_t ev = g.take_events();
+    const games::Menu *menu = demo ? nullptr : g.menu();
+    const int save_len = !demo && (ev & games::EV_SAVE) && T.scratch ? g.save(T.scratch, SAVE_CAP) : 0;
     {
         std::lock_guard<std::mutex> l(T.s.m);
         if (T.s.reset_seq != reset_seq) {
             return false;  // a new run was asked for meanwhile: this one is stale
         }
         T.s.hud = hud;
+        if (T.s.menu) {
+            if (menu) {
+                *T.s.menu = *menu;
+            } else {
+                T.s.menu->open = false;
+            }
+        }
+        if (save_len > 0 && T.s.save) {
+            memcpy(T.s.save, T.scratch, size_t(save_len));
+            T.s.save_len = save_len, T.s.save_game = game, T.s.save_pending = true;
+        }
         T.s.result_seq = reset_seq;
         T.s.events |= ev;
         T.s.over = g.over();
@@ -476,8 +562,8 @@ void game_task(void *)
         }
         if (now - T.stats_us > 10000000) {
             if (T.frames) {
-                char sections[96];
-                game_at(T.game).profile(sections, sizeof(sections));
+                char *sections = T.log;
+                game_at(T.game).profile(sections, LOG_CAP);
                 ESP_LOGI(TAG, "game %d: %.1f fps; a frame: step %.1f ms, draw %.1f ms (%s)", T.game,
                          T.frames * 1e6 / double(now - T.stats_us), T.step_us / 1000.0 / T.frames, T.render_us / 1000.0 / T.frames,
                          sections);
@@ -795,6 +881,19 @@ void swipe_cb(lv_event_t *)
     }
 }
 
+// The game's own buttons and its menu's rows: the task takes them on its next step.
+void game_button_cb(lv_event_t *e)
+{
+    std::lock_guard<std::mutex> l(T.s.m);
+    T.s.button = int(intptr_t(lv_event_get_user_data(e)));
+}
+
+void menu_row_cb(lv_event_t *e)
+{
+    std::lock_guard<std::mutex> l(T.s.m);
+    T.s.choice = int(intptr_t(lv_event_get_user_data(e)));
+}
+
 // Which halves of the screen have a finger on them (flippers): every finger
 // the panel reports, or LVGL's one pointer where only that is known.
 // Called with T.s.m held.
@@ -855,6 +954,83 @@ void frame_touch_cb(lv_event_t *e)
     }
 }
 
+// ---- a game's own buttons, messages and menu card ------------------------------------------------
+void style_game_button(lv_obj_t *b, bool on)
+{
+    set_bg_color(b, lv_color_hex(on ? INFO[G.game].accent.lo : 0x000000));
+    lv_obj_set_style_bg_opa(b, on ? LV_OPA_COVER : LV_OPA_50, 0);
+    lv_obj_set_style_border_opa(b, on ? LV_OPA_60 : LV_OPA_20, 0);
+}
+
+void fill_menu(const games::Menu &m)
+{
+    set_text(G.m_title, m.title);
+    set_text_color(G.m_title, lv_color_hex(INFO[G.game].accent.hi));
+    set_text(G.m_body, m.body);
+    for (int i = 0; i < games::MENU_ROWS; ++i) {
+        const bool shown = i < m.rows && m.row[i][0];
+        set_hidden(G.m_row[i], !shown);
+        if (!shown) {
+            continue;
+        }
+        set_text(G.m_text[i], m.row[i]);
+        set_text(G.m_note[i], m.note[i]);
+        set_text_color(G.m_text[i], lv_color_hex(m.enabled[i] ? TEXT : TEXT3));
+        set_text_color(G.m_note[i], lv_color_hex(m.enabled[i] ? INFO[G.game].accent.glow : TEXT3));
+        if (m.enabled[i]) {
+            lv_obj_add_flag(G.m_row[i], LV_OBJ_FLAG_CLICKABLE);
+        } else {
+            lv_obj_remove_flag(G.m_row[i], LV_OBJ_FLAG_CLICKABLE);
+        }
+    }
+    set_text(lv_obj_get_child(G.m_close, 0), m.close[0] ? m.close : "Close");
+}
+
+void show_game_extras(const games::Hud &hud, const games::Menu &menu)
+{
+    const bool menu_up = menu.open;
+    if (menu_up && (!G.menu_up || menu.seq != G.shown_menu)) {
+        fill_menu(menu);
+        G.shown_menu = menu.seq;
+    }
+    if (menu_up != G.menu_up) {
+        set_hidden(G.menu, !menu_up);
+        G.menu_up = menu_up;
+    }
+    for (int i = 0; i < games::HUD_BUTTONS; ++i) {
+        const games::HudButton &b = hud.button[i];
+        const bool shown = b.label[0] && !menu_up;
+        set_hidden(G.h_btn[i], !shown);
+        if (!shown) {
+            continue;
+        }
+        if (strcmp(b.label, G.shown_btn[i])) {
+            set_text(lv_obj_get_child(G.h_btn[i], 0), b.label);
+            snprintf(G.shown_btn[i], sizeof(G.shown_btn[i]), "%s", b.label);
+        }
+        if (b.on != G.shown_on[i]) {
+            style_game_button(G.h_btn[i], b.on);
+            G.shown_on[i] = b.on;
+        }
+    }
+    const int64_t now = now_us();
+    if (hud.toast_seq != G.shown_toast) {
+        G.shown_toast = hud.toast_seq;
+        if (hud.toast[0]) {
+            set_text(G.h_toast, hud.toast);
+            const int w = std::min(PANEL - 64, text_width(hud.toast, 15, true) + 36);
+            lv_obj_set_width(G.h_toast, w);
+            lv_obj_set_x(G.h_toast, (PANEL - w) / 2);
+            set_hidden(G.h_toast, false);
+            G.toast_until = now + 2800000;
+        }
+    }
+    if (G.toast_until && now > G.toast_until) {
+        G.toast_until = 0;
+        set_hidden(G.h_toast, true);
+    }
+}
+
 // ---- the UI's own beat: swap images, the HUD, sounds, game over ---------------------------------
 void tick(lv_timer_t *)
 {
@@ -868,10 +1044,12 @@ void tick(lv_timer_t *)
         lv_obj_invalidate(G.frame);
         wake_task();
     }
-    games::Hud hud;
+    games::Hud &hud = *G.hud_copy;
+    games::Menu &menu = *G.menu_copy;
     uint32_t events;
     bool over, thumbs;
     const char *ending;
+    int save_len = 0, save_game = -1;
     {
         std::lock_guard<std::mutex> l(T.s.m);
         hud = T.s.hud;
@@ -880,6 +1058,15 @@ void tick(lv_timer_t *)
         over = T.s.over && T.s.result_seq == T.s.reset_seq;
         ending = T.s.ending;
         thumbs = T.s.thumbs_ready;
+        menu = *T.s.menu;
+        if (T.s.save_pending && G.save_copy) {
+            save_len = T.s.save_len, save_game = T.s.save_game;
+            memcpy(G.save_copy, T.s.save, size_t(save_len));
+            T.s.save_pending = false;
+        }
+    }
+    if (save_len > 0) {
+        save_progress(save_game, G.save_copy, save_len);
     }
     if (thumbs && !G.thumbs_shown) {
         G.thumbs_shown = true;
@@ -952,6 +1139,11 @@ void tick(lv_timer_t *)
             G.shown_color2 = hud.meter2_color;
         }
     }
+    show_game_extras(hud, menu);
+    if ((events & games::EV_SAVE) && hud.score > 0 && uint32_t(hud.score) > G.best[G.game]) {  // a game that never ends: its best as it goes
+        G.best[G.game] = uint32_t(hud.score);
+        save_best(G.game);
+    }
     // what happened: one sound, a buzz, the sub-board's lights
     if (events) {
         const Accent &a = INFO[G.game].accent;
@@ -1015,6 +1207,10 @@ void show(Mode mode)
     set_hidden(G.frame, mode == Mode::Picker);
     set_hidden(G.title, mode != Mode::Title);
     set_hidden(G.hud, mode != Mode::Play);
+    if (mode != Mode::Play && G.menu) {
+        set_hidden(G.menu, true);
+        G.menu_up = false;
+    }
     set_hidden(G.paused, mode != Mode::Paused);
     set_hidden(G.over, mode != Mode::Over);
     if (G.hooks.hold) {
@@ -1034,6 +1230,18 @@ void show(Mode mode)
         const bool resume = previous == Mode::Paused;
         G.shown_score = -1, G.shown_fill = -1, G.shown_color = 0, G.shown_line[0] = 0;
         G.shown_fill2 = -1, G.shown_color2 = 0;
+        if (!resume) {  // a new run: the progress kept, for the task to give the game
+            G.shown_toast = 0;
+            G.shown_menu = 0;
+            set_hidden(G.h_toast, true);
+            const int len = G.save_copy ? load_progress(G.game, G.save_copy, SAVE_CAP) : 0;
+            std::lock_guard<std::mutex> l(T.s.m);
+            if (T.s.load && len > 0) {
+                memcpy(T.s.load, G.save_copy, size_t(len));
+            }
+            T.s.load_len = len, T.s.load_game = G.game;
+            T.s.button = T.s.choice = -1;
+        }
         command(G.game, false, true, !resume, 30, H, 32);
         relevel();
         // With Tilt: a moment to hold the board the way you'll play; the tilt
@@ -1153,10 +1361,50 @@ void build_hud(lv_obj_t *s)
     G.h_line = label(G.hud, "", 60, 70, PANEL - 120, TEXT, 13, false, LV_TEXT_ALIGN_CENTER);
     lv_obj_t *pause = round_button(G.hud, 400, 28, 46, "pause");
     on_click(pause, pause_cb);
+    for (int i = 0; i < games::HUD_BUTTONS; ++i) {  // the game's own buttons, along the bottom
+        G.h_btn[i] = box(G.hud, 44 + i * 100, 412, 92, 42, 21);
+        lv_obj_set_style_border_color(G.h_btn[i], lv_color_hex(0xFFFFFF), 0);
+        lv_obj_set_style_border_width(G.h_btn[i], 1, 0);
+        style_game_button(G.h_btn[i], false);
+        label(G.h_btn[i], "", 0, 11, 92, TEXT, 15, true, LV_TEXT_ALIGN_CENTER);
+        press_fx(G.h_btn[i]);
+        on_click(G.h_btn[i], game_button_cb, i);
+        lv_obj_add_flag(G.h_btn[i], LV_OBJ_FLAG_HIDDEN);
+    }
+    G.h_toast = label(G.hud, "", 60, 104, PANEL - 120, TEXT, 15, true, LV_TEXT_ALIGN_CENTER);
+    lv_obj_set_style_bg_color(G.h_toast, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_opa(G.h_toast, LV_OPA_60, 0);
+    lv_obj_set_style_radius(G.h_toast, 16, 0);
+    lv_obj_set_style_pad_ver(G.h_toast, 7, 0);
+    lv_obj_set_height(G.h_toast, LV_SIZE_CONTENT);
+    lv_obj_add_flag(G.h_toast, LV_OBJ_FLAG_HIDDEN);
     G.h_ready = label(G.hud, "Hold the board the way you'll play", 40, 170, PANEL - 80, TEXT, 20, true, LV_TEXT_ALIGN_CENTER);
     G.h_count = label(G.hud, "3", 0, 206, PANEL, TEXT, 64, true, LV_TEXT_ALIGN_CENTER);
     lv_obj_add_flag(G.h_ready, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(G.h_count, LV_OBJ_FLAG_HIDDEN);
+}
+
+// The game's menu: a card of up to six rows over the frame, and a way out.
+void build_menu(lv_obj_t *s)
+{
+    G.menu = layer(s, false);
+    lv_obj_add_flag(G.menu, LV_OBJ_FLAG_CLICKABLE);  // takes the touches the frame would
+    lv_obj_t *card = glass(G.menu, 34, 26, PANEL - 68, 428, 30, INFO[0].accent);
+    lv_obj_remove_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+    G.m_title = label(card, "", 22, 16, PANEL - 112, TEXT, 22, true);
+    G.m_body = label(card, "", 22, 48, PANEL - 112, TEXT2, 14, false);
+    wrap_label(G.m_body);
+    for (int i = 0; i < games::MENU_ROWS; ++i) {
+        G.m_row[i] = box(card, 14, 106 + i * 44, PANEL - 96, 40, 14);
+        lv_obj_set_style_bg_color(G.m_row[i], lv_color_hex(FIELD), 0);
+        lv_obj_set_style_bg_opa(G.m_row[i], LV_OPA_COVER, 0);
+        press_fx(G.m_row[i]);
+        on_click(G.m_row[i], menu_row_cb, i);
+        G.m_text[i] = label(G.m_row[i], "", 14, 11, PANEL - 230, TEXT, 15, true);
+        G.m_note[i] = label(G.m_row[i], "", PANEL - 226, 11, 112, TEXT2, 14, true, LV_TEXT_ALIGN_RIGHT);
+    }
+    G.m_close = field_button(card, (PANEL - 68) / 2 - 100, 374, 200, 42, "Close", 16);
+    on_click(G.m_close, menu_row_cb, -2);
 }
 
 void build_cards(lv_obj_t *s)
@@ -1195,7 +1443,16 @@ bool alloc_buffers()
     for (int i = 0; i < games::GAME_COUNT; ++i) {
         T.thumbs[i] = static_cast<uint16_t *>(big_alloc(size_t(THUMB) * THUMB * 2));
     }
-    bool ok = T.frame[0] && T.frame[1] && T.frame[2];
+    T.scratch = static_cast<uint8_t *>(big_alloc(SAVE_CAP));
+    T.log = static_cast<char *>(big_alloc(LOG_CAP));
+    T.s.save = static_cast<uint8_t *>(big_alloc(SAVE_CAP));
+    T.s.load = static_cast<uint8_t *>(big_alloc(SAVE_CAP));
+    G.save_copy = static_cast<uint8_t *>(big_alloc(SAVE_CAP));
+    void *hud = big_alloc(sizeof(games::Hud)), *menu = big_alloc(sizeof(games::Menu)), *menu2 = big_alloc(sizeof(games::Menu));
+    G.hud_copy = hud ? new (hud) games::Hud() : nullptr;
+    G.menu_copy = menu ? new (menu) games::Menu() : nullptr;
+    T.s.menu = menu2 ? new (menu2) games::Menu() : nullptr;
+    bool ok = T.frame[0] && T.frame[1] && T.frame[2] && T.scratch && T.log && T.s.save && T.s.load && G.save_copy && G.hud_copy && G.menu_copy && T.s.menu;
     for (uint16_t *t : T.thumbs) {
         ok = ok && t;
     }
@@ -1235,6 +1492,7 @@ void build(lv_obj_t *s)
     }
     build_title(s);
     build_hud(s);
+    build_menu(s);
     build_cards(s);
     build_picker(s);
     {
