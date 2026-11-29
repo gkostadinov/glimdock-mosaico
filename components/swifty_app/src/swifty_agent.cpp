@@ -824,44 +824,31 @@ std::string strip_thinking(std::string text)
     }
     return text.substr(a, text.find_last_not_of(" \n\r\t") - a + 1);
 }
-}  // namespace
 
-bool ask_once(const std::string &question, const Jpeg &photo, std::string &answer, std::string &error, int timeout_ms)
+// Thinking models (Qwen3 and the like) think before they answer unless told
+// not to, and a short answer's max_tokens can all go on the thinking, leaving
+// no answer. A one-shot question asks them to skip it: the chat template's
+// switch (llama.cpp, vLLM, SGLang) and the top-level one (DashScope).
+void skip_thinking(JsonDocument &doc, bool on)
 {
-    static std::mutex one_at_a_time;  // a photo's data URL is ~150 KB: never two in memory
-    std::lock_guard<std::mutex> g(one_at_a_time);
-    const Config c = config();
-    if (!c.llm_ready()) {
-        error = "Swifty is not set up yet.";
-        return false;
-    }
-    const std::string name = model(c, &error);
-    if (name.empty()) {
-        return false;
-    }
-    JsonDocument doc;
-    doc["model"] = name;
-    doc["stream"] = false;
-    doc["temperature"] = 0.2;
-    doc["max_tokens"] = 400;
-    JsonArray messages = doc["messages"].to<JsonArray>();
-    JsonObject sys = messages.add<JsonObject>();
-    sys["role"] = "system";
-    sys["content"] = ASK_SYSTEM;
-    JsonObject user = messages.add<JsonObject>();
-    user["role"] = "user";
-    const bool image = photo && photo->size() > 4 && (*photo)[0] == 0xFF && (*photo)[1] == 0xD8;
-    if (image) {
-        JsonArray parts = user["content"].to<JsonArray>();
-        JsonObject text = parts.add<JsonObject>();
-        text["type"] = "text";
-        text["text"] = question + " (The photo was just taken by the display's camera.)";
-        JsonObject img = parts.add<JsonObject>();
-        img["type"] = "image_url";
-        img["image_url"]["url"] = "@@SWIFTY_IMAGE_0@@";
+    if (on) {
+        doc["chat_template_kwargs"]["enable_thinking"] = false;
+        doc["enable_thinking"] = false;
     } else {
-        user["content"] = question;
+        doc.remove("chat_template_kwargs");
+        doc.remove("enable_thinking");
     }
+}
+
+struct Posted {
+    int status = 0;
+    std::string raw;
+};
+
+// POSTs doc to /chat/completions, the photo's data URL in place of its mark.
+bool post_chat(const Config &c, const JsonDocument &doc, const Jpeg &photo, bool image, int timeout_ms, Posted &out,
+               std::string &error)
+{
     std::string body;
     serializeJson(doc, body);
     if (image) {
@@ -893,24 +880,78 @@ bool ask_once(const std::string &question, const Jpeg &photo, std::string &answe
         error = "Swifty's model server is unreachable.";
         return false;
     }
-    const int status = esp_http_client_get_status_code(h);
-    std::string raw;
+    out.status = esp_http_client_get_status_code(h);
+    out.raw.clear();
     char buf[1024];
     int n;
-    while ((n = esp_http_client_read(h, buf, sizeof(buf))) > 0 && raw.size() < 65536) {
-        raw.append(buf, size_t(n));
+    while ((n = esp_http_client_read(h, buf, sizeof(buf))) > 0 && out.raw.size() < 65536) {
+        out.raw.append(buf, size_t(n));
     }
     esp_http_client_cleanup(h);
+    return true;
+}
+}  // namespace
+
+bool ask_once(const std::string &question, const Jpeg &photo, std::string &answer, std::string &error, int timeout_ms)
+{
+    static std::mutex one_at_a_time;  // a photo's data URL is ~150 KB: never two in memory
+    std::lock_guard<std::mutex> g(one_at_a_time);
+    const Config c = config();
+    if (!c.llm_ready()) {
+        error = "Swifty is not set up yet.";
+        return false;
+    }
+    const std::string name = model(c, &error);
+    if (name.empty()) {
+        return false;
+    }
+    JsonDocument doc;
+    doc["model"] = name;
+    doc["stream"] = false;
+    doc["temperature"] = 0.2;
+    doc["max_tokens"] = 1024;  // room left for a model that thinks anyway
+    skip_thinking(doc, true);
+    JsonArray messages = doc["messages"].to<JsonArray>();
+    JsonObject sys = messages.add<JsonObject>();
+    sys["role"] = "system";
+    sys["content"] = ASK_SYSTEM;
+    JsonObject user = messages.add<JsonObject>();
+    user["role"] = "user";
+    const bool image = photo && photo->size() > 4 && (*photo)[0] == 0xFF && (*photo)[1] == 0xD8;
+    if (image) {
+        JsonArray parts = user["content"].to<JsonArray>();
+        JsonObject text = parts.add<JsonObject>();
+        text["type"] = "text";
+        text["text"] = question + " (The photo was just taken by the display's camera.)";
+        JsonObject img = parts.add<JsonObject>();
+        img["type"] = "image_url";
+        img["image_url"]["url"] = "@@SWIFTY_IMAGE_0@@";
+    } else {
+        user["content"] = question;
+    }
+    Posted p;
+    if (!post_chat(c, doc, photo, image, timeout_ms, p, error)) {
+        return false;
+    }
+    if (p.status == 400) {  // a server that takes no fields it doesn't know: once more without
+        skip_thinking(doc, false);
+        if (!post_chat(c, doc, photo, image, timeout_ms, p, error)) {
+            return false;
+        }
+    }
     JsonDocument reply;
-    const bool parsed = deserializeJson(reply, raw) == DeserializationError::Ok;
-    if (status != 200) {
+    const bool parsed = deserializeJson(reply, p.raw) == DeserializationError::Ok;
+    if (p.status != 200) {
         const char *message = parsed ? (reply["error"]["message"] | (const char *)nullptr) : nullptr;
-        error = message ? message : "Swifty's model server refused the question (HTTP " + std::to_string(status) + ").";
+        error = message ? message : "Swifty's model server refused the question (HTTP " + std::to_string(p.status) + ").";
         return false;
     }
     answer = strip_thinking(parsed ? (reply["choices"][0]["message"]["content"] | "") : "");
     if (answer.empty()) {
-        error = "Swifty gave no answer.";
+        const char *finish = parsed ? (reply["choices"][0]["finish_reason"] | "none") : "unreadable reply";
+        ESP_LOGW(TAG, "no answer (finish: %s, %u bytes back)", finish, unsigned(p.raw.size()));
+        error = !strcmp(finish, "length") ? "Swifty spent all its words thinking and gave no answer."
+                : "Swifty gave no answer.";
         return false;
     }
     return true;
