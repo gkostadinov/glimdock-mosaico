@@ -784,7 +784,12 @@ constexpr home_icons::Path gamepad_paths[] = {{pad_0, 15}, {pad_1, 2}, {pad_2, 2
 constexpr float shortcut_0[] = {3, 9, 15, 9, 15, 21, 3, 21, 3, 9}, shortcut_1[] = {9, 9, 9, 3, 21, 3, 21, 15, 15, 15};
 constexpr float shortcut_2[] = {10, 11, 6.5f, 15.5f, 11, 15.5f, 8, 19.5f};
 constexpr home_icons::Path shortcut_paths[] = {{shortcut_0, 5}, {shortcut_1, 5}, {shortcut_2, 4}};
-constexpr home_icons::Icon extra[] = {{"house", house_paths, 2}, {"sliders", slider_paths, 6}, {"folder", folder_paths, 1}, {"file", file_paths, 2}, {"image", image_paths, 3}, {"compass", compass_paths, 2}, {"level", level_paths, 4}, {"calc", calc_paths, 8}, {"torch", torch_paths, 3}, {"share", share_paths, 3}, {"trash", trash_paths, 5}, {"photos", photos_paths, 3}, {"webcam", webcam_paths, 4}, {"remote", remote_paths, 7}, {"gamepad", gamepad_paths, 5}, {"shortcut", shortcut_paths, 3}};
+// Notes: a spiral-bound pad with lines of writing.
+constexpr float note_0[] = {5, 5, 19, 5, 19, 21, 5, 21, 5, 5}, note_1[] = {8.5f, 3, 8.5f, 7}, note_2[] = {12, 3, 12, 7};
+constexpr float note_3[] = {15.5f, 3, 15.5f, 7}, note_4[] = {8.5f, 11, 15.5f, 11}, note_5[] = {8.5f, 14.5f, 15.5f, 14.5f};
+constexpr float note_6[] = {8.5f, 18, 12.5f, 18};
+constexpr home_icons::Path note_paths[] = {{note_0, 5}, {note_1, 2}, {note_2, 2}, {note_3, 2}, {note_4, 2}, {note_5, 2}, {note_6, 2}};
+constexpr home_icons::Icon extra[] = {{"house", house_paths, 2}, {"sliders", slider_paths, 6}, {"folder", folder_paths, 1}, {"file", file_paths, 2}, {"image", image_paths, 3}, {"compass", compass_paths, 2}, {"level", level_paths, 4}, {"calc", calc_paths, 8}, {"torch", torch_paths, 3}, {"share", share_paths, 3}, {"trash", trash_paths, 5}, {"photos", photos_paths, 3}, {"webcam", webcam_paths, 4}, {"remote", remote_paths, 7}, {"gamepad", gamepad_paths, 5}, {"shortcut", shortcut_paths, 3}, {"note", note_paths, 7}};
 
 void draw_icon(lv_event_t *e)
 {

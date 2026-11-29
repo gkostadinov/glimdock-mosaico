@@ -2,9 +2,9 @@
 
 A full-screen shell for the [ESP-Mosaico](https://github.com/esp-mosaico) board
 (ESP32-S31, 480 × 480 AMOLED): a home screen like a phone's, with a homelab
-dashboard, a smart-home wall display, an AI assistant, a camera, a file browser,
-a USB webcam, a WireGuard VPN, a set of tools and nine retro 3D games, all
-native ESP-IDF and LVGL.
+dashboard, a smart-home wall display, an AI assistant, dictated notes, a camera,
+a file browser, a USB webcam, a WireGuard VPN, a set of tools and nine retro 3D
+games, all native ESP-IDF and LVGL.
 
 It runs as an ordinary ESP-Mosaico Idea: it installs into the application slot
 next to Vibe Mode, starts on Vibe Mode's Wi-Fi (or a network you choose in
@@ -17,9 +17,9 @@ their settings alone.
 | :---: | :---: | :---: | :---: | :---: | :---: |
 | ![The launcher, Settings and Web settings](docs/media/launcher.gif) | ![A tour of Glimdock's pages](docs/media/glimdock.gif) | ![Swifty listening, thinking and answering](docs/media/swifty.gif) | ![Home's rooms, lights and music](docs/media/home.gif) | ![The spirit level](docs/media/level.gif) | ![The nine games: Ember Crypt, Starbore, Skyglide, Jellystorm, Lunar Flip, Ridge Rally, Tiltway, Grid Siege and Echo Court](docs/media/games.gif) |
 
-| Shortcuts | Profiles | Wi-Fi and VPN |
-| :---: | :---: | :---: |
-| ![Shortcuts: the editor, a shortcut's steps, and ready-made ones for the camera, the VPN and Swifty](docs/media/shortcuts.gif) | ![Profiles: who uses the board, a profile's apps, the lock screen and face sign-in](docs/media/profiles.gif) | ![Settings > Wi-Fi and the VPN](store/covers/08-network.png) |
+| Shortcuts | Profiles | Notes | Wi-Fi and VPN |
+| :---: | :---: | :---: | :---: |
+| ![Shortcuts: the editor, a shortcut's steps, and ready-made ones for the camera, the VPN and Swifty](docs/media/shortcuts.gif) | ![Profiles: who uses the board, a profile's apps, the lock screen and face sign-in](docs/media/profiles.gif) | ![Notes: a dictation as it is heard, Swifty tidying it, and the titled note](docs/media/notes.gif) | ![Settings > Wi-Fi and the VPN](store/covers/08-network.png) |
 
 A 90-second tour: [docs/media/glimdock-tour.mp4](docs/media/glimdock-tour.mp4).
 All of these are rendered from the desktop preview's demo data (`host/media.py`).
@@ -31,6 +31,7 @@ All of these are rendered from the desktop preview's demo data (`host/media.py`)
 | **Glimdock** | Homelab dashboard for a [Glimdock](https://github.com/gkostadinov/glimdock) collector: hosts, services, alerts, operations and the Kordlet agent chat; in full mode, restart, shut down or start the machines the collector allows (see [Machine control](#machine-control)). |
 | **Home** | Wall display for a self-hosted [Swifty Home](https://github.com/gkostadinov/swifty-home) hub: rooms, lights and scenes, music, TV, switches, air conditioning (power, temperature, mode, fan), the 3D printer, the pet feeder and litter box, and any other device the hub lists, paired with a one-time display code. What a display may see and control is the hub's choice, per device and per person (each profile can pair as a display of its own), including integrations the owner opens to it, such as Trinity mode with a tap to confirm. |
 | **Swifty** | Voice and text assistant: any OpenAI-compatible model, push-to-talk speech recognition over WebSocket (dictations of up to five minutes, which carry on through a dropped connection), optional Tavily web search, and tools to open apps and drive the board (lights, IR TV remote, Interaction board), make shortcuts, and read and message your [Paseo](https://paseo.sh) agents. A developer mode, for profiles allowed it, answers with code. It keeps notes, lists and schedules in its own folder on the NAS (the only place it may write), and sets reminders that come up over any app with a chime and a buzz, once or every day, weekday or week. |
+| **Notes** | Dictated notes (see [Notes](#notes)): tap the mic or hold the AI key and speak; Swifty fixes misheard words, punctuation and paragraphs, gives the note a title, and it is saved as Markdown in Swifty's folder on the NAS, where a computer or phone opens it too. List, read, rename, add to and delete notes, those written elsewhere included. |
 | **Camera** | Viewfinder, filters and photos for the camera module; finds front or rear by itself, gallery (tap for the photo alone, double-tap or pinch to zoom), NAS sync. The same camera signs people in to their profile by face, on the board. |
 | **Files** | The board's NAND storage and SMB shares, with image and text previews. |
 | **Tools** | Torch, spirit level and compass. |
@@ -247,6 +248,36 @@ That password gives full control of the daemon, so reach it over the VPN or
 HTTPS (`paseo_ca` for a private certificate), and allow Paseo only to profiles
 that should have it.
 
+### Notes
+
+Dictate a note, and Swifty tidies it up and files it:
+
+- **Dictate:** tap the mic (tap again to finish), or hold the AI key while
+  Notes is open and let go to finish. The words show as they are recognised,
+  through Swifty's speech service; a dictation may last five minutes. Open a
+  note and tap **Add** to dictate more onto its end.
+- **Tidied by Swifty:** Swifty's model fixes words that were clearly misheard,
+  adds punctuation and capitals, splits the text into paragraphs (a list where
+  you listed things), and gives the note a short title. It keeps your words and
+  meaning, and adds nothing. If the model can't be reached, the note is saved
+  as heard, titled "Dictation" and the day.
+- **Saved as Markdown** in Swifty's folder on the NAS (Web settings, Files:
+  the `swifty` share and folder), under `Notes/`, named
+  `YYYY-MM-DD HHMM Title.md`. The tidied text comes first and the words as
+  heard stay under a last "Original dictation" heading, so nothing is lost.
+  The board's Files app, a computer and a phone all open them.
+- **Each profile** keeps its notes in its own folder, `Notes/<profile name>/`,
+  and sees only those (with no profiles set up, `Notes/` itself). Guest has no
+  Notes until the owner allows it; a profile with Notes read-only can read but
+  not dictate, rename or delete. A profile without Swifty gets its dictation
+  saved as heard.
+- **Without a share** (or while the NAS doesn't answer), notes are kept on the
+  board's storage and marked "on the board"; once the NAS answers, they move
+  over by themselves.
+- **Notes from elsewhere:** any `.md` or `.txt` file in the folder shows in the
+  list, titled by its first `# ` heading or its name, newest first. Rename one
+  and its file is renamed too; delete asks first.
+
 ### VPN
 
 The VPN app connects to one WireGuard server (a peer, in WireGuard's terms) and,
@@ -381,7 +412,8 @@ sends video, and reads its microphone, only while a computer has that stream ope
 | `components/home_app` | The Swifty Home wall display. |
 | `components/swifty_app` | The Swifty assistant: 3D bird, chat, speech, tools. |
 | `components/camera_app` | Camera, filters, photos and gallery. |
-| `components/files_app` | NAND and SMB file browser. |
+| `components/files_app` | NAND and SMB file browser; Swifty's folder for other apps (`files_swifty_*`). |
+| `components/notes_app` | The Notes app: dictation, Swifty's tidy-up, the notes as Markdown files (`notes_model.cpp`, tested on the host), its screens. |
 | `components/tools_app` | Tools (torch, level, compass) and the Calculator, Interaction and Webcam apps on the same screen. |
 | `components/vpn_app` | The VPN: WireGuard ([esphome/wireguard](https://github.com/esphome-libs/wireguard), BSD-3-Clause) with the routing around it, its screen and settings. |
 | `components/games_app` | The Games app: the picker and title screens, and nine games on one engine (`games_3d.h`: camera, clipping, flat-shaded meshes, faced solids with hidden lines, boxes, see-through shapes, particles; plus a ray caster and voxel terrain where those draw a world faster) into a 240 × 240 frame shown doubled. |

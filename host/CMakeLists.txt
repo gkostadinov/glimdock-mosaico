@@ -79,6 +79,10 @@ add_executable(mosaico-preview
     "${IDEA}/components/games_app/src/game_siege.cpp"
     "${IDEA}/components/games_app/src/game_echo.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/interact_host.cpp"
+    "${IDEA}/components/notes_app/src/notes_ui.cpp"
+    "${IDEA}/components/notes_app/src/notes_model.cpp"
+    "${IDEA}/components/swifty_app/src/swifty_md.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/notes_host.cpp"
     "${IDEA}/components/vpn_app/src/vpn_ui.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/vpn_host.cpp"
     "${IDEA}/components/mosaico_shell/src/wifi_settings.cpp"
@@ -99,6 +103,7 @@ target_include_directories(mosaico-preview PRIVATE
     "${IDEA}/components/mosaico_ui/include"
     "${IDEA}/components/tools_app/include" "${IDEA}/components/files_app/include"
     "${IDEA}/components/vpn_app/include"
+    "${IDEA}/components/notes_app/include" "${IDEA}/components/notes_app/src"
     "${IDEA}/components/face_id/include" "${IDEA}/components/face_id/src"
     "${IDEA}/components/games_app/include" "${IDEA}/components/games_app/src"
     "${IDEA}/components/profiles/include" "${IDEA}/components/profiles/src"
@@ -140,3 +145,9 @@ add_executable(profiles-test "${IDEA}/components/profiles/test/test_profiles.cpp
     "${IDEA}/components/profiles/src/profiles.cpp" "${IDEA}/components/profiles/src/profiles_platform.cpp")
 target_include_directories(profiles-test PRIVATE "${IDEA}/components/profiles/include" "${IDEA}/components/profiles/src")
 target_link_libraries(profiles-test PRIVATE Threads::Threads)
+
+# Host tests for the Notes app's titles, file names, Markdown and listing
+# (run build-host/notes-test).
+add_executable(notes-test "${IDEA}/components/notes_app/test/test_notes_model.cpp" "${IDEA}/components/notes_app/src/notes_model.cpp")
+target_include_directories(notes-test PRIVATE "${IDEA}/components/notes_app/src" "${ARDUINOJSON}")
+target_compile_definitions(notes-test PRIVATE ARDUINOJSON_ENABLE_ARDUINO_STRING=0 ARDUINOJSON_ENABLE_ARDUINO_STREAM=0)

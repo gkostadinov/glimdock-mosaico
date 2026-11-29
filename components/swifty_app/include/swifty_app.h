@@ -87,6 +87,35 @@ void swifty_app_new_conversation(void);
 bool swifty_app_ask(const char *question, const uint8_t *jpeg, size_t jpeg_size, char *answer, size_t capacity,
                     uint32_t timeout_ms);
 
+// ---- for other apps (the Notes app) ------------------------------------------------------
+// Whether the speech service and the model are set up (any task).
+bool swifty_app_speech_ready(void);
+bool swifty_app_model_ready(void);
+// One job for Swifty's model with the caller's own instructions (a dictated
+// note to tidy): no tools, no history, up to max_tokens. Blocks (up to
+// timeout_ms, 0: two minutes): any task but the LVGL task. The answer is
+// allocated (free() it); NULL on failure, with error saying why.
+char *swifty_app_complete(const char *instructions, const char *text, int max_tokens, uint32_t timeout_ms, char *error,
+                          size_t capacity);
+// Dictation through Swifty's speech recogniser (the microphone, up to five
+// minutes; one recognition at a time, Swifty's own push-to-talk included).
+// words gets the text so far (replace-only) and level the loudness (0..1),
+// both on the recogniser's tasks. False when the microphone or the speech
+// service is not available.
+typedef void (*swifty_words_fn)(const char *text, void *user);
+typedef void (*swifty_level_fn)(float level, void *user);
+bool swifty_app_dictate_start(swifty_words_fn words, swifty_level_fn level, void *user);
+// Stops the microphone and waits for the last words (seconds): not on the
+// LVGL task. Allocated (free() it); NULL when nothing was heard. error is
+// set when recognition failed, with or without words (they may be cut short).
+char *swifty_app_dictate_finish(char *error, size_t capacity);
+// Drops a dictation without waiting.
+void swifty_app_dictate_cancel(void);
+bool swifty_app_dictating(void);
+// Markdown as LVGL objects, as Swifty's replies: replaces parent's children
+// (parent: a flex column, width wide). LVGL task.
+void swifty_app_markdown(lv_obj_t *parent, const char *text, int width);
+
 #ifdef __cplusplus
 }
 #endif

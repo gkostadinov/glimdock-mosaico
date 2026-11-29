@@ -63,6 +63,35 @@ void files_app_tool_read(const char *path, char *out, size_t capacity);
 void files_app_tool_write(const char *path, const char *text, bool append, char *out, size_t capacity);
 void files_app_tool_delete(const char *path, char *out, size_t capacity);
 
+// Swifty's folder for other apps (the Notes app keeps its notes in
+// "Notes/"). Paths are inside the folder ("Notes/Ann/2026-11-29 0130
+// Shopping.md"): up to four plain names of up to 120 bytes, text files only.
+// Blocking network calls: never on the LVGL task. error, when given, says
+// why a call failed.
+typedef struct {
+    char name[124];
+    bool dir;
+    uint64_t size;
+    uint32_t mtime;  // seconds since 1970
+} files_entry_t;
+// A share is set up for Swifty's folder.
+bool files_swifty_ready(void);
+// Where the folder is, for the screen: "\\host\share\Swifty".
+void files_swifty_where(char *out, size_t capacity);
+// A folder's entries (the folder made when missing); -1 when the share or
+// the folder cannot be read.
+int files_swifty_list(const char *dir, files_entry_t *out, int max, char *error, size_t capacity);
+// A whole text file (up to 256 KB), allocated (free() it), NUL-terminated; NULL on failure.
+char *files_swifty_read(const char *path, size_t *size, char *error, size_t capacity);
+// A whole file: written beside it, then put in its place. exclusive: fails
+// when the file already exists.
+bool files_swifty_write(const char *path, const char *text, size_t size, bool exclusive, char *error, size_t capacity);
+// Whether a file is there (false when unreachable too).
+bool files_swifty_exists(const char *path);
+// Renames a file (fails when the new name is taken) and deletes one.
+bool files_swifty_rename(const char *from, const char *to, char *error, size_t capacity);
+bool files_swifty_delete(const char *path, char *error, size_t capacity);
+
 #ifdef __cplusplus
 }
 #endif
