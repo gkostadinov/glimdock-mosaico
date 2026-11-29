@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "home_model.h"
 
+#include "profiles.h"
+
 #include <ctype.h>
 #include <math.h>
 #include <stdio.h>
@@ -328,8 +330,19 @@ Heading status_sentence(const Derived &d, const struct tm *local, const std::str
     static const char *const months[] = {"January", "February", "March", "April", "May", "June",
                                          "July", "August", "September", "October", "November", "December"
                                         };
-    const std::string person = hub.me ? std::string((*hub.me)["session"]["user_name"] | "") : std::string();
-    const std::string who = !person.empty() ? person : hub.cfg.name.empty() ? "Wall display" : hub.cfg.name;
+    const std::string user = hub.me ? std::string((*hub.me)["session"]["user_name"] | "") : std::string();
+    const std::string who = !user.empty() ? user : hub.cfg.name.empty() ? "Wall display" : hub.cfg.name;
+    // The greeting's name is the board's: the profile signed in (the hub knows
+    // only the display, "Mosaico ..."). Guest, or no profiles, is greeted
+    // without one.
+    std::string person;
+    if (profiles_configured()) {
+        profile_t p{};
+        const uint8_t id = profiles_current();
+        if (id != PROFILE_GUEST && profiles_get(id, &p)) {
+            person = p.name;
+        }
+    }
     std::string when = who;
     if (local) {
         when = std::string(days[local->tm_wday % 7]) + " " + std::to_string(local->tm_mday) + " " +

@@ -13,5 +13,5 @@ idf_component_register(
     # display_clock.h: the clock zone shared with Glimdock.
     PRIV_INCLUDE_DIRS "src" "${GLIMDOCK_FIRMWARE_DIR}/src"
     REQUIRES lvgl
-    PRIV_REQUIRES mosaico_ui esp_http_client mbedtls nvs_flash esp_timer pthread log)
+    PRIV_REQUIRES mosaico_ui profiles esp_http_client mbedtls nvs_flash esp_timer pthread log)
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-deprecated-enum-enum-conversion)
