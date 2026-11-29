@@ -119,9 +119,9 @@ const Info INFO[games::GAME_COUNT] = {
     },
     {
         "Ridgeback", "Haul cargo through four wild regions, find what's out there, kit out the truck.",
-        "Drag to steer, up to drive, down to brake or back up  ·  tap for the menu",
-        "Tilt to steer, back to drive, away to brake or back up  ·  tap for the menu",
-        "Tilt to steer, away to drive, back to brake or back up  ·  tap for the menu",
+        "Left thumb steers; right thumb up drives, down brakes or backs up  ·  tap for the menu  ·  the module's buttons: brake and drive",
+        "Tilt to steer, back to drive (or the module's right button)  ·  drag to look around  ·  tap for the menu",
+        "Tilt to steer, away to drive (or the module's right button)  ·  drag to look around  ·  tap for the menu",
         {0xF2E2A8, 0x5E8E2E, 0xE8B048, 0x14200A, 0x26381A, 0x0E180A}
     },
 };
@@ -161,6 +161,7 @@ struct Shared {
     float pad_x = 0, pad_y = 0;
     int taps = 0;
     int button = -1, choice = -1;  // a game's button, a row of its menu, tapped (-2: the menu closed)
+    uint32_t wants = 0;             // what the game asks of the controls (from the task)
     uint8_t *load = nullptr;        // the saved progress for a new run of load_game (load_len bytes)
     int load_len = 0, load_game = -1;
     // from the game task, for the run reset_seq started
@@ -201,6 +202,11 @@ struct Task {
 
 enum class Mode { Picker, Title, Play, Paused, Over };
 
+struct Thumb {  // a finger on the frame, where it went down and where it is
+    bool on;
+    lv_point_t start, now;
+};
+
 struct {
     games_hooks_t hooks{};
     bool built = false, sound = true, tilt = true, flip = false;
@@ -220,6 +226,8 @@ struct {
     lv_obj_t *hud = nullptr, *h_score = nullptr, *h_line = nullptr, *h_fill = nullptr, *h_name = nullptr;
     lv_obj_t *h_name2 = nullptr, *h_track2 = nullptr, *h_fill2 = nullptr;  // a second meter (Ridge Rally's car)
     lv_obj_t *h_btn[games::HUD_BUTTONS] = {}, *h_toast = nullptr;  // the game's own buttons, its messages
+    bool two_thumbs = false;  // the game takes two thumbs (WANT_TWO_THUMBS) and Tilt is off
+    Thumb finger[2] = {};
     char shown_btn[games::HUD_BUTTONS][12] = {};
     bool shown_on[games::HUD_BUTTONS] = {};
     uint32_t shown_toast = 0;
@@ -363,7 +371,7 @@ float dead_zone(float v)
 // The board's top tilted back towards the player is up (forward in the
 // maze), in every game; flip: the player's Flip, the other way round.
 games::Input read_input(float dt, bool tilt, bool down, float pad_x, float pad_y, int taps, bool flip, bool hold_left,
-                        bool hold_right)
+                        bool hold_right, uint32_t wants)
 {
     games::Input in;
     in.left = hold_left, in.right = hold_right;
@@ -391,11 +399,15 @@ games::Input read_input(float dt, bool tilt, bool down, float pad_x, float pad_y
         const float mag = sqrtf(g[0] * g[0] + g[1] * g[1] + g[2] * g[2]);
         T.shake_wait = std::max(0.0f, T.shake_wait - dt);
         if (fabsf(mag - 1) > 0.7f && T.shake_wait <= 0) {
-            in.action = in.shake = true;
+            in.shake = true;
+            in.action = !(wants & games::WANT_NO_SHAKE);
             T.shake_wait = 0.8f;
         }
     }
-    if (down) {  // the finger wins over the tilt
+    if (down && in.absolute && (wants & games::WANT_DRAG_LOOK)) {  // the tilt steers; the finger looks around
+        in.look = true;
+        in.look_x = pad_x, in.look_y = pad_y;
+    } else if (down) {  // the finger wins over the tilt
         in.x = pad_x, in.y = pad_y;
         in.absolute = false;
     }
@@ -404,9 +416,10 @@ games::Input read_input(float dt, bool tilt, bool down, float pad_x, float pad_y
     }
     bool left = false, right = false;
     if (G.hooks.board_buttons && G.hooks.board_buttons(&left, &right)) {
+        in.module = true, in.module_left = left, in.module_right = right;
         in.left = in.left || left, in.right = in.right || right;  // the module's buttons are flippers too
         const bool pressed = left || right;
-        if (pressed && !T.buttons_last) {
+        if (pressed && !T.buttons_last && !(wants & games::WANT_PEDALS)) {
             in.action = true;
         }
         T.buttons_last = pressed;
@@ -501,7 +514,7 @@ bool frame_once()
     }
     const bool live = !demo && !holding;
     games::Input in = read_input(dt, tilt && !demo, down && !demo, pad_x, pad_y, live ? taps : 0, flip, live && hold_left,
-                                 live && hold_right);
+                                 live && hold_right, g.wants());
     in.button = live ? button : -1;
     in.choice = live ? choice : -1;
     if (!holding) {
@@ -518,6 +531,7 @@ bool frame_once()
             return false;  // a new run was asked for meanwhile: this one is stale
         }
         T.s.hud = hud;
+        T.s.wants = g.wants();
         if (T.s.menu) {
             if (menu) {
                 *T.s.menu = *menu;
@@ -919,6 +933,77 @@ void holds_from_fingers(bool pointer_down, lv_point_t pointer)
     T.s.hold_left = left, T.s.hold_right = right;
 }
 
+// Which of the game's buttons (shown) is under a point, or -1.
+int game_button_at(lv_point_t q)
+{
+    for (int i = 0; i < games::HUD_BUTTONS; ++i) {
+        if (G.h_btn[i] && !lv_obj_has_flag(G.h_btn[i], LV_OBJ_FLAG_HIDDEN)) {
+            lv_area_t a;
+            lv_obj_get_coords(G.h_btn[i], &a);
+            if (q.x >= a.x1 - 6 && q.x <= a.x2 + 6 && q.y >= a.y1 - 8 && q.y <= a.y2 + 8) {
+                return i;
+            }
+        }
+    }
+    return -1;
+}
+
+// Two thumbs (a game's WANT_TWO_THUMBS, Tilt off): each finger keeps where it
+// went down; one that went down on the left half steers by how far it has
+// moved across, one on the right is the pedal by how far it has moved up.
+// Called from tick(), every 15 ms while playing.
+void track_thumbs()
+{
+    lv_point_t pts[2];
+    const int n = touches(pts);
+    bool used[2] = {false, false};
+    for (Thumb &t : G.finger) {  // each finger seen before: the nearest point now
+        if (!t.on) {
+            continue;
+        }
+        int best = -1, bd = 90 * 90;
+        for (int i = 0; i < n; ++i) {
+            const int d = (pts[i].x - t.now.x) * (pts[i].x - t.now.x) + (pts[i].y - t.now.y) * (pts[i].y - t.now.y);
+            if (!used[i] && d < bd) {
+                bd = d, best = i;
+            }
+        }
+        t.on = best >= 0;
+        if (t.on) {
+            used[best] = true;
+            t.now = pts[best];
+        }
+    }
+    for (int i = 0; i < n; ++i) {  // new fingers (not on the buttons' row)
+        if (used[i] || game_button_at(pts[i]) >= 0 || pts[i].y < 90) {
+            continue;
+        }
+        for (Thumb &t : G.finger) {
+            if (!t.on) {
+                t = {true, pts[i], pts[i]};
+                break;
+            }
+        }
+    }
+    constexpr float REACH = 60;
+    float steer = 0, pedal = 0;
+    bool any = false;
+    for (const Thumb &t : G.finger) {
+        if (!t.on) {
+            continue;
+        }
+        any = true;
+        if (t.start.x < PANEL / 2) {
+            steer = std::clamp(float(t.now.x - t.start.x) / REACH, -1.0f, 1.0f);
+        } else {
+            pedal = std::clamp(float(t.start.y - t.now.y) / REACH, -1.0f, 1.0f);
+        }
+    }
+    std::lock_guard<std::mutex> l(T.s.m);
+    T.s.down = any;
+    T.s.pad_x = steer, T.s.pad_y = pedal;
+}
+
 // The frame takes the fingers while playing: a drag steers from where it
 // went down; a quick tap or a second finger is the action.
 void frame_touch_cb(lv_event_t *e)
@@ -935,25 +1020,39 @@ void frame_touch_cb(lv_event_t *e)
     const lv_event_code_t code = lv_event_get_code(e);
     std::lock_guard<std::mutex> l(T.s.m);
     holds_from_fingers(code == LV_EVENT_PRESSED || code == LV_EVENT_PRESSING, p);
+    const bool thumbs = G.two_thumbs;  // the thumbs are tracked in tick(): here only taps
     if (code == LV_EVENT_PRESSED) {
         G.press = p;
         G.press_at = now_us();
-        T.s.down = true;
-        T.s.pad_x = T.s.pad_y = 0;
+        if (!thumbs) {
+            T.s.down = true;
+            T.s.pad_x = T.s.pad_y = 0;
+        }
     } else if (code == LV_EVENT_PRESSING) {
         constexpr float REACH = 70;  // px of drag for full steering
-        T.s.pad_x = std::clamp(float(p.x - G.press.x) / REACH, -1.0f, 1.0f);
-        T.s.pad_y = std::clamp(float(G.press.y - p.y) / REACH, -1.0f, 1.0f);
+        if (!thumbs) {
+            T.s.pad_x = std::clamp(float(p.x - G.press.x) / REACH, -1.0f, 1.0f);
+            T.s.pad_y = std::clamp(float(G.press.y - p.y) / REACH, -1.0f, 1.0f);
+        }
         lv_point_t two[2];
         static bool second = false;
         const bool now_two = touches(two) >= 2;
         if (now_two && !second) {
-            ++T.s.taps;
+            // a second finger: on one of the game's buttons it presses it; else (one finger driving) the action
+            const lv_point_t q = abs(two[0].x - p.x) + abs(two[0].y - p.y) > abs(two[1].x - p.x) + abs(two[1].y - p.y) ? two[0] : two[1];
+            const int b = game_button_at(q);
+            if (b >= 0) {
+                T.s.button = b;
+            } else if (!thumbs) {
+                ++T.s.taps;
+            }
         }
         second = now_two;
     } else {  // released or lost
-        T.s.down = false;
-        T.s.pad_x = T.s.pad_y = 0;
+        if (!thumbs) {
+            T.s.down = false;
+            T.s.pad_x = T.s.pad_y = 0;
+        }
         const int moved = abs(int(p.x - G.press.x)) + abs(int(p.y - G.press.y));
         if (code == LV_EVENT_RELEASED && now_us() - G.press_at < 260000 && moved < 18) {
             ++T.s.taps;
@@ -1092,6 +1191,10 @@ void tick(lv_timer_t *)
         if (fingers > 0 || !T.s.down) {
             holds_from_fingers(false, pts[0]);
         }
+        G.two_thumbs = (T.s.wants & games::WANT_TWO_THUMBS) && !G.tilt && !G.menu_up;
+    }
+    if (G.two_thumbs) {
+        track_thumbs();
     }
     if (G.ready_until) {  // getting ready: 3, 2, 1
         const int64_t left = G.ready_until - now_us();
@@ -1179,6 +1282,10 @@ void tick(lv_timer_t *)
             }
             break;
         }
+    }
+    // a running engine (Hud::engine): a hum that follows its revs, in play with the sound on
+    if (hud.engine >= 0 && G.sound && G.hooks.engine && G.mode == Mode::Play && !G.menu_up) {
+        G.hooks.engine(hud.engine, hud.engine_load);
     }
     if (over) {
         const int score = std::max(0, hud.score);
@@ -1351,13 +1458,13 @@ void build_hud(lv_obj_t *s)
 {
     G.hud = layer(s, false);
     G.h_score = label(G.hud, "0", 0, 14, PANEL, TEXT, 30, true, LV_TEXT_ALIGN_CENTER);
-    G.h_name = label(G.hud, "", 96, 52, 76, TEXT2, 12, true, LV_TEXT_ALIGN_RIGHT);
+    G.h_name = label(G.hud, "", 96, 52, 76, TEXT, 12, true, LV_TEXT_ALIGN_RIGHT);
     lv_obj_t *track = box(G.hud, 180, 56, 120, 7, 4);
     lv_obj_set_style_bg_color(track, lv_color_hex(0x000000), 0);
     lv_obj_set_style_bg_opa(track, LV_OPA_60, 0);
     G.h_fill = box(track, 0, 0, 120, 7, 4);
     lv_obj_set_style_bg_opa(G.h_fill, LV_OPA_COVER, 0);
-    G.h_name2 = label(G.hud, "", 96, 66, 76, TEXT2, 12, true, LV_TEXT_ALIGN_RIGHT);
+    G.h_name2 = label(G.hud, "", 96, 66, 76, TEXT, 12, true, LV_TEXT_ALIGN_RIGHT);
     G.h_track2 = box(G.hud, 180, 70, 120, 7, 4);
     lv_obj_set_style_bg_color(G.h_track2, lv_color_hex(0x000000), 0);
     lv_obj_set_style_bg_opa(G.h_track2, LV_OPA_60, 0);

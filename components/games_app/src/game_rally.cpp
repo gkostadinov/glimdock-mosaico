@@ -334,6 +334,10 @@ public:
         } else {
             snprintf(h->line, sizeof(h->line), "Stage %d · %d km/h · %d %s", stage_, int(v_ * 4.2f), boosts_, boosts_ == 1 ? "boost" : "boosts");
         }
+        // the engine's hum (Hud::engine): up through four gears, flat out on a boost
+        const float gear = V_ROAD / 4.2f, in_gear = fmodf(v_, gear) / gear;
+        h->engine = demo_ || over_ ? -1.f : clampf(v_ < gear ? 0.18f + 0.62f * in_gear : 0.5f + 0.45f * in_gear, 0, 1);
+        h->engine_load = boost_ > 0 ? 1.f : 0.55f;
     }
     const char *ending() const override
     {

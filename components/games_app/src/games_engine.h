@@ -36,10 +36,26 @@ enum : uint32_t {
 // flippers); shake: the board was shaken (a nudge).
 // button: one of the game's own HUD buttons was tapped (its index, else -1);
 // choice: a row of the game's menu was tapped (its index; -2: closed).
+// module: the Interaction module is fitted; module_left, module_right: its
+// buttons held (a game that asks for WANT_PEDALS gets no action from them).
+// look: a finger is dragged while the tilt steers, look_x, look_y from where
+// it went down (-1..1, x right, y up), for a game that asks for
+// WANT_DRAG_LOOK (it looks around; x and y stay the tilt's).
 struct Input {
     float x = 0, y = 0, turn = 0;
     bool action = false, absolute = false, left = false, right = false, shake = false;
     int button = -1, choice = -1;
+    bool module = false, module_left = false, module_right = false;
+    bool look = false;
+    float look_x = 0, look_y = 0;
+};
+
+// What a game asks of the controls (Game::wants()).
+enum : uint32_t {
+    WANT_PEDALS = 1u << 0,     // the module's buttons are its pedals: held, never the action
+    WANT_DRAG_LOOK = 1u << 1,  // with the tilt steering, a drag looks around (Input::look)
+    WANT_TWO_THUMBS = 1u << 2, // by touch: a thumb on the left half steers (x), one on the right is the pedal (y)
+    WANT_NO_SHAKE = 1u << 3,   // a shake is never the action (bumps would be)
 };
 
 // A game's own buttons, in a row along the bottom (toggles light up when on).
@@ -57,7 +73,7 @@ constexpr int MENU_ROWS = 6;
 struct Menu {
     uint32_t seq = 0;
     bool open = false;
-    char title[32] = "", body[120] = "";
+    char title[32] = "", body[160] = "";
     int rows = 0;
     char row[MENU_ROWS][40] = {}, note[MENU_ROWS][20] = {};
     bool enabled[MENU_ROWS] = {};
@@ -79,6 +95,9 @@ struct Hud {
     HudButton button[HUD_BUTTONS];  // the game's own buttons (Input::button)
     char toast[64] = "";            // a short message shown for a moment when toast_seq changes
     uint32_t toast_seq = 0;
+    // A running engine (Ridgeback's truck): its revs and load, 0..1, which the
+    // app hums on the speaker while the game is played; -1: none.
+    float engine = -1, engine_load = 0;
 };
 
 class Game {
@@ -95,6 +114,11 @@ public:
     virtual bool transposed() const
     {
         return false;
+    }
+    // What the game asks of the controls (WANT_*).
+    virtual uint32_t wants() const
+    {
+        return 0;
     }
     // A card to show over the frame (nullptr or not open: none).
     virtual const Menu *menu() const

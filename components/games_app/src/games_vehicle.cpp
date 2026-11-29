@@ -133,7 +133,11 @@ void Vehicle::step(float dt, VehicleWorld &world)
         const V3 lat = norm(cross(wh.n, lon));
         const V3 vc = v + cross(w, wh.cp - p);
         const float vlon = dot(vc, lon), vlat = dot(vc, lat);
+        // sideways: stiff at first, giving way as it nears the grip (a slide builds instead of snapping)
         float flat = -vlat * (ctl.aired ? 7500.f : 9000.f), flon = 0;
+        if (cap[k] > 0) {
+            flat /= 1 + fabsf(flat) / (cap[k] * 1.6f);
+        }
         if (ctl.throttle != 0) {
             const float sgn = ctl.throttle > 0 ? 1.f : -1.f, vdir = vlon * sgn;  // the speed the way it drives
             const float vmax = (sgn > 0 ? s.top_speed : s.reverse_speed) * gear;
@@ -148,7 +152,7 @@ void Vehicle::step(float dt, VehicleWorld &world)
         if (ctl.brake > 0) {
             flon -= clampf(vlon * 9000, -ctl.brake * s.brake, ctl.brake * s.brake);
         }
-        flon -= vlon * (120 + world.drag(wh.surface) + (wh.water ? 600 : 0));
+        flon -= vlon * (60 + world.drag(wh.surface) + (wh.water ? 600 : 0) + (ctl.aired ? 40 : 0));
         const float dem = sqrtf(flat * flat + flon * flon);
         wh.slip = cap[k] > 0 ? dem / cap[k] : 0;
         if (dem > cap[k] && dem > 0) {
@@ -204,9 +208,10 @@ void Vehicle::step(float dt, VehicleWorld &world)
     bz = norm(bz);
     bx = norm(cross(by, bz));
     by = cross(bz, bx);
-    for (VehicleWheel &wh : wheel) {
+    for (VehicleWheel &wh : wheel) {  // a wheel turns with the ground, and spins up when it loses its grip under power
         const float roll = dot(v, bz);
-        wh.spin += (wh.contact ? roll : roll * 0.9f + ctl.throttle * 4) * dt / s.radius;
+        const float spin_up = wh.contact && ctl.throttle != 0 && wh.slip > 1 ? ctl.throttle * std::min(1.f, wh.slip - 1) * 9 : 0;
+        wh.spin += (wh.contact ? roll + spin_up : roll * 0.9f + ctl.throttle * 4) * dt / s.radius;
     }
 }
 

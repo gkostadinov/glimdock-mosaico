@@ -12,6 +12,7 @@
 #include "esp_codec_dev.h"
 #include "glimdock_app.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
@@ -31,6 +32,49 @@ constexpr uint8_t GAME = 0x50, GAME_SOUNDS = 7;
 bool is_game(AudioCue cue)
 {
     return uint8_t(cue) >= GAME && uint8_t(cue) < GAME + GAME_SOUNDS;
+}
+// A game's engine (glimdock_app_game_engine): its revs and load (0..1000
+// each, packed), until when it runs (esp_timer us), and whether the worker is
+// humming it or has been asked to.
+constexpr uint8_t ENGINE = 0x60;
+std::atomic<uint32_t> engine_state{0};
+std::atomic<int64_t> engine_until{0};
+std::atomic<bool> engine_live{false}, engine_asked{false};
+bool engine_running()
+{
+    return esp_timer_get_time() < engine_until.load();
+}
+
+// About 10 ms of the engine: a pulse for each cylinder's firing, from about
+// 30 Hz at idle to 110 Hz flat out, through a soft low-pass, with some grit
+// under load; faded in and out (on) so it never clicks. Integer maths.
+bool engine_hum(int amplitude, bool on)
+{
+    static int16_t pcm[256];  // (static: off the worker's stack)
+    static uint32_t phase = 0, lfsr = 0xBEEFu;
+    static int32_t low = 0, revs = 0, gain = 0;  // gain 0..4096
+    const uint32_t q = engine_state.load();
+    revs += (int32_t(q >> 16) - revs) / 4;  // eased: a jump in revs slides
+    const int32_t load = int32_t(q & 0xFFFF);
+    const uint32_t step = uint32_t(30 * 16 + 80 * 16 * revs / 1000) * 5592u;  // Hz x16 -> phase per sample (2^32 / 48000 / 16)
+    const int32_t amp = amplitude * (300 + 500 * load / 1000) / 1000, grit = 1500 + 4000 * load / 1000;
+    const int32_t target = on ? 4096 : 0;
+    for (int chunk = 0; chunk < 4; ++chunk) {
+        for (int i = 0; i < 128; ++i) {
+            phase += step;
+            int32_t x = phase < 0x50000000u ? 26000 : -11800;  // the firing pulse (no DC)
+            lfsr = (lfsr >> 1) ^ (-(lfsr & 1u) & 0xB400u);
+            x += (lfsr & 1) ? grit : -grit;
+            low += (x - low) >> 4;  // about 480 Hz
+            gain += gain < target ? 2 : gain > target ? -2 : 0;  // about 40 ms to full
+            const int16_t sample = int16_t(((low * amp) >> 15) * gain >> 12);
+            pcm[2 * i] = pcm[2 * i + 1] = sample;
+        }
+        if (esp_codec_dev_write(speaker, pcm, int(sizeof(pcm))) != ESP_CODEC_DEV_OK) {
+            return false;
+        }
+    }
+    return true;
 }
 
 // A retro voice: a soft square (or noise) gliding from f0 to f1 over ms, with
@@ -119,9 +163,13 @@ void worker(void *)
             continue;
         }
         have = false;
-        if (is_game(cue)) {
+        if (is_game(cue) || uint8_t(cue) == ENGINE) {
             // Games: louder than the chimes, still by the volume; the speaker
-            // stays open while effects follow each other closely.
+            // stays open while effects follow each other closely, and while a
+            // game's engine hums (between its effects).
+            if (uint8_t(cue) == ENGINE) {
+                engine_asked.store(false);
+            }
             if (!volume.load()) {
                 continue;
             }
@@ -134,13 +182,35 @@ void worker(void *)
                 continue;
             }
             esp_codec_dev_set_out_vol(speaker, 80);
-            bool ok = game_sound(uint8_t(cue) - GAME, std::min(32767, 2 * soundAmplitude(volume.load())));
-            while (ok && xQueueReceive(queue, &cue, pdMS_TO_TICKS(250)) == pdTRUE) {
-                if (!is_game(cue)) {
-                    have = true;  // a chime: after the speaker closes
+            const int amp = std::min(32767, 2 * soundAmplitude(volume.load()));
+            bool ok = !is_game(cue) || game_sound(uint8_t(cue) - GAME, amp), hummed = false;
+            engine_live.store(true);
+            while (ok) {
+                const bool engine = engine_running();
+                if (xQueueReceive(queue, &cue, engine ? 0 : pdMS_TO_TICKS(250)) == pdTRUE) {
+                    if (uint8_t(cue) == ENGINE) {
+                        engine_asked.store(false);
+                    } else if (is_game(cue)) {
+                        ok = game_sound(uint8_t(cue) - GAME, amp);
+                    } else {
+                        have = true;  // a chime: after the speaker closes
+                        break;
+                    }
+                    continue;
+                }
+                if (!engine) {
                     break;
                 }
-                ok = game_sound(uint8_t(cue) - GAME, std::min(32767, 2 * soundAmplitude(volume.load())));
+                if (!hummed) {
+                    ESP_LOGI(TAG, "a game's engine: humming");
+                }
+                ok = engine_hum(amp / 4, true);  // paced by the speaker's DMA: about 10 ms a call
+                hummed = true;
+            }
+            engine_live.store(false);
+            ok = ok && (!hummed || engine_hum(amp / 4, false));  // faded out
+            if (hummed) {
+                ESP_LOGI(TAG, "a game's engine: quiet");
             }
             ok = ok && tone(0, 60, 0);  // let the DMA tail drain as silence
             esp_codec_dev_close(speaker);
@@ -233,6 +303,22 @@ extern "C" bool glimdock_app_play_reminder(void)
     }
     const AudioCue cue = static_cast<AudioCue>(REMINDER);
     return ready && xQueueSend(queue, &cue, 0) == pdTRUE;
+}
+
+extern "C" void glimdock_app_game_engine(float revs, float load)
+{
+    if (!ready || !volume.load()) {
+        return;
+    }
+    const uint32_t r = uint32_t(std::clamp(revs, 0.f, 1.f) * 1000), l = uint32_t(std::clamp(load, 0.f, 1.f) * 1000);
+    engine_state.store(r << 16 | l);
+    engine_until.store(esp_timer_get_time() + 300000);
+    if (!engine_live.load() && !engine_asked.exchange(true)) {  // wake the worker (once)
+        const AudioCue cue = static_cast<AudioCue>(ENGINE);
+        if (xQueueSend(queue, &cue, 0) != pdTRUE) {
+            engine_asked.store(false);
+        }
+    }
 }
 
 extern "C" bool glimdock_app_play_game_sound(int sound)
