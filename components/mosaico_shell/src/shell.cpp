@@ -21,6 +21,7 @@
 #include "face_id.h"
 #include "files_app.h"
 #include "games_app.h"
+#include "notes_app.h"
 #include "tools_app.h"
 #include "vpn_app.h"
 #include "usb_webcam.h"
@@ -73,7 +74,7 @@ struct {
     ShellApp current = ShellApp::Launcher;
     lv_obj_t *launcher = nullptr, *glim_screen = nullptr, *camera_screen = nullptr, *swifty_screen = nullptr,
               *files_screen = nullptr, *tools_screen = nullptr, *gallery_screen = nullptr, *vpn_screen = nullptr,
-               *games_screen = nullptr;
+               *games_screen = nullptr, *notes_screen = nullptr;
     lv_obj_t *home_screen = nullptr, *home_frame = nullptr;
     lv_obj_t *home_note = nullptr;  // "Read-only for this profile" over Home
     lv_indev_read_cb_t touch_read = nullptr;
@@ -470,7 +471,7 @@ void go_launcher_async(void *)
 }
 
 // ESP-Iris RPC 0x4744/30: open an app (payload: 0 launcher, 1 Glimdock, 2 Home,
-// 3 Camera, ... 12 Games), for development and testing from the Mac.
+// 3 Camera, ... 12 Games, 13 Notes), for development and testing from the Mac.
 void open_async(void *app)
 {
     shell_show(ShellApp(uintptr_t(app)));
@@ -637,6 +638,10 @@ void home_status(char *out, size_t capacity)
 std::atomic<bool> ai_holding{false};
 void swifty_listen_async(void *on)
 {
+    // In Notes the key dictates a note (or more for the open one).
+    if (shell.current == ShellApp::Notes && notes_app_talk(on != nullptr)) {
+        return;
+    }
     if (on && profiles_app_access(ShellApp::Swifty) == PROFILE_ACCESS_HIDDEN) {
         profiles_ui_note("Swifty is not available for this profile");
         return;
@@ -776,6 +781,7 @@ void shell_show(ShellApp app)
     gallery_app_set_active(false);
     vpn_app_set_active(false);
     games_app_set_active(false);
+    notes_app_set_active(false);  // a dictation under way is saved
     shell.current = app;
     const int64_t t0 = esp_timer_get_time();
     save_app(app);
@@ -825,6 +831,10 @@ void shell_show(ShellApp app)
     case ShellApp::Games:
         lv_screen_load(shell.games_screen);
         games_app_open(shell.games_screen);
+        break;
+    case ShellApp::Notes:
+        lv_screen_load(shell.notes_screen);
+        notes_app_open(shell.notes_screen);
         break;
     default:
         lv_screen_load(shell.launcher);
@@ -1626,8 +1636,9 @@ static void apply_profile()
         mui::set_hidden(shell.home_note, !home_read);
     }
     if (someone_else) {
-        // Another person: not the last one's chat, nor their web session.
+        // Another person: not the last one's chat, nor their web session or notes.
         swifty_app_new_conversation();
+        notes_app_profile_changed();
         WebSettingsInfo web;
         web_settings_info(&web);
         if (web.running) {
@@ -1667,7 +1678,7 @@ namespace aod {
 bool busy()
 {
     if (webcam_mode::switching != -1 || shell.current == ShellApp::Camera || shell.lit || ai_holding ||
-            reminders_showing() || games_app_playing()) {
+            reminders_showing() || games_app_playing() || notes_app_busy()) {
         return true;
     }
     swifty_summary_t s;
@@ -1703,6 +1714,9 @@ void pause(bool paused)
         break;
     case ShellApp::Games:
         games_app_set_active(!paused);  // a title screen's game stops playing itself
+        break;
+    case ShellApp::Notes:
+        notes_app_set_active(!paused);
         break;
     default:
         break;
@@ -1827,9 +1841,10 @@ extern "C" esp_err_t mosaico_shell_start(void)
         glimdock_app_set_machine_policy(machine_action_allowed);
         reminders_start();
     }
-    // Files, Tools, the Gallery and Games: plain black full-panel screens.
+    // Files, Tools, the Gallery, Games and Notes: plain black full-panel screens.
     for (lv_obj_t **scr : {
-                &shell.files_screen, &shell.tools_screen, &shell.gallery_screen, &shell.vpn_screen, &shell.games_screen
+                &shell.files_screen, &shell.tools_screen, &shell.gallery_screen, &shell.vpn_screen, &shell.games_screen,
+                &shell.notes_screen
             }) {
         *scr = lv_obj_create(nullptr);
         lv_obj_remove_style_all(*scr);
@@ -1876,6 +1891,20 @@ extern "C" esp_err_t mosaico_shell_start(void)
         gh.board_buttons = tools_board_buttons;
         gh.board_flash = tools_board_flash;
         games_app_init(&gh);
+        // Notes: each profile's own folder in Swifty's, and its rights.
+        notes_hooks_t nh = {};
+        nh.exit = [] { shell_show(ShellApp::Launcher); };
+        nh.folder = [](char *out, size_t capacity) {
+            out[0] = 0;
+            profile_t who;
+            if (profiles_configured() && profiles_get(profiles_current(), &who)) {
+                strlcpy(out, who.name, capacity);
+            }
+        };
+        nh.can_edit = [] { return profiles_app_access(ShellApp::Notes) == PROFILE_ACCESS_FULL; };
+        nh.swifty_allowed = [] { return profiles_app_access(ShellApp::Swifty) != PROFILE_ACCESS_HIDDEN; };
+        nh.haptic = [] { haptics_pulse(HapticPulse::Tap); };
+        notes_app_init(&nh);
         camera_app_set_brightness_hook(panel_brightness);
         gallery_app_set_exit([] { shell_show(ShellApp::Launcher); });
         // The viewfinder's thumbnail opens the Gallery on the newest photo.

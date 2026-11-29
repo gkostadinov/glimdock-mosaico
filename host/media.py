@@ -34,6 +34,7 @@ PANEL, RADIUS = 480, 80  # the panel and its corner radius, in its own pixels
 FPS = 30  # the preview records a frame every 33 ms
 
 CYAN, VIOLET, AMBER, GREEN, CORAL, BLUE = "#54D9F2", "#7A5BF5", "#F0B858", "#7AD6A0", "#FF8A70", "#5AB8FF"
+LEMON = "#FFCF3D"
 
 # The games: the preview's recording names (games-KEY) and their titles.
 GAMES = [
@@ -250,12 +251,10 @@ def cover(out, eyebrow, title, subtitle, accent, shots, extra=None):
     print("cover", out.name)
 
 
-def covers(raw, out_dir, page_png):
-    out_dir.mkdir(parents=True, exist_ok=True)
-    for old in out_dir.glob("*.png"):
-        old.unlink()
+def cover_list(raw):
+    """The covers made by cover(): name, eyebrow, title, subtitle, accent, shots."""
     swifty_frame = sorted((raw / "swifty").glob("*.ppm"))[110]  # listening
-    c = [
+    return [
         (
             "01-launcher",
             "Glimdock for ESP-Mosaico",
@@ -290,11 +289,12 @@ def covers(raw, out_dir, page_png):
         ),
         (
             "05-swifty",
-            "Swifty",
+            "Swifty and Notes",
             "Hold the AI key and talk",
-            "A voice assistant for your own model server. It searches the web, opens apps and controls the board.",
+            "A voice assistant for your own model server. It searches the web, runs the board, and turns your "
+            "dictation into tidy, titled notes on your NAS.",
             BLUE,
-            [swifty_frame],
+            [swifty_frame, raw / "notes-saved.png"],
         ),
         (
             "07-shortcuts",
@@ -313,7 +313,13 @@ def covers(raw, out_dir, page_png):
             [raw / "launcher-wifi.png", raw / "vpn-connected.png"],
         ),
     ]
-    for name, eyebrow, title, subtitle, accent, shots in c:
+
+
+def covers(raw, out_dir, page_png):
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for old in out_dir.glob("*.png"):
+        old.unlink()
+    for name, eyebrow, title, subtitle, accent, shots in cover_list(raw):
         cover(out_dir / f"{name}.png", eyebrow, title, subtitle, accent, shots)
     games_cover(out_dir / "06-games.png", raw)
     # Web settings: the board's card and the page in a browser.
@@ -409,6 +415,13 @@ CLIPS = [  # folder, eyebrow, title, subtitle, accent
         "Everyone gets their own",
         "Their own apps and home screen; sign in with a glance or a PIN.",
         VIOLET,
+    ),
+    (
+        "notes",
+        "Notes",
+        "Say it, Swifty files it",
+        "Dictation tidied up and titled by Swifty, saved as Markdown in your NAS folder.",
+        LEMON,
     ),
     (
         "games",

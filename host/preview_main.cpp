@@ -42,6 +42,10 @@ extern "C" void games_app_preview_best(int game, uint32_t score);
 extern "C" float games_app_preview_bot(uint32_t seed, float seconds);
 #include "swifty_figure.h"
 #include "swifty_paseo_ui.h"
+#include "notes_app.h"
+#include "../components/notes_app/src/notes_ui.h"
+void notes_host_save(const std::string &title, const std::string &tidied, const std::string &raw);  // notes_host.cpp
+void notes_host_empty(bool empty);
 #include "mui.h"
 #include "home_app.h"
 #include "home_hub.h"
@@ -832,6 +836,87 @@ void render_shortcuts()
 
 }  // namespace
 
+// Notes: the list, a note, dictating (the words coming in, then Swifty tidying
+// them) and the new note, renaming and deleting. Made-up notes (notes_host.cpp).
+void render_notes()
+{
+    lv_obj_t *screen = lv_obj_create(nullptr);
+    lv_obj_remove_style_all(screen);
+    lv_obj_set_style_bg_color(screen, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
+    lv_screen_load(screen);
+    notes_app_open(screen);
+    const auto frames = [](int n) {
+        for (int k = 0; k < n; ++k) {
+            nativeClock += 33;
+            (lv_timer_handler)();
+        }
+    };
+    notes_host_empty(true);
+    frames(10);
+    save("notes-empty", lv_display_get_default());
+    notes_host_empty(false);
+    frames(20);
+    save("notes-list", lv_display_get_default());
+    notes::ui_open_index(0);
+    frames(20);
+    save("notes-view", lv_display_get_default());
+    notes::ui_preview_rename();
+    frames(10);
+    save("notes-rename", lv_display_get_default());
+    notes::ui_preview_confirm();
+    frames(10);
+    save("notes-delete", lv_display_get_default());
+    notes::ui_open_index(0);
+    frames(5);
+
+    // A dictation, word by word, as the recogniser sends it.
+    const char *raw = "okay so for the garden this spring i want to plant tulips along the fence in march um and then "
+                      "buy two bags of compost for the raised bed and ask the neighbour if we can borrow the long ladder";
+    const char *tidied = "For the garden this spring, I want to plant tulips along the fence in March.\n\n"
+                         "Then buy two bags of compost for the raised bed, and ask the neighbour if we can borrow the long ladder.";
+    std::vector<std::string> words;
+    for (const char *p = raw; *p;) {
+        const char *sp = strchr(p, ' ');
+        words.push_back(std::string(p, sp ? size_t(sp - p) : strlen(p)));
+        p = sp ? sp + 1 : p + strlen(p);
+    }
+    notes_host_empty(false);
+    notes::ui_refresh();
+    frames(5);
+    record("notes", 40, 33);
+    notes::ui_preview_listen("", 0.1f, -1, "");
+    std::string heard;
+    record("notes", int(words.size()) * 4 + 20, 33, [&](int i) {
+        const size_t w = size_t(i / 4);
+        if (i % 4 == 0 && w < words.size()) {
+            heard += (heard.empty() ? "" : " ") + words[w];
+            notes::ui_words(heard);
+        }
+        notes::ui_level(0.25f + 0.5f * fabsf(sinf(float(i) * 0.7f)) * (w < words.size() ? 1.0f : 0.1f));
+    });
+    if (!recording) {
+        for (const std::string &w : words) {
+            heard += (heard.empty() ? "" : " ") + w;
+        }
+        notes::ui_preview_listen(heard, 0.6f, 14, "");
+        frames(10);
+    }
+    save("notes-listen", lv_display_get_default());
+    notes::ui_preview_work(heard, "Swifty is tidying it up\xE2\x80\xA6");
+    frames(10);
+    save("notes-work", lv_display_get_default());
+    record("notes", 45, 33);
+    notes_host_save("Spring garden plan", tidied, raw);
+    frames(20);
+    save("notes-saved", lv_display_get_default());
+    record("notes", 70, 33);
+    notes::ui_refresh();
+    frames(10);
+    record("notes", 45, 33);
+    notes_app_set_active(false);
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) {
@@ -995,6 +1080,7 @@ int main(int argc, char **argv)
         }
         games_app_set_active(false);
     }
+    render_notes();
     lv_obj_t *glim = lv_obj_create(nullptr);
     lv_obj_remove_style_all(glim);
     lv_obj_set_style_bg_color(glim, lv_color_black(), 0);

@@ -2,6 +2,8 @@
 #include "swifty_agent.h"
 #include "swifty_app.h"
 
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -826,7 +828,9 @@ std::string strip_thinking(std::string text)
 }
 }  // namespace
 
-bool ask_once(const std::string &question, const Jpeg &photo, std::string &answer, std::string &error, int timeout_ms)
+// One request with the caller's instructions: no tools, no history.
+bool ask_with(const char *instructions, const std::string &question, const Jpeg &photo, int max_tokens, std::string &answer,
+              std::string &error, int timeout_ms)
 {
     static std::mutex one_at_a_time;  // a photo's data URL is ~150 KB: never two in memory
     std::lock_guard<std::mutex> g(one_at_a_time);
@@ -843,11 +847,11 @@ bool ask_once(const std::string &question, const Jpeg &photo, std::string &answe
     doc["model"] = name;
     doc["stream"] = false;
     doc["temperature"] = 0.2;
-    doc["max_tokens"] = 400;
+    doc["max_tokens"] = max_tokens;
     JsonArray messages = doc["messages"].to<JsonArray>();
     JsonObject sys = messages.add<JsonObject>();
     sys["role"] = "system";
-    sys["content"] = ASK_SYSTEM;
+    sys["content"] = instructions;
     JsonObject user = messages.add<JsonObject>();
     user["role"] = "user";
     const bool image = photo && photo->size() > 4 && (*photo)[0] == 0xFF && (*photo)[1] == 0xD8;
@@ -916,6 +920,11 @@ bool ask_once(const std::string &question, const Jpeg &photo, std::string &answe
     return true;
 }
 
+bool ask_once(const std::string &question, const Jpeg &photo, std::string &answer, std::string &error, int timeout_ms)
+{
+    return ask_with(ASK_SYSTEM, question, photo, 400, answer, error, timeout_ms);
+}
+
 }  // namespace swifty
 
 extern "C" bool swifty_app_ask(const char *question, const uint8_t *jpeg, size_t jpeg_size, char *answer, size_t capacity,
@@ -933,6 +942,35 @@ extern "C" bool swifty_app_ask(const char *question, const uint8_t *jpeg, size_t
                                      int(timeout_ms ? std::min<uint32_t>(timeout_ms, 120000) : 60000));
     snprintf(answer, capacity, "%s", ok ? text.c_str() : error.c_str());
     return ok;
+}
+
+extern "C" char *swifty_app_complete(const char *instructions, const char *text, int max_tokens, uint32_t timeout_ms,
+                                     char *error, size_t capacity)
+{
+    if (error && capacity) {
+        error[0] = 0;
+    }
+    if (!instructions || !text) {
+        return nullptr;
+    }
+    std::string answer, why;
+    const bool ok = swifty::ask_with(instructions, text, swifty::Jpeg(), std::clamp(max_tokens, 64, 8192), answer, why,
+                                     int(timeout_ms ? std::min<uint32_t>(timeout_ms, 180000) : 120000));
+    if (!ok) {
+        if (error && capacity) {
+            snprintf(error, capacity, "%s", why.c_str());
+        }
+        return nullptr;
+    }
+    char *out = static_cast<char *>(malloc(answer.size() + 1));
+    if (!out) {
+        if (error && capacity) {
+            snprintf(error, capacity, "Out of memory.");
+        }
+        return nullptr;
+    }
+    memcpy(out, answer.c_str(), answer.size() + 1);
+    return out;
 }
 
 extern "C" void swifty_app_set_policy(const swifty_policy_t *p)

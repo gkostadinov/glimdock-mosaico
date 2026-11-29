@@ -120,7 +120,7 @@ The shell registers RPCs on service `0x4744` (18244), callable with
 | 15 | seconds (starts) / none (result) | Time spent in every LVGL timer callback, by address (symbolise with `addr2line`). |
 | 16 | none | Internal and DMA memory (free, largest block, lowest, blocks) and every task whose stack is in internal RAM, with its unused bytes. |
 | 24 | none | Camera facing and why. |
-| 30 | app (`00` launcher … `07` Gallery, `08` Webcam, `09` Interaction, `0A` Calculator, `0B` VPN, `0C` Games), then a Tools tab (`00` torch, `01` level, `02` compass; the old `03`–`05` open Calculator, Interaction and Webcam), a Glimdock page (`00` Systems, `01` Clock, … `0A` Agents) or a game's title screen (`00` Ember Crypt … `05` Ridge Rally, `06` Tiltway, `07` Grid Siege, `08` Echo Court, `FF` the picker) | Opens an app. |
+| 30 | app (`00` launcher … `07` Gallery, `08` Webcam, `09` Interaction, `0A` Calculator, `0B` VPN, `0C` Games, `0D` Notes), then a Tools tab (`00` torch, `01` level, `02` compass; the old `03`–`05` open Calculator, Interaction and Webcam), a Glimdock page (`00` Systems, `01` Clock, … `0A` Agents) or a game's title screen (`00` Ember Crypt … `05` Ridge Rally, `06` Tiltway, `07` Grid Siege, `08` Echo Court, `FF` the picker) | Opens an app. |
 | 40 | op `00` status; `01` begin (u32 size), `02` chunk, `03` commit, `04` abort; `05` status from an offset (u32) | The board configuration that `tools/mosaico-config.py` reads and writes. The status is longer than one reply: read it with `05` a page at a time until an empty page. |
 | 41, 42 | text / `01`, `00` | Swifty says something / listens. |
 | 43 | seconds, `01` (encode with no computer watching), rotation ÷ 90 + 1, `02` (YUV420) | A timed USB webcam session that ends by itself. |
@@ -136,6 +136,7 @@ The shell registers RPCs on service `0x4744` (18244), callable with
 | 53 | none / `00` / `01` then text / `02` / `03` / `04` / `05` / `06` | The home screen: page, editing and layout (`@2` first, pages split by `\|`, keys by commas, hidden keys after `#`; a widget's key is `w2:` (half a row) or `w4:` (a whole row) and its kind, such as `w4:weather`; see `launcher_layout.h`). `00` resets the layout, `01` sets it from the text (one without `@2`, from before widgets moved, gets the two default widgets first), `02` and `03` start and end editing, `04` shows the hidden apps, `05` shows Settings and `06` opens Settings > Wi-Fi. The reply comes before the change. |
 | 56 | `00` / `01` / `02` ssid `00` password / `03` ssid | The board's Wi-Fi (`board_wifi.h`) as JSON: the network, whether it is connected, its address and signal, whether it is saved or Vibe Mode's, the last join's result and the networks from the last scan. `01` scans first (read again for the results), `02` joins (no password: the saved one), `03` forgets a saved network. Passwords are never in the reply. |
 | 54 | sub-command byte, then that feature's payload | Carries the newer features' RPCs (`components/iris_ext`): ESP-Iris holds at most 32 handlers and the board uses them all. The rows "54 · N" below are its sub-commands. |
+| 54 · 65 | none / JSON: `{"op":"list"}`, `{"op":"open","index":N}`, `{"op":"delete","index":N}`, `{"op":"start"}`, `{"op":"stop"}`, `{"op":"text","text":"..."}`, `{"op":"retry"}`, `{"op":"discard"}` | Notes (`notes_app.h`): none gives the state as JSON (the screen, whether it is busy, queued jobs, whether the NAS and the board's storage are there, words kept after a failed save, how many notes, the newest five file names, the last saved file and the last error). `list` reads the folder again, `open` opens and `delete` deletes the Nth newest of the last listing, `start` and `stop` dictate as the AI key held and let go (with Notes on screen), `text` saves the text as if dictated (Swifty's tidy-up and the save, without the microphone), and `retry` or `discard` the words kept after a failed save. Replies `{"reply":"ok"}`; the work runs on the app's worker. Never a note's text. |
 | 54 · 64 | none / text: `agents`, `workspaces`, `schedules` or `read NAME` | Swifty's Paseo link (`swifty_paseo.h`): the text starts a read-only call to the configured daemon, as Swifty's tools make it (reply `started`, `busy` or `not configured`); none gives the last call's result as JSON: whether Paseo is set up and allowed, its URL, whether a password is set, the time taken and the start of the tool's text. Nothing here sends anything to an agent. |
 | 54 · 63 | none / `01` / `02` then text / `03` then `c` or `f` | Through RPC 54 (`components/iris_ext`), sub-command 63: the weather widget's forecast (`weather.h`) as JSON: its state (`idle`, `locating`, `fetching`, `offline`, `failed`, `no_place`), the place shown and the one set, the temperature, today's high and low and the sky now, when it was updated and the last error. `01` fetches now, `02` sets the place (a city, `latitude,longitude`, or nothing for the network's location), `03` the units. The reply comes before the change. |
 | 54 · 62 | none or `00` / `01` p / `02` [ms, u32 little-endian] / `03` / `04` p / `05` threshold, margin (u16 thousandths), frames (u8), liveness (u8), spread (u16 thousandths) / `06` ms (u16), what (u8: 1 faces, 2 identify) | Face ID (`face_id.h`), for testing from the Mac: the status as JSON (available, camera present, models loaded, embedding length, op and status line, enrolled profiles, tuning, average detect and embed times, the last result: op, result, profile, similarity, best similarity seen, head-movement spread, frames, ms; and the last look: result, motion, faces, profile, stranger, similarity, frames, ms); `01` enrols profile p (0–15), `02` identifies (0: 10 s), `03` cancels, `04` forgets p, `05` sets and saves the tuning, `06` looks (a camera shortcut's look: motion, and faces or identification). The reply comes before the change; read again for the result. Never an image, embedding or template. |
@@ -159,6 +160,20 @@ for example `python mosaico.py iris rpc --project projects/glimdock 18244 54
 --payload-hex` with `3d` (61) followed by the JSON's bytes. The model's host
 tests: `host/render.py` builds `build-host/profiles-test`, or on their own
 `cmake -S components/profiles/test -B build-host/profiles-unit && cmake --build build-host/profiles-unit && build-host/profiles-unit/profiles-test`.
+
+Notes (`components/notes_app`) keep to Swifty's folder through Files'
+`files_swifty_*` calls (`files_app.h`: list, read, write, rename, delete, text
+files only), under `Notes/` and the signed-in profile's name; the board's
+storage (`/nand/mosaico/Notes`) holds a note only when no share is set up or
+the NAS doesn't answer. Dictation and the tidy-up go through
+`swifty_app_dictate_*` and `swifty_app_complete` (`swifty_app.h`); the app's
+worker task (stack in PSRAM) does every blocking call, one job at a time. The
+pure parts (titles, file names, the Markdown layout, the listing, Swifty's
+reply) are `notes_model.cpp`, with host tests: `host/render.py` builds
+`build-host/notes-test`, or on their own `cmake -S components/notes_app/test
+-B build-host/notes-unit && cmake --build build-host/notes-unit &&
+build-host/notes-unit/notes-test`. The preview shows made-up notes
+(`host/notes_host.cpp`, `notes-*` captures).
 
 Machine control (restart, shut down or start a machine through the
 collector's `/api/v1/control`, Glimdock's `collector-rs/docs/CONTROL.md`) has

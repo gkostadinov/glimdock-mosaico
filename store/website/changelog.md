@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Notes**: a new app for dictated notes. Tap the mic or hold the AI key and
+  speak; Swifty tidies the words (misheard words, punctuation, paragraphs),
+  gives the note a title and saves it as Markdown in its folder on the NAS,
+  under Notes and each profile's own folder. Read, rename, add more by voice
+  and delete notes on the board, or open them on a computer or phone. If
+  Swifty can't be reached the note is kept as heard; without the NAS it waits
+  on the board and moves over later.
 - **Profiles**: who uses the board and what each may do. Each profile has its
   apps (hidden, read-only or full), what Swifty may do for it and whether it may
   change the network or the profiles; Guest is what the board shows when nobody

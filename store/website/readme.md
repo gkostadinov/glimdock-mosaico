@@ -19,6 +19,12 @@ wall companion for your homelab and home.
   the board (lights, IR TV remote, Interaction module). It keeps notes, lists
   and schedules in its own folder on your NAS, and sets reminders that come up
   over any app with a chime.
+- **Notes**: dictate a note, and Swifty fixes misheard words, punctuation and
+  paragraphs and gives it a title. Notes are saved as Markdown in Swifty's
+  folder on your NAS, one folder per profile, so a computer or phone opens them
+  too; the app lists, reads, renames, adds to and deletes them, those written
+  elsewhere included. The words as heard stay at the end of each note, and a
+  note made while the NAS was away waits on the board until it is back.
 - **Camera** and **Gallery**: viewfinder, filters, photos and NAS sync for the
   camera module, which detects whether it faces front or rear. In the gallery,
   tap a photo to hide the controls, and double-tap or pinch to zoom.

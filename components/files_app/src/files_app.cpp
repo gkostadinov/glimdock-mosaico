@@ -1487,7 +1487,7 @@ constexpr size_t MAX_WRITE = 16 * 1024, MAX_NOTE = 256 * 1024;
 // A path inside Swifty's folder from what Swifty names ("notes/shopping.md",
 // or the same with "Swifty/" in front): up to four plain names. A file without
 // an extension becomes Markdown; only text kinds may be written.
-bool swifty_rel(const char *in, bool file, std::string *rel, std::string *error)
+bool swifty_rel(const char *in, bool file, std::string *rel, std::string *error, size_t max_part = 64)
 {
     std::string p = in ? in : "";
     for (char &c : p)
@@ -1523,7 +1523,7 @@ bool swifty_rel(const char *in, bool file, std::string *rel, std::string *error)
         return false;
     }
     for (const std::string &part : parts) {
-        bool ok = !part.empty() && part.size() <= 64 && part[0] != '.' && part.back() != ' ' && part.back() != '.';
+        bool ok = !part.empty() && part.size() <= max_part && part[0] != '.' && part.back() != ' ' && part.back() != '.';
         for (char c : part) {
             ok &= uint8_t(c) >= 0x20 && !strchr("<>:\"|?*", c);
         }
@@ -1714,4 +1714,227 @@ extern "C" void files_app_tool_delete(const char *path, char *out, size_t capaci
     }
     ESP_LOGI(TAG, "Swifty deleted %s", full.c_str());
     snprintf(out, capacity, "Deleted Swifty/%s.", rel.c_str());
+}
+
+// ---- Swifty's folder for other apps (files_swifty_*) -------------------------------------------
+namespace {
+constexpr size_t APP_PART = 120;  // a file name's bytes (the Notes app's dated titles)
+
+void say(char *error, size_t capacity, const std::string &why)
+{
+    if (error && capacity) {
+        strlcpy(error, why.c_str(), capacity);
+    }
+}
+
+// Runs op connected to Swifty's share (smb_lock held), with the full path of
+// rel; a failure on a connection that may have gone stale gets one fresh try.
+template <typename Op>
+bool swifty_do(const char *path, bool file, char *error, size_t capacity, Op op)
+{
+    std::string rel, why, folder;
+    if (!swifty_rel(path, file, &rel, &why, APP_PART)) {
+        say(error, capacity, why);
+        return false;
+    }
+    std::lock_guard<std::recursive_mutex> g(smb_lock);
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        if (!swifty_open(&folder, &why)) {
+            break;
+        }
+        why.clear();
+        bool retry = false;
+        if (op(join(folder, rel), folder, &why, &retry)) {
+            return true;
+        }
+        if (!retry) {
+            break;
+        }
+        smb_close();
+    }
+    say(error, capacity, why.empty() ? "The NAS did not answer." : why);
+    return false;
+}
+}  // namespace
+
+extern "C" bool files_swifty_ready(void)
+{
+    return swifty_share() >= 0;
+}
+
+extern "C" void files_swifty_where(char *out, size_t capacity)
+{
+    const int own = swifty_share();
+    const std::string folder = swifty_folder();
+    std::lock_guard<std::mutex> g(cfg_lock);
+    if (own < 0 || own >= int(shares.size())) {
+        strlcpy(out, "", capacity);
+        return;
+    }
+    snprintf(out, capacity, "\\\\%s\\%s\\%s", shares[size_t(own)].host.c_str(), shares[size_t(own)].share.c_str(),
+             folder.c_str());
+}
+
+extern "C" int files_swifty_list(const char *dir, files_entry_t *out, int max, char *error, size_t capacity)
+{
+    int n = 0;
+    const bool ok = swifty_do(dir, false, error, capacity, [&](const std::string & full, const std::string &, std::string * why, bool * retry) {
+        make_folders(full);
+        smb2dir *d = smb2_opendir(smb.ctx, full.c_str());
+        if (!d) {
+            *why = std::string("The folder cannot be read: ") + smb2_get_error(smb.ctx);
+            *retry = true;
+            return false;
+        }
+        n = 0;
+        while (smb2dirent *e = smb2_readdir(smb.ctx, d)) {
+            if (!e->name || e->name[0] == '.' || strlen(e->name) >= sizeof(out[0].name)) {
+                continue;
+            }
+            if (n < max) {
+                files_entry_t &f = out[n++];
+                strlcpy(f.name, e->name, sizeof(f.name));
+                f.dir = e->st.smb2_type == SMB2_TYPE_DIRECTORY;
+                f.size = e->st.smb2_size;
+                f.mtime = uint32_t(e->st.smb2_mtime);
+            }
+        }
+        smb2_closedir(smb.ctx, d);
+        return true;
+    });
+    return ok ? n : -1;
+}
+
+extern "C" char *files_swifty_read(const char *path, size_t *size, char *error, size_t capacity)
+{
+    char *text = nullptr;
+    size_t got = 0;
+    swifty_do(path, true, error, capacity, [&](const std::string & full, const std::string &, std::string * why, bool * retry) {
+        smb2fh *fh = smb2_open(smb.ctx, full.c_str(), O_RDONLY);
+        if (!fh) {
+            *why = std::string("The note cannot be opened: ") + smb2_get_error(smb.ctx);
+            *retry = uint32_t(smb2_get_nterror(smb.ctx)) != SMB2_STATUS_OBJECT_NAME_NOT_FOUND;
+            return false;
+        }
+        smb2_stat_64 st = {};
+        smb2_fstat(smb.ctx, fh, &st);
+        if (st.smb2_size > MAX_NOTE) {
+            smb2_close(smb.ctx, fh);
+            *why = "The note is too large to open here (over 256 KB).";
+            return false;
+        }
+        const size_t n = size_t(st.smb2_size);
+        text = static_cast<char *>(heap_caps_malloc(n + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        if (!text) {
+            smb2_close(smb.ctx, fh);
+            *why = "Out of memory.";
+            return false;
+        }
+        got = 0;
+        while (got < n) {
+            const int r = smb2_read(smb.ctx, fh, reinterpret_cast<uint8_t *>(text) + got, uint32_t(std::min<size_t>(64 * 1024, n - got)));
+            if (r <= 0) {
+                break;
+            }
+            got += size_t(r);
+        }
+        smb2_close(smb.ctx, fh);
+        if (got < n) {
+            heap_caps_free(text);
+            text = nullptr;
+            *why = std::string("Reading the note failed: ") + smb2_get_error(smb.ctx);
+            *retry = true;
+            return false;
+        }
+        text[got] = 0;
+        return true;
+    });
+    if (size) {
+        *size = text ? got : 0;
+    }
+    return text;
+}
+
+extern "C" bool files_swifty_exists(const char *path)
+{
+    return swifty_do(path, true, nullptr, 0, [&](const std::string & full, const std::string &, std::string *, bool *) {
+        smb2_stat_64 st = {};
+        return smb2_stat(smb.ctx, full.c_str(), &st) == 0;
+    });
+}
+
+extern "C" bool files_swifty_write(const char *path, const char *text, size_t size, bool exclusive, char *error, size_t capacity)
+{
+    if (size > MAX_NOTE) {
+        say(error, capacity, "The note would be larger than 256 KB.");
+        return false;
+    }
+    return swifty_do(path, true, error, capacity, [&](const std::string & full, const std::string &, std::string * why, bool * retry) {
+        const size_t slash = full.rfind('/');
+        if (slash != std::string::npos) {
+            make_folders(full.substr(0, slash));
+        }
+        smb2_stat_64 st = {};
+        if (exclusive && smb2_stat(smb.ctx, full.c_str(), &st) == 0) {
+            *why = "A note of that name is already there.";
+            return false;
+        }
+        const std::string part = full + ".part";
+        smb2fh *fh = smb2_open(smb.ctx, part.c_str(), O_WRONLY | O_CREAT | O_TRUNC);
+        if (!fh) {
+            *why = std::string("The note cannot be written: ") + smb2_get_error(smb.ctx);
+            *retry = true;
+            return false;
+        }
+        const bool ok = write_at(fh, std::string(text ? text : "", size), 0);
+        smb2_close(smb.ctx, fh);
+        if (!ok) {
+            smb2_unlink(smb.ctx, part.c_str());
+            *why = std::string("Writing the note failed: ") + smb2_get_error(smb.ctx);
+            *retry = true;
+            return false;
+        }
+        smb2_unlink(smb.ctx, full.c_str());  // fails harmlessly when the file is new
+        if (smb2_rename(smb.ctx, part.c_str(), full.c_str()) < 0) {
+            *why = std::string("The note was written but could not be put in place: ") + smb2_get_error(smb.ctx);
+            return false;
+        }
+        ESP_LOGI(TAG, "Swifty's folder: wrote %s (%u bytes)", full.c_str(), unsigned(size));
+        return true;
+    });
+}
+
+extern "C" bool files_swifty_rename(const char *from, const char *to, char *error, size_t capacity)
+{
+    std::string to_rel, why;
+    if (!swifty_rel(to, true, &to_rel, &why, APP_PART)) {
+        say(error, capacity, why);
+        return false;
+    }
+    return swifty_do(from, true, error, capacity, [&](const std::string & full, const std::string & folder, std::string * w, bool *) {
+        const std::string target = join(folder, to_rel);
+        smb2_stat_64 st = {};
+        if (smb2_stat(smb.ctx, target.c_str(), &st) == 0) {
+            *w = "A note of that name is already there.";
+            return false;
+        }
+        if (smb2_rename(smb.ctx, full.c_str(), target.c_str()) < 0) {
+            *w = std::string("The note could not be renamed: ") + smb2_get_error(smb.ctx);
+            return false;
+        }
+        ESP_LOGI(TAG, "Swifty's folder: renamed %s to %s", full.c_str(), target.c_str());
+        return true;
+    });
+}
+
+extern "C" bool files_swifty_delete(const char *path, char *error, size_t capacity)
+{
+    return swifty_do(path, true, error, capacity, [&](const std::string & full, const std::string &, std::string * why, bool *) {
+        if (smb2_unlink(smb.ctx, full.c_str()) < 0) {
+            *why = std::string("The note could not be deleted: ") + smb2_get_error(smb.ctx);
+            return false;
+        }
+        ESP_LOGI(TAG, "Swifty's folder: deleted %s", full.c_str());
+        return true;
+    });
 }
