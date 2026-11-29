@@ -21,6 +21,18 @@
 // a ~16.7 ms refresh. Started right behind the scan, the write is overtaken
 // by the scan (which then shows the old frame, whole) and finishes before the
 // next scan reaches each row (which then shows the new frame, whole).
+//
+// That needs the write to stay behind the scan. Rows always are: each is the
+// full width, ~21 rows a millisecond against the scan's ~29. A column strip is
+// only as tall as the change, so a short change crosses the panel's rows
+// faster than the scan (scrolling Swifty's chat at 90 or 270: ~31 against
+// ~29), overtook it part way, and that refresh showed the old frame on one
+// side of the meeting point and the new on the other, a seam in a different
+// place every frame (pieces of text scrolling at different speeds). Strips are
+// now at least MIN_ROWS tall, so each of their columns takes longer to send
+// (~40 us at 40 MHz) than the scan takes to pass it (~35 us): the write trails
+// the scan by its own pace. Holding pieces back instead cost either a spinning
+// core (it starved Swifty's bird) or, sleeping, a third of the scroll rate.
 #include "frame_sync.h"
 
 #include <string.h>
@@ -45,6 +57,9 @@ const char *TAG = "frame_sync";
 // Lines per DMA transfer (15 KB): two chunks live in internal DMA memory,
 // which TLS (the speech socket) and the camera driver also need.
 constexpr int W = 480, H = 480, CHUNK = 16;
+// The least height of a column strip (see the top): a column of it takes
+// longer to send than the scan takes to pass it.
+constexpr int MIN_ROWS = 400;
 constexpr size_t FRAME_BYTES = size_t(W) * H * 2, CHUNK_BYTES = size_t(W) * CHUNK * 2;
 
 struct {
@@ -65,6 +80,11 @@ struct {
     volatile int64_t last_rise = 0, last_fall = 0, high_us = 0, low_us = 0, scan_start = 0, period_us = 16667;
     volatile uint32_t edges = 0;
     std::atomic<int64_t> handover_wait_us{0};  // the LVGL task waiting for the sender
+    // Send times (frame_sync_stats): [0] rows, [1] column strips.
+    struct Sends {
+        uint32_t count = 0, over = 0, grown = 0;
+        int64_t total_us = 0, worst_us = 0;
+    } sends[2];
 } F;
 
 // TE marks vertical blanking. The shorter of its two phases is the blank; the
@@ -118,16 +138,9 @@ void copy_swapped(uint8_t *dst, const uint8_t *src, size_t bytes)
     }
 }
 
-// Waits until the scan has passed the panel's own row p (plus a margin), so
-// the write follows it.
-void follow_scan(int p)
+// Waits until the time t (esp_timer us): a short wait spins, a longer sleeps.
+void wait_until(int64_t target)
 {
-    xSemaphoreTake(F.scan, 0);  // drop a stale edge
-    if (xSemaphoreTake(F.scan, pdMS_TO_TICKS(40)) != pdTRUE) {
-        return;    // no TE: send now
-    }
-    const int64_t period = std::clamp<int64_t>(int64_t(F.period_us), 8000, 40000);
-    const int64_t target = F.scan_start + int64_t(p) * period / H + 400;
     int64_t left = target - esp_timer_get_time();
     if (left > 2000) {
         vTaskDelay(pdMS_TO_TICKS(left / 1000 - 1));
@@ -136,6 +149,27 @@ void follow_scan(int p)
     if (left > 0) {
         esp_rom_delay_us(uint32_t(left));
     }
+}
+
+// When the scan, from the refresh that started at scan0, passes the panel's
+// own row p (plus a margin).
+int64_t scan_passes(int64_t scan0, int p)
+{
+    const int64_t period = std::clamp<int64_t>(int64_t(F.period_us), 8000, 40000);
+    return scan0 + int64_t(p) * period / H + 400;
+}
+
+// Waits for the next refresh and until its scan has passed the panel's own row
+// p, so the write follows it. Returns that refresh's start (0: no TE).
+int64_t follow_scan(int p)
+{
+    xSemaphoreTake(F.scan, 0);  // drop a stale edge
+    if (xSemaphoreTake(F.scan, pdMS_TO_TICKS(40)) != pdTRUE) {
+        return 0;    // no TE: send now
+    }
+    const int64_t scan0 = F.scan_start;
+    wait_until(scan_passes(scan0, p));
+    return scan0;
 }
 
 // One piece of the frame: rows [y, y + n) across the width, or the strip of
@@ -155,15 +189,22 @@ void sender(void *)
         const bool columns = rotation == BSP_DISPLAY_ROTATE_90 || rotation == BSP_DISPLAY_ROTATE_270;
         const bool reverse = rotation == BSP_DISPLAY_ROTATE_270 || rotation == BSP_DISPLAY_ROTATE_180;
         int count = 0, y1, y2, x1 = 0, x2 = W - 1;
+        bool grown = false;
         if (!columns) {
             y1 = std::max(0, F.y1 & ~1), y2 = std::min(H - 1, F.y2 | 1);
             for (int y = y1; y <= y2; y += CHUNK) {
                 pieces[count++] = {y, std::min(CHUNK, y2 - y + 1)};
             }
         } else {
-            // Strips as tall as the change, as wide as a DMA buffer holds,
-            // on 4-pixel bounds both ways (the panel's QSPI window rule).
+            // Strips as tall as the change, at least MIN_ROWS (the write must
+            // not outrun the scan), as wide as a DMA buffer holds, on 4-pixel
+            // bounds both ways (the panel's QSPI window rule).
             y1 = std::max(0, F.y1 & ~3), y2 = std::min(H - 1, F.y2 | 3);
+            if (y2 - y1 + 1 < MIN_ROWS) {
+                grown = true;
+                y1 = std::max(0, std::min(y1, H - MIN_ROWS) & ~3);
+                y2 = std::min(H - 1, (y1 + MIN_ROWS - 1) | 3);
+            }
             x1 = std::max(0, F.x1 & ~3), x2 = std::min(W - 1, F.x2 | 3);
             const int width = std::max(4, int(CHUNK_BYTES / (size_t(y2 - y1 + 1) * 2)) & ~3);
             for (int x = x1; x <= x2; x += width) {
@@ -179,6 +220,7 @@ void sender(void *)
         // Start right behind the scan at the first panel row this frame writes.
         const int first = reverse ? (columns ? W - 1 - x2 : H - 1 - y2) : (columns ? x1 : y1);
         follow_scan(first);
+        const int64_t began = esp_timer_get_time();
         int inflight = 0, b = 0;
         for (int i = 0; i < count; ++i) {
             const Piece &p = pieces[reverse ? count - 1 - i : i];
@@ -203,6 +245,16 @@ void sender(void *)
         }
         while (inflight--) {
             xSemaphoreTake(F.chunk_done, pdMS_TO_TICKS(200));
+        }
+        {
+            const int64_t took = esp_timer_get_time() - began;
+            const int64_t period = std::clamp<int64_t>(int64_t(F.period_us), 8000, 40000);
+            auto &s = F.sends[columns ? 1 : 0];
+            ++s.count;
+            s.total_us += took;
+            s.worst_us = std::max(s.worst_us, took);
+            s.over += took > 2 * period;
+            s.grown += grown;
         }
         xSemaphoreGive(F.link);
         F.busy = false;
@@ -333,4 +385,19 @@ int frame_sync_te_period_us()
 int64_t frame_sync_take_wait_us()
 {
     return F.handover_wait_us.exchange(0);
+}
+
+int frame_sync_stats(char *out, size_t capacity, bool reset)
+{
+    const auto &r = F.sends[0], &c = F.sends[1];
+    const int n = snprintf(out, capacity,
+                           " | send rows %u, %.1f ms avg, %.1f worst, %u over 2 refreshes"
+                           " | columns %u, %.1f ms avg, %.1f worst, %u over, %u made taller | refresh %.1f ms",
+                           unsigned(r.count), r.count ? r.total_us / 1000.0 / r.count : 0, r.worst_us / 1000.0, unsigned(r.over),
+                           unsigned(c.count), c.count ? c.total_us / 1000.0 / c.count : 0, c.worst_us / 1000.0,
+                           unsigned(c.over), unsigned(c.grown), F.period_us / 1000.0);
+    if (reset) {
+        F.sends[0] = {}, F.sends[1] = {};
+    }
+    return n;
 }

@@ -21,3 +21,8 @@ int frame_sync_te_period_us();
 // Time the LVGL task spent waiting to hand a frame to the sender since the last
 // call (the previous frame was still going out).
 int64_t frame_sync_take_wait_us();
+// How long frames take to reach the panel since the last reset, rows (rotation
+// 0 and 180) and column strips (90 and 270) apart: count, average and worst,
+// how many took over two refreshes (then a seam shows), and how many column
+// frames had their strips made taller not to outrun the scan. A line for RPC 11.
+int frame_sync_stats(char *out, size_t capacity, bool reset);

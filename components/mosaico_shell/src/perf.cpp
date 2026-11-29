@@ -166,8 +166,13 @@ esp_err_t stats_rpc(const esp_iris_rpc_request_t *request, uint8_t *out, size_t 
 {
     if (request->payload_size >= 1 && request->payload[0] == 1) {
         reset();
+        frame_sync_stats(nullptr, 0, true);
     }
-    const int n = summary(reinterpret_cast<char *>(out), capacity);
+    int n = summary(reinterpret_cast<char *>(out), capacity);
+    if (n >= 0 && size_t(n) < capacity) {
+        const int more = frame_sync_stats(reinterpret_cast<char *>(out) + n, capacity - size_t(n), false);
+        n += more > 0 ? more : 0;
+    }
     *size = n < 0 ? 0 : std::min<size_t>(size_t(n), capacity);
     return ESP_OK;
 }
