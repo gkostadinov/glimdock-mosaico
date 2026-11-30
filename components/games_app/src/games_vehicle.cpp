@@ -72,7 +72,7 @@ void Vehicle::step(float dt, VehicleWorld &world)
             const V3 rim = down * SAMPLE_COS[i] + fw * SAMPLE_SIN[i];
             const V3 P = M + down * s.ext_max + rim * s.radius;
             const Contact c = world.touch(P.x, P.z);
-            const float e = s.ext_max - (c.h - wh.sink - P.y) / by.y;  // (sitting lower where it has dug in)
+            const float e = s.ext_max - (c.h - 0.35f * wh.sink - P.y) / by.y;  // (in a rut the body settles with the wheel: the spring keeps most of its load)
             if (e < best) {
                 best = e, bs = SAMPLE_SIN[i], bc = SAMPLE_COS[i], hit = c;
             }

@@ -257,7 +257,7 @@ private:
     Site sites_[MAX_SITES];
     int n_sites_ = 0;
     static constexpr int MAX_KNOLLS = 4;  // a region's lookouts and overlooks, on knolls
-    float knoll_x_[NREGIONS][MAX_KNOLLS] = {}, knoll_z_[NREGIONS][MAX_KNOLLS] = {};
+    float knoll_x_[NREGIONS][MAX_KNOLLS] = {}, knoll_z_[NREGIONS][MAX_KNOLLS] = {}, knoll_h_[NREGIONS][MAX_KNOLLS] = {};
     int n_knolls_[NREGIONS] = {};
     V3 trail_[MAX_TRAIL];
     int16_t trail_link_[MAX_TRAIL];
@@ -514,7 +514,7 @@ private:
         float d;
         int16_t i, j;
     };
-    static constexpr int MAX_FAR = 700;
+    static constexpr int MAX_FAR = 900;
     FarItem far_[MAX_FAR];
     Model trailhead_;
     Model cabin_open_;  // a cabin put back in use

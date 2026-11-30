@@ -387,7 +387,9 @@ void World::build(uint32_t seed)
                 gz += gz < river_z(reg, gx) ? -24.f : 24.f;
             }
             if ((kind == OVERLOOK || kind == TOWER) && n_knolls_[reg] < MAX_KNOLLS) {  // a lookout: on a knoll of its own, to look out from
-                knoll_x_[reg][n_knolls_[reg]] = gx, knoll_z_[reg][n_knolls_[reg]] = gz, ++n_knolls_[reg];
+                // (an overlook's higher: it is there for the view; a tower has its own height)
+                knoll_x_[reg][n_knolls_[reg]] = gx, knoll_z_[reg][n_knolls_[reg]] = gz, knoll_h_[reg][n_knolls_[reg]] = kind == OVERLOOK ? 14.f : 8.f;
+                ++n_knolls_[reg];
             }
             sites_[n_sites_++] = {{gx, 0, gz}, kind, uint8_t(reg), name_of(2 + slot)};
         }
@@ -596,6 +598,9 @@ void World::make_challenges(Rng &r)
                 c.n = 0, c.region = uint8_t(reg), c.level = uint8_t(level);
                 c.flag[c.n++] = {p.x, height_fn(p.x, p.z), p.z};
                 const float L = 22;
+                // (the steepest a leg may climb, by level: an easy trail stays drivable on the truck as it comes)
+                static const float MAX_SLOPE[4] = {0, 0.36f, 0.47f, 0.58f};
+                bool arrived = false;
                 for (int step = 0; step < 48 && c.n < MAX_FLAGS; ++step) {
                     V3 goal = way[wi];
                     float gd = length(V3{goal.x - p.x, 0, goal.z - p.z});
@@ -604,8 +609,15 @@ void World::make_challenges(Rng &r)
                         gd = length(V3{goal.x - p.x, 0, goal.z - p.z});
                     }
                     if (gd < 28 && c.n >= 6) {
+                        arrived = wi + 1 >= nw;
                         break;
                     }
+                    // (the flags running out: straight for the end, so it finishes at its place)
+                    float left = gd;
+                    for (int w2 = wi + 1; w2 < nw; ++w2) {
+                        left += length(V3{way[w2].x - way[w2 - 1].x, 0, way[w2].z - way[w2 - 1].z});
+                    }
+                    const bool hurry = c.n + int(left / L) + 3 >= MAX_FLAGS;
                     const float head = atan2f(goal.x - p.x, goal.z - p.z);
                     float score_best = -1e9f;
                     V3 pick = p;
@@ -630,16 +642,24 @@ void World::make_challenges(Rng &r)
                                 water_hit = 1;
                             }
                         }
-                        if (!ok || slope > 0.62f) {
+                        // (no trunk on the line between flags)
+                        for (int t = 1; t <= 6 && ok; ++t) {
+                            const float u = float(t) / 7, x = p.x + (q.x - p.x) * u, z = p.z + (q.z - p.z) * u;
+                            Tree tr;
+                            const int bi = int(floorf(x / (CELL * 3))), bj = int(floorf(z / (CELL * 3)));
+                            ok = !(tree_in(bi, bj, &tr) && tr.kind != 3 && sq(tr.base.x - x) + sq(tr.base.z - z) < 2.2f * 2.2f);
+                        }
+                        if (!ok || slope > MAX_SLOPE[level]) {
                             continue;
                         }
                         const float mx = (p.x + q.x) / 2, mz = (p.z + q.z) / 2;
-                        float score = 1.6f * (gd - length(V3{goal.x - q.x, 0, goal.z - q.z})) / L;  // getting there
-                        score += rockiness(mx, mz) > 0.68f ? 2.f : 0;                                // the hard parts
-                        score += softness(mx, mz) > 0.7f ? 1.5f : 0;
-                        score += water_hit * 2;
-                        score += reg == SNOW && fabsf(mz - river_z(reg, mx)) < 10 ? 1.5f : 0;  // the frozen river
-                        score += slope > 0.25f ? (slope - 0.25f) * 6 : 0;
+                        const float hard = 0.4f + 0.3f * float(level);  // (the hard parts count for more the harder the trail)
+                        float score = (hurry ? 8.f : 1.6f) * (gd - length(V3{goal.x - q.x, 0, goal.z - q.z})) / L;  // getting there
+                        score += (rockiness(mx, mz) > 0.68f ? 2.f : 0) * hard;
+                        score += (softness(mx, mz) > 0.7f ? 1.5f : 0) * hard;
+                        score += water_hit * 2 * hard;
+                        score += (reg == SNOW && fabsf(mz - river_z(reg, mx)) < 10 ? 1.5f : 0) * hard;  // the frozen river
+                        score += level > 1 && slope > 0.25f ? (slope - 0.25f) * 6 : 0;
                         score += trail_distance(mx, mz) > 7 ? 0.6f : -1.f;  // off the beaten track
                         for (int f = 0; f + 1 < c.n; ++f) {                // never doubling back on itself
                             if (length(V3{c.flag[f].x - q.x, 0, c.flag[f].z - q.z}) < L * 0.8f) {
@@ -661,14 +681,36 @@ void World::make_challenges(Rng &r)
                 for (int f = 1; f < c.n; ++f) {
                     len += length(V3{c.flag[f].x - c.flag[f - 1].x, 0, c.flag[f].z - c.flag[f - 1].z});
                 }
-                if (c.n >= 6 && len > best_len) {
-                    best = c, best_len = len;
+                if (!arrived && c.n >= 6 && c.n < MAX_FLAGS) {  // near its place but not at it: a last flag where a truck parks there
+                    const float yaw = site_yaw(to);
+                    const V3 park = sites_[to].p + V3{sinf(yaw), 0, cosf(yaw)} * 13.f;
+                    if (length(V3{c.flag[c.n - 1].x - park.x, 0, c.flag[c.n - 1].z - park.z}) < 80) {
+                        c.flag[c.n++] = {park.x, height_fn(park.x, park.z), park.z};
+                        len += length(V3{c.flag[c.n - 1].x - c.flag[c.n - 2].x, 0, c.flag[c.n - 1].z - c.flag[c.n - 2].z});
+                        arrived = true;
+                    }
                 }
+                if (c.n >= 6 && (arrived ? len + 10000 : len) > best_len) {  // (one that finishes at its place beats a longer one that doesn't)
+                    best = c, best_len = arrived ? len + 10000 : len;
+                }
+            }
+            if (best_len >= 10000) {
+                best_len -= 10000;
             }
             if (best.n >= 6) {
                 if (best_len < want * 0.6f) {  // it came out short (boxed in): graded by what it is, not what was asked
                     best.level = uint8_t(std::max(1, level - (best_len < want * 0.4f ? 2 : 1)));
                 }
+                float steep = 0;  // (and never easier than its steepest leg)
+                for (int f = 1; f < best.n; ++f) {
+                    const V3 a = best.flag[f - 1], b = best.flag[f];
+                    for (int t = 1; t <= 8; ++t) {
+                        const float u0 = float(t - 1) / 8, u1 = float(t) / 8;
+                        const float h0 = height_fn(a.x + (b.x - a.x) * u0, a.z + (b.z - a.z) * u0), h1 = height_fn(a.x + (b.x - a.x) * u1, a.z + (b.z - a.z) * u1);
+                        steep = std::max(steep, fabsf(h1 - h0) / std::max(0.5f, length(V3{b.x - a.x, 0, b.z - a.z}) / 8));
+                    }
+                }
+                best.level = uint8_t(std::max<int>(best.level, steep > 0.47f ? 3 : steep > 0.36f ? 2 : 1));
                 ++n_challenges_;
             }
         }
@@ -984,18 +1026,19 @@ const Tree *World::tree(int bi, int bj)
     return s.has ? &s.t : nullptr;
 }
 
-// A lookout's knoll: 8 m up, flat on top for 16 m round the place, a gentle climb (~13 degrees) out to 48 m.
+// A lookout's knoll: 8 m up (an overlook's 14 m), flat on top for 16 m round the place, a gentle climb (~13 degrees)
+// out to 6 m of run a metre; eased down by a river, which keeps its banks.
 float World::knoll_h(float x, float z) const
 {
     const int reg = region_at(z);
     float h = 0;
     for (int k = 0; k < n_knolls_[reg]; ++k) {
-        const float dx = x - knoll_x_[reg][k], dz = z - knoll_z_[reg][k], d2 = dx * dx + dz * dz;
-        if (d2 < 48 * 48) {
-            h = std::max(h, 8 * smoothstep(48, 16, sqrtf(d2)));
+        const float dx = x - knoll_x_[reg][k], dz = z - knoll_z_[reg][k], d2 = dx * dx + dz * dz, kh = knoll_h_[reg][k], r = 16 + 4.3f * kh;
+        if (d2 < r * r) {
+            h = std::max(h, kh * smoothstep(r, 16, sqrtf(d2)));
         }
     }
-    return h;
+    return h > 0 ? h * smoothstep(12, 34, fabsf(z - river_z(reg, x))) : 0;
 }
 
 float World::height_fn(float x, float z) const
@@ -1008,8 +1051,12 @@ float World::height_fn(float x, float z) const
     const float d = trail_distance(x, z, &way, &off);
     const float bench = 1 - smoothstep(2.4f, 8.5f, d);
     if (bench > 0) {  // a trail: its roughness eased, level across (its bed at its middle's height: a cut into a slope)
-        const float mx = x - way.z * off, mz = z + way.x * off, mbig = landform_h(mx, mz) + knoll_h(mx, mz);
-        const float bed = hills(mx, mz, false, salt_) * (1 - 0.55f * smoothstep(2, 12, mbig)) + mbig;
+        // (its bed smoothed along its way, ±8 m: a short steep pitch eased into the ground either side, a long climb kept)
+        float bed = 0;
+        for (int k = -2; k <= 2; ++k) {
+            const float mx = x - way.z * off + way.x * float(k) * 4, mz = z + way.x * off + way.z * float(k) * 4, mbig = landform_h(mx, mz) + knoll_h(mx, mz);
+            bed += (hills(mx, mz, false, salt_) * (1 - 0.55f * smoothstep(2, 12, mbig)) + mbig) * (k == 0 ? 0.28f : (k == 1 || k == -1) ? 0.22f : 0.14f);
+        }
         h = mixf(h, bed + 0.3f * vnoise(x / 4.2f, z / 4.2f, 13 + salt_), bench * 0.85f);
     }
     const Blend B = blend_at(z);
@@ -1087,13 +1134,14 @@ Mat World::material(float x, float z, float ny, float h) const
             soft = 0;
         }
     }
+    // (mud lies where water stands: on the flats and in the hollows, not on a slope; a trail's puddles on less than ~12 degrees)
     if (d < 2.3f) {  // (on a big landform, a summit's track: firm)
-        return soft > 0.66f && vnoise(x / 2.5f, z / 2.5f, 45 + salt_) > 0.3f && landform_h(x, z) < 2 ? SOFT : TRAIL;
+        return soft > 0.66f && ny > 0.978f && vnoise(x / 2.5f, z / 2.5f, 45 + salt_) > 0.3f && landform_h(x, z) < 2 ? SOFT : TRAIL;
     }
     if (ny < 0.8f) {
         return STONE;
     }
-    if (soft > 0.7f) {
+    if (soft > 0.7f && ny > 0.96f) {
         return SOFT;
     }
     return GROUND;
@@ -1441,7 +1489,12 @@ float World::sink(uint8_t surface) const
 float World::sink_at(float x, float z, uint8_t surface) const
 {
     const float base = sink(surface);
-    return base > 0 ? std::min(0.6f, base * (1 + 2.2f * smoothstep(0.78f, 0.92f, softness(x, z)))) : 0;
+    if (base <= 0) {
+        return 0;
+    }
+    const float soft = softness(x, z);
+    const float packed = soft < 0.85f && trail_distance(x, z) < 2.6f ? 0.4f : 1.f;  // (a trail's puddles packed by use; a real bog stays a bog)
+    return std::min(0.6f, packed * base * (1 + 2.2f * smoothstep(0.78f, 0.92f, soft)));
 }
 
 float World::drag(uint8_t surface) const
