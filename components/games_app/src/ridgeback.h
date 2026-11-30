@@ -352,6 +352,17 @@ struct Meteorite {
     bool on;
 };
 constexpr int MAX_METEORS = 3;
+// Wildlife: a few animals about the truck, grazing and wandering, bolting when it comes close (the game
+// moves them; the drawing shows them).
+enum Species : uint8_t { DEER, FOX, BOAR, JACKRABBIT, COYOTE, GOAT, HARE, NSPECIES };
+struct Animal {
+    V3 p{0, 0, 0};
+    float yaw = 0, speed = 0, phase = 0, flee = 0, turn_wait = 0;
+    uint8_t kind = 0;
+    bool on = false;
+};
+constexpr int MAX_ANIMALS = 6;
+const char *species_name(int k);  // "a red deer"
 
 struct View {
     Light light;
@@ -380,6 +391,7 @@ struct View {
     int trail = -1, trail_next = 0;  // the challenge trail under way and its next flag
     float far = 0;  // how far the far land goes (the vistas, m; 0: none, the haze hides the near land's edge)
     uint16_t summits_done = 0;  // the summits reached (by landform)
+    const Animal *animals = nullptr;  // MAX_ANIMALS of them
     const Meteorite *meteors = nullptr;  // MAX_METEORS of them
     uint32_t crates_found = 0;           // (by crate: World::CRATES)
     float streak = -1;                   // a falling star: 0..1 across the sky (-1: none)
@@ -461,6 +473,7 @@ private:
     void draw_meteor(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist);
     void draw_crate(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist);
     void draw_summit(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist);  // its cairn and flag
+    void draw_animal(uint16_t *fb, const Camera &cam, const View &v, const Animal &a, float dist);
     // The far land from r0 to r1 (m), far first, over the sky and under the near land.
     void draw_far(uint16_t *fb, const Camera &cam, World &w, const View &v, float r0, float r1);
     struct FarItem {

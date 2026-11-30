@@ -12,7 +12,7 @@ namespace games {
 namespace rb {
 
 namespace {
-enum { K_CELL, K_BIG, K_ROCK, K_TREE, K_SITE, K_GATE, K_BEACON, K_FX, K_MOTE, K_TRUCK, K_FAN, K_FLAG, K_METEOR, K_CRATE, K_STRANDED, K_SUMMIT };
+enum { K_CELL, K_BIG, K_ROCK, K_TREE, K_SITE, K_GATE, K_BEACON, K_FX, K_MOTE, K_TRUCK, K_FAN, K_FLAG, K_METEOR, K_CRATE, K_STRANDED, K_SUMMIT, K_ANIMAL };
 int stat_slot(int kind)  // DrawStats::us: fans count as big cells, flags, meteorites and crates as sites
 {
     return kind == K_FAN ? K_BIG : kind >= K_FLAG ? K_SITE : kind;
@@ -633,6 +633,73 @@ void Scenery::draw_summit(uint16_t *fb, const Camera &cam, World &w, const View 
     const V3 tri[3] = {top, top + side * 1.1f + V3{0, -0.3f + wave, 0}, top + V3{0, -0.75f, 0}};
     const uint32_t col = (v.summits_done >> i & 1) ? 0x58C060 : 0x4A8CFF;
     cam.poly_world(fb, tri, 3, v.light.px(col, norm(cam.pos - top), top, cam.pos, 0, 0.3f));
+}
+
+// An animal: a box of a body, a head, legs that swing as it runs (lines), ears, a tail, antlers or horns.
+void Scenery::draw_animal(uint16_t *fb, const Camera &cam, const View &v, const Animal &a, float dist)
+{
+    struct Shape {
+        float len, tall, wide, hip, head;  // body half sizes, the body's middle above the ground, the head's half size
+        uint32_t col, belly;
+        uint8_t ears, tail, horns;  // 0 none; ears: 1 short, 2 long; tail: 1 short, 2 bushy; horns: 1 antlers, 2 curled
+    };
+    static const Shape SHAPES[NSPECIES] = {
+        {0.62f, 0.26f, 0.19f, 0.98f, 0.15f, 0x8C5A34, 0xD8C0A0, 1, 1, 1},   // deer
+        {0.34f, 0.12f, 0.10f, 0.36f, 0.10f, 0xD2692A, 0xF2E8DC, 1, 2, 0},   // fox
+        {0.48f, 0.24f, 0.21f, 0.48f, 0.15f, 0x4C3C32, 0x5E4A3E, 1, 1, 0},   // boar
+        {0.19f, 0.11f, 0.09f, 0.19f, 0.08f, 0x9C8A6C, 0xE6DCCC, 2, 1, 0},   // jackrabbit
+        {0.44f, 0.15f, 0.12f, 0.50f, 0.11f, 0xA48A68, 0xE0D4C0, 1, 2, 0},   // coyote
+        {0.48f, 0.24f, 0.19f, 0.76f, 0.13f, 0xEAE6DC, 0xF6F4EE, 1, 1, 2},   // mountain goat
+        {0.17f, 0.10f, 0.08f, 0.16f, 0.07f, 0xF2F4F6, 0xFFFFFF, 2, 1, 0},   // snow hare
+    };
+    const Shape &sh = SHAPES[a.kind % NSPECIES];
+    const V3 f{sinf(a.yaw), 0, cosf(a.yaw)}, r{f.z, 0, -f.x}, up{0, 1, 0};
+    const float hop = (a.kind == JACKRABBIT || a.kind == HARE) && a.speed > 1 ? fabsf(sinf(a.phase)) * 0.25f : 0;
+    const V3 c = a.p + up * (sh.hip + hop);
+    auto box = [&](V3 m, float hl, float hh, float hw, uint32_t col) {
+        V3 p[8];
+        for (int k = 0; k < 8; ++k) {
+            p[k] = m + f * ((k & 1) ? hl : -hl) + up * ((k & 2) ? hh : -hh) + r * ((k & 4) ? hw : -hw);
+        }
+        f3({p[0], p[1], p[3], p[2]}, m, col), f3({p[4], p[6], p[7], p[5]}, m, col);  // the sides
+        f3({p[2], p[3], p[7], p[6]}, m, col), f3({p[0], p[4], p[5], p[1]}, m, col);  // top, bottom
+        f3({p[1], p[5], p[7], p[3]}, m, col), f3({p[0], p[2], p[6], p[4]}, m, col);  // front, back
+    };
+    box(c, sh.len, sh.tall, sh.wide, sh.col);
+    const V3 neck = c + f * (sh.len + sh.head * 0.6f) + up * (sh.tall * (a.kind == BOAR ? 0.1f : 0.9f) - (a.speed < 0.2f && a.kind != BOAR ? 0.35f * sh.tall : 0));
+    box(neck, sh.head * 1.2f, sh.head, sh.head * 0.85f, sh.col);
+    solid(fb, cam, v.light, 0, 0, dist);
+    const uint16_t dark = v.light.px(mixhex(sh.col, 0x201810, 0.5f), up, c, cam.pos);
+    const float swing = a.speed > 0.2f ? sinf(a.phase) * std::min(0.5f, a.speed * 0.08f) : 0;
+    for (int k = 0; k < 4; ++k) {  // legs: front pair and back pair swing opposite
+        const float along = (k < 2 ? 0.8f : -0.8f) * sh.len, side = (k & 1 ? 0.7f : -0.7f) * sh.wide;
+        const float sw = (k < 2 ? swing : -swing) * ((k & 1) ? 1.f : -1.f);
+        const V3 top = c + f * along + r * side - up * sh.tall;
+        cam.edge_world(fb, top, a.p + up * hop + f * (along + sw * sh.hip) + r * side, dark);
+    }
+    const V3 head_top = neck + up * sh.head;
+    if (sh.ears) {
+        const float el = sh.ears == 2 ? sh.head * 2.6f : sh.head * 0.9f;
+        cam.edge_world(fb, head_top + r * sh.head * 0.5f, head_top + r * sh.head * 0.7f + up * el - f * el * 0.3f, dark);
+        cam.edge_world(fb, head_top - r * sh.head * 0.5f, head_top - r * sh.head * 0.7f + up * el - f * el * 0.3f, dark);
+    }
+    if (sh.horns == 1 && (a.p.x > 0) == (a.p.z > 0)) {  // (some of the deer: a stag's antlers)
+        for (int s = -1; s <= 1; s += 2) {
+            const V3 b = head_top + r * (sh.head * 0.4f * float(s)), t = b + up * 0.45f + r * (0.18f * float(s)) - f * 0.1f;
+            cam.edge_world(fb, b, t, dark);
+            cam.edge_world(fb, b + (t - b) * 0.5f, b + (t - b) * 0.5f + f * 0.16f + up * 0.08f, dark);
+        }
+    } else if (sh.horns == 2) {
+        for (int s = -1; s <= 1; s += 2) {
+            cam.edge_world(fb, head_top + r * (sh.head * 0.4f * float(s)), head_top + r * (sh.head * 0.5f * float(s)) + up * 0.12f - f * 0.22f, dark);
+        }
+    }
+    const V3 rump = c - f * sh.len + up * sh.tall * 0.5f;
+    const uint16_t tail = v.light.px(sh.tail == 2 ? mixhex(sh.col, 0xFFFFFF, 0.15f) : sh.belly, up, c, cam.pos);
+    cam.edge_world(fb, rump, rump - f * (sh.tail == 2 ? sh.len * 1.1f : sh.len * 0.25f) - up * (sh.tail == 2 ? sh.tall * 0.8f : 0), tail);
+    if (sh.tail == 2) {
+        cam.edge_world(fb, rump + up * 0.03f, rump - f * sh.len * 1.05f - up * sh.tall * 0.7f + up * 0.03f, tail);
+    }
 }
 
 // ---- the land ------------------------------------------------------------------------------------
@@ -1500,6 +1567,12 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             scene_.add(d, K_CRATE, i, 1);
         }
     }
+    for (int i = 0; v.animals && i < MAX_ANIMALS; ++i) {  // wildlife
+        float d;
+        if (v.animals[i].on && in_view(cam, v.animals[i].p + V3{0, 0.5f, 0}, 1.2f, reach, &d)) {
+            scene_.add(d, K_ANIMAL, i);
+        }
+    }
     for (int i = 0; i < w.landform_count(); ++i) {  // the summits' cairns
         float d;
         if (w.landform(i).region < w.open_regions && in_view(cam, w.summit(i) + V3{0, 2, 0}, 3, reach, &d)) {
@@ -1613,6 +1686,9 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             break;
         case K_SUMMIT:
             draw_summit(fb, cam, w, v, it.a, it.depth);
+            break;
+        case K_ANIMAL:
+            draw_animal(fb, cam, v, v.animals[it.a], it.depth);
             break;
         case K_METEOR:
             draw_meteor(fb, cam, w, v, it.a, it.depth);

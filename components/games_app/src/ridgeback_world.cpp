@@ -217,6 +217,12 @@ const Palette &palette(int r)
 {
     return PALS[std::clamp(r, 0, NREGIONS - 1)];
 }
+const char *species_name(int k)
+{
+    static const char *const N[NSPECIES] = {"a red deer", "a fox", "a wild boar", "a jackrabbit", "a coyote", "a mountain goat", "a snow hare"};
+    return N[std::clamp(k, 0, NSPECIES - 1)];
+}
+
 const char *site_kind_name(int k)
 {
     return KIND_NAMES[std::clamp(k, 0, NKINDS - 1)];
