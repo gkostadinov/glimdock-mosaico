@@ -714,10 +714,25 @@ public:
 
     bool debug(int op, int arg) override
     {
+        if (op == 2) {  // what the view waits on, as a message
+            show_toast("");
+            snprintf(toast_, sizeof(toast_), "v%.2f r%.1f s%.2f y%.2f h%.0f in %.2f %.2f %d off%d w%d st%.1f", double(vista_cam_), double(rest_t_), double(truck_.speed()),
+                     double(truck_.by.y), double(high_), double(last_x_), double(last_y_), int(last_look_), int(view_off_), int(truck_.winch_on), double(stuck_t_));
+            return true;
+        }
         if (op != 1 || world_.landform_count() == 0) {
             return false;
         }
-        const V3 top = world_.summit(arg % world_.landform_count());  // 4 m short of the top, stopped
+        int open[16], n = 0;  // (the summits in the regions open: one beyond a closed pass can't be reached)
+        for (int i = 0; i < world_.landform_count() && n < 16; ++i) {
+            if (world_.landform(i).region < world_.open_regions) {
+                open[n++] = i;
+            }
+        }
+        if (n == 0) {
+            return false;
+        }
+        const V3 top = world_.summit(open[arg % n]);  // 4 m short of the top, stopped
         const float yaw = float(arg) * 1.3f;
         const V3 p = top - V3{sinf(yaw), 0, cosf(yaw)} * 4;
         menu_ = Menu{}, map_open_ = false, truck_.winch_on = false;
@@ -853,6 +868,8 @@ private:
     float view_yaw_ = 0, view_pan_ = 0;  // the way the land falls away most (as the view began), and its slow pan
     float view_rim_ = 0;                 // how far out toward the edge the camera floats (a mesa's broad top: out to its rim)
     float view_tower_ = 0;               // 1: the view is from a fire lookout's cab
+    float last_x_ = 0, last_y_ = 0;      // the last input (for debug's report)
+    bool last_look_ = false;
     bool view_off_ = false;  // a tap ended the view: none again until it moves
     float moment_t_ = 0;     // a moment's music still to play (a cabin reopened)
     float spin_tip_t_ = 0;   // until the open-axle advice may come again
@@ -1466,6 +1483,7 @@ private:
     // new drag turns it on from there; let go near behind, it settles behind.
     void chase(float dt, const Input &in)
     {
+        last_x_ = in.x, last_y_ = in.y, last_look_ = in.look;
         if (in.look) {
             if (!looking_) {
                 looking_ = true, look_base_yaw_ = look_yaw_goal_, look_base_pitch_ = look_pitch_goal_;

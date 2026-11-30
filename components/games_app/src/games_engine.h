@@ -134,7 +134,8 @@ public:
     // Why the game ended, for the game-over card.
     virtual const char *ending() const = 0;
     // A developer's shortcut (an RPC on the board, a key on the desktop): op and arg are the game's own; true
-    // when it did something. Ridgeback: op 1 parks the truck by summit arg, stopped, to see its view.
+    // when it did something. Ridgeback: op 1 parks the truck by summit arg (of those in open regions), stopped, to
+    // see its view; op 2 reports what the view waits on, as a message.
     virtual bool debug(int op, int arg)
     {
         (void)op, (void)arg;
