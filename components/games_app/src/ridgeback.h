@@ -154,6 +154,7 @@ public:
         int16_t track = -1;             // its track's first point (World::trail_points, on to the top by trail_next)
         uint8_t kind, region;           // 0 a ridge or hill, 1 a mesa (a ramp up its +long end), 2 a peak
         bool landmark = false;          // its region's landmark (a mesa's has a butte at its far end)
+        bool marked = false;            // known from afar on the skyline: the landmark, or (none found room) the region's tallest
     };
     static constexpr int MAX_LANDFORMS = 3 * NREGIONS;
     int landform_count() const
@@ -471,6 +472,8 @@ private:
         float az, half, top, base;  // (rad; elevations as the sky measures them)
         uint8_t kind;               // 0 a ridge, 1 a mesa, 2 a peak, 3 a mesa's butte
         bool snow;                  // its top white
+        bool mark;                  // a region's mark (kept clear of the far outline and of a nearer mark in front)
+        float d;                    // how far off (m)
     } sky_lf_[MAX_SKY_LANDFORMS];
     int sky_next_ = -1;
     bool sky_have_ = false, ridge_dirty_ = true;

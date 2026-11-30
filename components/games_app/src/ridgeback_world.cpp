@@ -1100,6 +1100,23 @@ void World::make_landforms()
         }
     }
     index_trails();
+    for (int reg = 0; reg < NREGIONS; ++reg) {  // each region's mark on the skyline: its landmark, else its tallest
+        int best = -1;
+        for (int i = 0; i < n_landforms_; ++i) {
+            Landform &f = landforms_[i];
+            if (f.region != reg) {
+                continue;
+            }
+            if (f.landmark) {
+                best = -2, f.marked = true;
+                break;
+            }
+            best = best < 0 || f.h > landforms_[best].h ? i : best;
+        }
+        if (best >= 0) {
+            landforms_[best].marked = true;
+        }
+    }
 }
 
 // A mesa's ramp runs out along its +long axis to max(2.6 len, 5.2 h), as landform_h lays it, and a truck comes up it

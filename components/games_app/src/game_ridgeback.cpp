@@ -3278,7 +3278,11 @@ private:
         case M_TRUCKS: {
             snprintf(menu_.title, sizeof(menu_.title), "Trucks \xC2\xB7 %d Marks", marks_);
             if (truck_peek_ >= 0 && truck_peek_ < NTRUCKS && truck_peek_ != vehicle_) {  // (a row tapped once: that truck, before it is bought or driven)
-                snprintf(menu_.body, sizeof(menu_.body), "The %s: %s.", TRUCKS[truck_peek_].name, TRUCKS[truck_peek_].what);
+                const TruckInfo &T = TRUCKS[truck_peek_];
+                const int len = snprintf(menu_.body, sizeof(menu_.body), "The %s: %s.", T.name, T.what);
+                if (!(vehicles_ >> truck_peek_ & 1) && marks_ < T.price && len > 0 && len + 40 < int(sizeof(menu_.body))) {  // (not yet: what opens it, when it fits)
+                    snprintf(menu_.body + len, sizeof(menu_.body) - size_t(len), " Opens at %d trails or %d Marks.", T.trails, T.price);
+                }
             } else {
                 snprintf(menu_.body, sizeof(menu_.body), "Driving the %s. %s.", TRUCKS[vehicle_].name, TRUCKS[vehicle_].what);
             }
@@ -3290,7 +3294,7 @@ private:
                     snprintf(note, sizeof(note), "ready");
                 } else {
                     char what[64];  // (wide: the note takes 19 of it)
-                    snprintf(what, sizeof(what), "%d/%d trails, %d.%dk", std::min(popcount(ch_done_), TRUCKS[t].trails), TRUCKS[t].trails, TRUCKS[t].price / 1000,
+                    snprintf(what, sizeof(what), "%d/%d trails or %d.%dk", std::min(popcount(ch_done_), TRUCKS[t].trails), TRUCKS[t].trails, TRUCKS[t].price / 1000,
                              TRUCKS[t].price % 1000 / 100);  // (how far to it: trails run of those it takes, or its price)
                     snprintf(note, sizeof(note), "%.19s", what);
                 }

@@ -1402,7 +1402,7 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
                 // out here and now along its bearing, not the last pass's (which may be from another place); the lift fading
                 // in from 330 to 520 m, so there is no jump where it is drawn as land)
                 float clear = -1;
-                if (L.landmark) {
+                if (L.marked) {
                     float u = (az + PI) * (float(RIDGE_N) / TAU);
                     const int ci = std::clamp(int(u - floorf(u / float(RIDGE_N)) * float(RIDGE_N)), 0, RIDGE_N);
                     float far = ridge_noise_[0][ci];
@@ -1415,14 +1415,24 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
                         const float dh = w.coarse_h(x, z) + 3 - sky_at_.y;
                         far = std::max(far, dh / sqrtf(fd * fd + dh * dh));
                     }
-                    clear = far + 0.012f;
+                    clear = far + 0.012f * (1 + smoothstep(520, 1000, d));  // (a wider margin far off: still a shape, not a sliver)
                 }
                 const float own = elev(L.top - L.h + L.h * big, d), foot = elev(L.top - L.h, d);
                 const float top = own + std::max(0.f, clear - own) * smoothstep(330, 520, d);
-                lf[nlf++] = {az, atanf(ext * big / d), top, foot, L.kind, snow};
+                lf[nlf++] = {az, atanf(ext * big / d), top, foot, L.kind, snow, L.marked, d};
                 if (L.landmark && L.kind == 1) {  // (and its butte, where it stands at the top's far end: half its own height again)
                     const float bx = L.x - L.ca * 0.55f * L.len - sky_at_.x, bz = L.z - L.sa * 0.55f * L.len - sky_at_.z, bd = sqrtf(bx * bx + bz * bz);
-                    lf[nlf++] = {atan2f(bx, bz), atanf(14 * big / bd), top + 0.5f * (own - foot), top, 3, false};
+                    lf[nlf++] = {atan2f(bx, bz), atanf(14 * big / bd), top + 0.5f * (own - foot), top, 3, false, true, bd};
+                }
+            }
+            // (a mark behind a nearer one, in line with it from here: its top peeks over, the far snow cap seen from the start)
+            for (int a = 0; a < nlf; ++a) {
+                for (int b = 0; b < nlf; ++b) {
+                    float da = lf[a].az - lf[b].az;
+                    da -= TAU * floorf((da + PI) / TAU);
+                    if (a != b && lf[a].mark && lf[b].mark && lf[a].d > lf[b].d + 60 && fabsf(da) < lf[b].half && lf[a].top < lf[b].top + 0.02f) {
+                        lf[a].top = lf[b].top + 0.02f;
+                    }
                 }
             }
             for (int i = sky_next_; i < end; ++i) {
