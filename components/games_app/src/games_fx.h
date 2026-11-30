@@ -77,6 +77,8 @@ public:
     }
     void draw(uint16_t *fb, const Camera &cam, const Light &light, int i, const FxView &view) const;
     Rng rng{11};
+    // How much of what is emitted is kept (0..1): a game thins its effects where frames run long.
+    float density = 1;
 
 private:
     FxBit b_[MAX];

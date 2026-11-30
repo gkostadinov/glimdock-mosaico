@@ -108,6 +108,9 @@ void cloud_px(uint16_t *fb, float cx, float cy, float r, C3 lit, C3 shade, float
 // ---- the pool ----------------------------------------------------------------------------------
 bool Fx::emit(FxKind kind, V3 p, V3 v, float size, float life, uint32_t color, float alpha, float grow)
 {
+    if (density < 1 && rng.f() > density) {
+        return false;  // thinned out
+    }
     FxBit b{p, v, life, life, size, grow, alpha, rng.range(0, TAU), 0, color, uint8_t(kind)};
     if (n_ < MAX) {
         b_[n_++] = b;

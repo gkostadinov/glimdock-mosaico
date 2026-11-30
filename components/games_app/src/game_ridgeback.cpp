@@ -557,6 +557,9 @@ public:
             } else if (far_wait_ == 0 && render_avg_ < FAR_SLOW_MS - 3 && dt_avg_ < 1.f / 29.f) {
                 far_ = std::min(FAR_MAX, far_ + 0.25f);
             }
+            // and the spray, dust and grit thin out (to 60%) while frames run long even without it
+            const float keep = render_avg_ > FAR_SLOW_MS + 5 ? 0.6f : render_avg_ < FAR_SLOW_MS + 1 ? 1.f : fx_.density;
+            fx_.density += (keep - fx_.density) * 0.03f;
         }
     }
 
