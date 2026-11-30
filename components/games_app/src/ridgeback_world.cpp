@@ -735,7 +735,34 @@ void World::make_landforms()
             }
         }
     }
-    // a track up to each summit from the nearest trail (up a mesa's ramp, straight up its middle)
+    for (int reg = 0; reg < NREGIONS; ++reg) {  // two a region at least: a smaller one where there was no room
+        int have = 0;
+        for (int i = 0; i < n_landforms_; ++i) {
+            have += landforms_[i].region == reg;
+        }
+        for (int tries = 0; tries < 400 && have < 2 && n_landforms_ < MAX_LANDFORMS; ++tries) {
+            Landform f{};
+            f.kind = 0, f.region = uint8_t(reg);
+            const float ang = lr.range(0, TAU);
+            f.ca = cosf(ang), f.sa = sinf(ang);
+            f.h = lr.range(20, 26), f.r = std::max(lr.range(36, 46), (reg == SNOW ? 2.6f : 1.9f) * f.h), f.len = std::max(f.r, lr.range(40, 55));
+            f.x = lr.range(-HALF_W + 110, HALF_W - 110), f.z = float(reg) * BAND + lr.range(70, BAND - 70);
+            const float extent = 0.95f * std::max(f.r, f.len);
+            bool clear = fabsf(f.z - river_z(reg, f.x)) > 0.5f * std::max(f.r, f.len) + 22;
+            for (int s = 0; s < n_sites_ && clear; ++s) {
+                clear = sq(sites_[s].p.x - f.x) + sq(sites_[s].p.z - f.z) > sq(extent + (sites_[s].kind == CAMP ? 26.f : 10.f));
+            }
+            for (int o = 0; o < n_landforms_ && clear; ++o) {
+                const Landform &g = landforms_[o];
+                clear = sq(g.x - f.x) + sq(g.z - f.z) > sq(std::max(g.r, g.len) + std::max(f.r, f.len) + 10);
+            }
+            if (clear) {
+                landforms_[n_landforms_++] = f;
+                ++have;
+            }
+        }
+    }
+    // a track up to each summit from the nearest trail (up a mesa's ramp, a hill's gentlest side)
     const int network = n_trail_;
     for (int i = 0; i < n_landforms_; ++i) {
         const Landform &f = landforms_[i];
@@ -745,6 +772,32 @@ void World::make_landforms()
             const float L = std::max(2.6f * f.len, 5.2f * f.h);
             start = top + axis * (L + 8);
             add_trail(start, top + axis * (0.2f * f.len), seed_ + 900 + uint32_t(i), false);
+            landforms_[i].way[0] = landforms_[i].way[1] = landforms_[i].way[2] = start, landforms_[i].way[3] = top + axis * (0.2f * f.len);
+        } else {  // a hill or a peak: up its gentlest side by two switchbacks (twice the length, half the grade)
+            const float R = std::max(f.r, f.len) * 1.1f + 6;
+            float best = 1e9f;
+            V3 dir{1, 0, 0};
+            for (int a = 0; a < 12; ++a) {
+                const V3 d{sinf(float(a) * TAU / 12), 0, cosf(float(a) * TAU / 12)};
+                float steep = 0, prev = height_fn(f.x + d.x * R, f.z + d.z * R);
+                for (float u = R - 8; u > 4; u -= 8) {
+                    const float h = height_fn(f.x + d.x * u, f.z + d.z * u);
+                    steep = std::max(steep, fabsf(h - prev) / 8);
+                    prev = h;
+                }
+                float lv;
+                steep += water(f.x + d.x * R, f.z + d.z * R, &lv) ? 1.f : 0.f;
+                if (steep < best) {
+                    best = steep, dir = d;
+                }
+            }
+            const V3 side{dir.z, 0, -dir.x};
+            start = top + dir * R;
+            const V3 turn1 = top + dir * (R * 0.66f) + side * (R * 0.42f), turn2 = top + dir * (R * 0.3f) - side * (R * 0.36f);
+            add_trail(start, turn1, seed_ + 900 + uint32_t(i), false);
+            add_trail(turn1, turn2, seed_ + 920 + uint32_t(i), false);
+            add_trail(turn2, top + dir * 3.f, seed_ + 940 + uint32_t(i), false);
+            landforms_[i].way[0] = start, landforms_[i].way[1] = turn1, landforms_[i].way[2] = turn2, landforms_[i].way[3] = top + dir * 3.f;
         }
         int near = -1;
         float nd = 1e18f;
@@ -755,7 +808,7 @@ void World::make_landforms()
             }
         }
         if (near >= 0 && nd < 320.f * 320.f) {
-            add_trail(trail_[near], f.kind == 1 ? start : top, seed_ + 950 + uint32_t(i), f.kind == 1);
+            add_trail(trail_[near], start, seed_ + 950 + uint32_t(i), true);
         }
     }
     index_trails();
@@ -943,8 +996,8 @@ Mat World::material(float x, float z, float ny, float h) const
             soft = 0;
         }
     }
-    if (d < 2.3f) {
-        return soft > 0.66f && vnoise(x / 2.5f, z / 2.5f, 45 + salt_) > 0.3f ? SOFT : TRAIL;
+    if (d < 2.3f) {  // (on a big landform, a summit's track: firm)
+        return soft > 0.66f && vnoise(x / 2.5f, z / 2.5f, 45 + salt_) > 0.3f && landform_h(x, z) < 2 ? SOFT : TRAIL;
     }
     if (ny < 0.8f) {
         return STONE;
@@ -989,6 +1042,11 @@ bool World::rock_in(int i, int j, Rock *out) const
     }
     for (int s = 0; s < n_sites_; ++s) {
         if (sq(sites_[s].p.x - x) + sq(sites_[s].p.z - z) < 14 * 14) {
+            return false;
+        }
+    }
+    for (int k = 0; k < n_landforms_; ++k) {  // (a summit's top kept clear for its cairn and a truck)
+        if (sq(landforms_[k].x - x) + sq(landforms_[k].z - z) < 12 * 12) {
             return false;
         }
     }

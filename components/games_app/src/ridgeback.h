@@ -150,6 +150,7 @@ public:
     struct Landform {
         float x, z, h, r, len, ca, sa;  // centre, height, half width and half length (m), its long axis (cos, sin)
         float top;                      // the ground at its top (m)
+        V3 way[4];                      // its track: from the foot, by two switchbacks (a mesa: the ramp's foot thrice), to the top
         uint8_t kind, region;           // 0 a ridge or hill, 1 a mesa (a ramp up its +long end), 2 a peak
     };
     static constexpr int MAX_LANDFORMS = 3 * NREGIONS;
@@ -381,7 +382,7 @@ struct Animal {
     V3 p{0, 0, 0};
     float yaw = 0, speed = 0, phase = 0, flee = 0, turn_wait = 0;
     uint8_t kind = 0;
-    bool on = false;
+    bool on = false, hinted = false;  // (hinted: the player told it can be photographed)
 };
 constexpr int MAX_ANIMALS = 6;
 const char *species_name(int k);  // "a red deer"

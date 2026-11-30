@@ -1181,7 +1181,7 @@ void show_game_extras(const games::Hud &hud, const games::Menu &menu)
             lv_obj_set_width(G.h_toast, w);
             lv_obj_set_x(G.h_toast, (PANEL - w) / 2);
             set_hidden(G.h_toast, false);
-            G.toast_until = now + 2800000;
+            G.toast_until = now + 2000000 + 35000 * int64_t(strlen(hud.toast));  // (as long as it takes to read)
         }
     }
     if (G.toast_until && now > G.toast_until) {

@@ -16,6 +16,7 @@
 // Progress is saved (save()/load()): Marks, reputation, parts, places found,
 // the map, the job in hand.
 #include <stdarg.h>
+#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -37,7 +38,7 @@ const PartInfo PARTS[NPARTS] = {
     {"Armour", 4, {0, 300, 850, 2000}, {"None", "Skid plate", "Sliders", "Full armour"}},
     {"Rack", 4, {0, 250, 700, 1600}, {"1 crate", "Rack, 2 crates", "3 crates", "4 crates"}},
 };
-const int REP_GATE[NREGIONS] = {0, 120, 400, 900};  // reputation that opens each region (with a deed in the one before: region_done)
+const int REP_GATE[NREGIONS] = {0, 120, 400, 750};  // reputation that opens each region (with a deed in the one before: region_done)
 const float REGION_PAY[NREGIONS] = {1, 1.3f, 1.6f, 1.95f};
 const int LIVERY_PRICE = 150;
 const char *const SURFACE_NAMES[NMATS][NREGIONS] = {
@@ -315,6 +316,9 @@ public:
                 truck_.step(STEP, world_);
             }
             truck_.v = truck_.w = {0, 0, 0};
+            for (VehicleWheel &wh : truck_.wheel) {  // (left in a bog: still dug in)
+                wh.sink = wh.contact ? 0.8f * world_.sink_at(wh.cp.x, wh.cp.z, wh.surface) : 0.f;
+            }
             eye_set_ = false;
             region_ = last_region_ = region_at(truck_.p.z);
             chase(1, Input{});
@@ -503,8 +507,8 @@ public:
         v.look = &look_;
         v.found = found_;
         v.restored = restored_;
-        v.beacon_on = job_.kind != J_NONE && !(job_.kind == J_RECOVER && flat_dist(stranded_, truck_.p) < 30);
-        v.beacon_at = job_spot();
+        v.beacon_on = pin_on_ || (job_.kind != J_NONE && !(job_.kind == J_RECOVER && flat_dist(stranded_, truck_.p) < 30));
+        v.beacon_at = pin_on_ ? pin_ : job_spot();
         v.stranded_on = job_.kind == J_RECOVER || stranded_leave_ > 0, v.stranded = stranded_, v.stranded_yaw = stranded_yaw_;
         v.trail = ch_, v.trail_next = ch_next_, v.trails_done = ch_done_;
         v.meteors = meteors_;
@@ -750,6 +754,8 @@ private:
     float knock_wait_ = 0, flipped_for_ = 0, explore_wait_ = 0, low_fuel_warned_ = 0, gate_wait_ = 0, deep_wait_ = 0, save_wait_ = 0;
     bool rolled_ = false, in_hit_ = false, in_thud_ = false;
     uint16_t summits_ = 0;  // the summits reached (by landform)
+    bool pin_on_ = false;   // a place pinned on the map: the compass and the beam point at it till it is reached
+    V3 pin_{0, 0, 0};
     Animal animals_[MAX_ANIMALS];
     uint8_t species_ = 0;  // the kinds of animal seen in this land (by Species)
     float animal_wait_ = 2;
@@ -831,6 +837,7 @@ private:
         memset(explored_, 0, sizeof(explored_));
         distance_ = 0;
         job_ = Job{};
+        pin_on_ = false;
         ch_found_ = ch_done_ = crates_ = summits_ = species_ = 0, ch_ = -1, ch_next_ = 0, anchors_ = 2, vehicle_ = 0, vehicles_ = 1, meteors_got_ = 0, opened_ = 1, owed_ = 0;
         restored_ = 0;
         memset(supplies_, 0, sizeof(supplies_));
@@ -866,6 +873,7 @@ private:
         found_ = 0;
         memset(explored_, 0, sizeof(explored_));
         job_ = Job{};
+        pin_on_ = false;
         ch_found_ = ch_done_ = crates_ = summits_ = species_ = 0, ch_ = -1, ch_next_ = 0, opened_ = 1, rep_ = 0;
         restored_ = 0;
         memset(supplies_, 0, sizeof(supplies_));
@@ -1191,6 +1199,11 @@ private:
         s.far_hills = mixc(c3(mixp(a.far_hills, b.far_hills)), c3(0x283252), night * 0.85f);
         s.near_hills = mixc(c3(mixp(a.near_hills, b.near_hills)), c3(0x1E2640), night * 0.85f);
         s.cloud = mixc(mixc(c3(mixp(a.cloud, b.cloud)), c3(0xB8BEC6), overcast * 0.5f), c3(0x3A4462), night);
+        if (vista_cam_ > 0.01f) {  // the view: the haze thinner, the far ridges deeper (layers, not one pale band)
+            l.fog1 *= 1 + 0.3f * vista_cam_;
+            s.near_hills = mixc(s.near_hills, s.near_hills * 0.62f, 0.8f * vista_cam_);
+            s.far_hills = mixc(s.far_hills, s.far_hills * 0.8f, 0.7f * vista_cam_);
+        }
         const float snow = (B.a == SNOW ? 1 - B.k : 0) + (B.b == SNOW ? B.k : 0);
         const float desert = (B.a == DESERT ? 1 - B.k : 0) + (B.b == DESERT ? B.k : 0);
         s.snow_caps = snow;
@@ -1399,7 +1412,7 @@ private:
         crawl_ += ((low_ && fabsf(truck_.speed()) < 3.5f ? 1.f : 0.f) - crawl_) * std::min(1.f, dt * 2);
         // the view: stopped up high (or just on a summit), the camera draws back and up and looks out to the
         // horizon; any pedal, steer or drag brings it back
-        const bool still = fabsf(truck_.speed()) < 0.8f && fabsf(in.y) < 0.1f && fabsf(in.x) < 0.15f && !in.look && truck_.by.y > 0.7f;
+        const bool still = fabsf(truck_.speed()) < 0.8f && fabsf(in.y) < 0.1f && fabsf(in.x) < 0.15f && truck_.by.y > 0.7f;  // (a drag turns the view)
         rest_t_ = still ? rest_t_ + dt : 0.f;
         if ((high_wait_ -= dt) <= 0) {  // how far it stands above the land round it (now and then)
             high_wait_ = 0.5f;
@@ -1409,7 +1422,14 @@ private:
             }
             high_ = truck_.p.y - around / 8;
         }
-        const bool view = still && (summit_view_ > 0 || (rest_t_ > 1.5f && high_ > 9));
+        bool lookout = false;  // at a summit's top or an overlook
+        for (int i = 0; i < world_.landform_count() && !lookout; ++i) {
+            lookout = flat_dist(world_.summit(i), truck_.p) < 22;
+        }
+        for (int s = 0; s < world_.site_count() && !lookout; ++s) {
+            lookout = (world_.site(s).kind == OVERLOOK || world_.site(s).kind == TOWER) && flat_dist(world_.site(s).p, truck_.p) < 20;
+        }
+        const bool view = still && (summit_view_ > 0 || (lookout && rest_t_ > 1.2f) || (rest_t_ > 3 && high_ > 12));
         summit_view_ = std::max(0.f, summit_view_ - dt);
         vista_cam_ += ((view ? 1.f : 0.f) - vista_cam_) * std::min(1.f, dt * (view ? 0.8f : 3.f));
         const float back = 6.4f - 1.4f * std::max(0.f, look_pitch_) - 1.3f * crawl_ + 6.f * vista_cam_,
@@ -1551,7 +1571,7 @@ private:
                 } else {
                     const int pay = int(150 * REGION_PAY[site.region]);  // (finding pays: as much as a short job)
                     earn(pay);
-                    rep_ += 2;
+                    rep_ += 5;
                     events_ |= EV_PICKUP | EV_DISCOVER;
                     if (site.kind == TOWER || site.kind == OVERLOOK) {
                         reveal(site.p, 200);  // from up there you see far
@@ -1597,13 +1617,17 @@ private:
         challenges(dt);
         meteorites(dt);
         wildlife(dt);
+        if (pin_on_ && flat_dist(pin_, truck_.p) < 15) {
+            pin_on_ = false;
+            toast("Here: the pin is off the map");
+        }
         for (int i = 0; i < world_.landform_count(); ++i) {  // a summit reached: the view, the map below, a reward
             const V3 top = world_.summit(i);
             if (!(summits_ >> i & 1) && world_.landform(i).region < world_.open_regions && flat_dist(top, truck_.p) < 14 && truck_.p.y > top.y - 4) {
                 summits_ = uint16_t(summits_ | 1 << i);
                 const int pay = int(260 * REGION_PAY[world_.landform(i).region]);
                 earn(pay);
-                rep_ += 8;
+                rep_ += 20;
                 reveal(top, 320);
                 toast("%s: the summit! +%d Marks, the land below mapped", world_.summit_name(i), pay);
                 summit_view_ = 8;
@@ -1795,6 +1819,58 @@ private:
         }
     }
 
+    // An animal in front of the camera (dot past `ahead`), nothing of the land between.
+    bool in_sight(const Animal &a, float ahead) const
+    {
+        const V3 eye = a.p + V3{0, 0.5f, 0};
+        if (dot(norm(eye - cam_.pos), cam_.fwd) < ahead) {
+            return false;
+        }
+        for (int k = 1; k < 6; ++k) {
+            const V3 q = cam_.pos + (eye - cam_.pos) * (float(k) / 6);
+            if (world_.ground(q.x, q.z) > q.y - 0.15f) {
+                return false;
+            }
+        }
+        return true;
+    }
+    // A kind seen (or photographed) for the first time in this land: the logbook, a reward.
+    void log_species(const Animal &a, bool photo)
+    {
+        species_ = uint8_t(species_ | 1 << a.kind);
+        const int pay = int((photo ? 120 : 90) * REGION_PAY[region_at(a.p.z)]);
+        earn(pay);
+        rep_ += 3;
+        int seen = 0;
+        for (int k = 0; k < NSPECIES; ++k) {
+            seen += species_ >> k & 1;
+        }
+        toast("%s %s! +%d Marks (%d of %d kinds)", photo ? "A photo of" : "You saw", species_name(a.kind), pay, seen, int(NSPECIES));
+        events_ |= EV_PICKUP | EV_DISCOVER | EV_SAVE;
+    }
+    // The action's photo: an animal in the middle of the view, within 40 m (a new kind goes in the logbook).
+    bool photo()
+    {
+        const Animal *best = nullptr;
+        float bd = 40;
+        for (const Animal &a : animals_) {
+            const float d = flat_dist(a.p, truck_.p);
+            if (a.on && d < bd && in_sight(a, 0.95f)) {
+                bd = d, best = &a;
+            }
+        }
+        if (!best) {
+            return false;
+        }
+        if (!(species_ >> best->kind & 1)) {
+            log_species(*best, true);
+        } else {
+            toast("Snap: %s, for the album", species_name(best->kind));
+            events_ |= EV_PICKUP;
+        }
+        return true;
+    }
+
     // Wildlife: up to four animals out of sight about the truck, a region's kinds (deer and foxes in the
     // pines, boar among the birches, jackrabbits and coyotes on the mesas, goats and hares in the snow; at
     // night only the foxes, coyotes and hares). They graze and wander; close to the truck they bolt away.
@@ -1815,7 +1891,8 @@ private:
                 continue;
             }
             ++n;
-            const float scare = fabsf(truck_.speed()) > 5 ? 26.f : 16.f;
+            static const float SCARE[NSPECIES] = {16, 10, 13, 7, 12, 15, 6};  // (the small ones sit tight longer)
+            const float scare = SCARE[a.kind] * (fabsf(truck_.speed()) > 5 ? 1.6f : 1.f);
             if (d < scare) {
                 a.flee = 4;
             }
@@ -1845,25 +1922,16 @@ private:
                 a.p.y = world_.ground(a.p.x, a.p.z);
             }
             a.phase += dt * (2 + a.speed * 2.2f);
-            // seen: in front of the camera, big enough to make out (6 px or more), nothing of the land between
-            static const float LEN[NSPECIES] = {1.24f, 0.68f, 0.96f, 0.38f, 0.88f, 0.96f, 0.34f};
-            const V3 eye = a.p + V3{0, 0.5f, 0}, to = norm(eye - cam_.pos);
-            const float cd = length(eye - cam_.pos);
-            bool clear = LEN[a.kind] * cam_.focal / std::max(cd, 1.f) >= 6 && dot(to, cam_.fwd) > 0.82f;
-            for (int k = 1; k < 6 && clear; ++k) {
-                const V3 q = cam_.pos + (eye - cam_.pos) * (float(k) / 6);
-                clear = world_.ground(q.x, q.z) < q.y - 0.15f;
-            }
-            if (!(species_ >> a.kind & 1) && clear && !demo_) {
-                species_ = uint8_t(species_ | 1 << a.kind);
-                const int pay = int(90 * REGION_PAY[reg]);
-                earn(pay);
-                int seen = 0;
-                for (int k = 0; k < NSPECIES; ++k) {
-                    seen += species_ >> k & 1;
-                }
-                toast("You saw %s! +%d Marks (%d of %d kinds)", species_name(a.kind), pay, seen, int(NSPECIES));
-                events_ |= EV_PICKUP | EV_DISCOVER | EV_SAVE;
+            // seen: near enough the truck to make out (by its size), in front of the camera, nothing of the land between
+            static const float SEE[NSPECIES] = {26, 18, 20, 14, 18, 20, 13};
+            if (!(species_ >> a.kind & 1) && !demo_ && d < SEE[a.kind] && in_sight(a, 0.75f)) {
+                log_species(a, false);
+            } else if (!(species_ >> a.kind & 1) && !demo_ && !a.hinted && d < 38 && in_sight(a, 0.88f)) {  // a new kind ahead: say so
+                a.hinted = true;
+                char who[24];
+                snprintf(who, sizeof(who), "%s", species_name(a.kind));
+                who[0] = char(toupper(who[0]));
+                toast("%s ahead! Centre it and %s for a photo", who, act(false));
             }
         }
         if ((animal_wait_ -= dt) > 0 || n >= (night ? 2 : 4) || world_.open_regions <= reg) {
@@ -2291,6 +2359,9 @@ private:
         }
         const int base = nearest_base(truck_.p);
         const float base_d = base >= 0 ? flat_dist(world_.site(base).p, truck_.p) : 1e9f;
+        if (photo()) {  // an animal in the middle of the view: its photo
+            return;
+        }
         if (stuck_t_ > 1.5f && boards_ > 0 && boards_t_ <= 0) {  // stuck: the traction boards under the wheels
             --boards_;
             boards_t_ = 8;
@@ -2939,6 +3010,9 @@ private:
                 if (camp >= 0) {
                     const int cost = int(80 + 0.2f * flat_dist(world_.site(camp).p, truck_.p));
                     spend(cost);
+                    if (job_.kind == J_DELIVER && job_.value > 0.5f) {
+                        job_.value *= 0.5f;  // (the cargo rode on the tow truck: half pay, if it is delivered that way)
+                    }
                     camp_ = camp;
                     if (fuel_ < 5) {
                         fuel_ = 5;
@@ -3019,11 +3093,11 @@ private:
     {
         snprintf(toast_, sizeof(toast_), "%s", text);
         ++toast_seq_;
-        toast_left_ = 2.4f;
+        toast_left_ = 2.f + 0.035f * float(strlen(text));  // (as long as it takes to read: 2.5 s to 5 s)
     }
     void toasts(float dt)
     {
-        if ((toast_left_ -= dt * (1 + 0.4f * float(n_queued_))) <= 0 && n_queued_ > 0) {  // a queue moves faster: none waits long
+        if ((toast_left_ -= dt * (1 + 0.25f * float(n_queued_))) <= 0 && n_queued_ > 0) {  // a queue moves a little faster: none waits long
             show_toast(queued_[0]);
             for (int i = 1; i < n_queued_; ++i) {
                 snprintf(queued_[i - 1], sizeof(queued_[0]), "%s", queued_[i]);
@@ -3353,6 +3427,10 @@ private:
             *t = world_.challenge(ch_).flag[ch_next_];
             return true;
         }
+        if (pin_on_) {
+            *t = pin_;
+            return true;
+        }
         if (job_.kind != J_NONE) {
             *t = job_spot();
             return true;
@@ -3461,21 +3539,38 @@ private:
                 bd = d, best = 1000 + c;
             }
         }
+        for (int i = 0; i < world_.landform_count(); ++i) {
+            if (world_.landform(i).region < world_.open_regions && at(world_.summit(i), &d) && d < bd) {
+                bd = d, best = 2000 + i;
+            }
+        }
         if (best < 0) {
             return false;
         }
+        // tapped: pinned (the compass and the beam point at it), or unpinned if it already was
+        const V3 where = best >= 2000 ? world_.summit(best - 2000) : best >= 1000 ? world_.challenge(best - 1000).flag[0] : world_.site(best).p;
+        if (pin_on_ && flat_dist(pin_, where) < 2) {
+            pin_on_ = false;
+            toast("Pin taken off");
+            return true;
+        }
+        pin_on_ = true, pin_ = where;
+        if (best >= 2000) {
+            toast("Pinned %s, a summit%s: %d m", world_.summit_name(best - 2000), summits_ >> (best - 2000) & 1 ? " (reached)" : "", int(flat_dist(where, truck_.p)));
+            return true;
+        }
         if (best >= 1000) {
             const Challenge &c = world_.challenge(best - 1000);
-            toast("%s: a %s trail, %d m away%s", challenge_name(best - 1000), c.level == 1 ? "easy" : c.level == 2 ? "hard" : "brutal",
+            toast("Pinned %s: a %s trail, %d m away%s", challenge_name(best - 1000), c.level == 1 ? "easy" : c.level == 2 ? "hard" : "brutal",
                   int(flat_dist(c.flag[0], truck_.p)), ch_done_ >> (best - 1000) & 1 ? ", done" : "");
         } else {
             const Site &site = world_.site(best);
             const int dist = int(flat_dist(site.p, truck_.p));
             if (found_ >> best & 1 || site.kind == CAMP) {
-                toast("%s, a %s%s: %d m", site_name(site.name), site.kind == CABIN && (restored_ >> best & 1) ? "cabin, open" : KIND[site.kind],
+                toast("Pinned %s, a %s%s: %d m", site_name(site.name), site.kind == CABIN && (restored_ >> best & 1) ? "cabin, open" : KIND[site.kind],
                       site.kind == CABIN && !(restored_ >> best & 1) ? " (needs supplies)" : "", dist);
             } else {
-                toast("A place not yet visited: %d m", dist);
+                toast("Pinned a place not yet visited: %d m", dist);
             }
         }
         return true;
@@ -3572,6 +3667,17 @@ private:
                 px(fb, int(sx) + e, int(sy) + 4, c);
                 px(fb, int(sx) - 4, int(sy) + e, c);
                 px(fb, int(sx) + 4, int(sy) + e, c);
+            }
+        }
+        if (pin_on_) {  // the pin: a blue diamond
+            float sx, sy;
+            to_px(pin_.x, pin_.z, &sx, &sy);
+            for (int e = 0; e <= 5; ++e) {
+                for (int q = -(5 - e); q <= 5 - e; ++q) {
+                    if (abs(q) == 5 - e) {
+                        px(fb, int(sx) + q, int(sy) - e, rgb(120, 190, 255)), px(fb, int(sx) + q, int(sy) + e, rgb(120, 190, 255));
+                    }
+                }
             }
         }
         float tx, ty;
