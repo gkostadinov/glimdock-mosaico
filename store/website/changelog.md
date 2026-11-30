@@ -6,11 +6,17 @@
   regions, from pine hills and autumn birches to red mesas and a snowy pass.
   Crawl over rocks, through mud, sand, rivers and deep snow with low range,
   lockers and aired-down tyres; the truck holds still on a slope when you stop.
-  Winch to a tree, a rock or a stake you drive in, and right a rolled truck with
-  a jack.
+  Winch to a tree, a rock or a stake you drive in, lay traction boards when
+  stuck, patch the truck with a repair kit, and right a rolled truck with a
+  jack.
   - **Camps:** jobs (cargo to deliver, places to scout, trucks stuck in the mud
     to winch out, supplies that open an old cabin again), fuel (dearer the
-    farther out), repairs, paint and a garage of ten parts in four tiers.
+    farther out), repairs, paint and a garage of ten parts in four tiers, fitted
+    to each truck.
+  - **Summits:** big hills, ridges, mesas and peaks in every region; reach a
+    summit's cairn and the land below goes on the map.
+  - **Wildlife:** deer, foxes, boar, jackrabbits, coyotes, goats and hares that
+    bolt as you come; each kind seen goes in the logbook.
   - **Challenge trails** marked by flags unlock two more trucks, which you can
     also buy.
   - **Meteorites** fall at night and glow from afar.
