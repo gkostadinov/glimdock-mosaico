@@ -13,8 +13,9 @@
     to winch out, supplies that open an old cabin again), fuel (dearer the
     farther out), repairs, paint and a garage of ten parts in four tiers, fitted
     to each truck.
-  - **Summits:** big hills, ridges, mesas and peaks in every region; reach a
-    summit's cairn and the land below goes on the map.
+  - **Summits:** big hills, ridges, mesas and peaks in every region, a track
+    up to each; reach a summit's cairn and the land below goes on the map, and
+    the camera draws back for the view.
   - **Wildlife:** deer, foxes, boar, jackrabbits, coyotes, goats and hares that
     bolt as you come; each kind seen goes in the logbook.
   - **Challenge trails** marked by flags unlock two more trucks, which you can
