@@ -133,6 +133,13 @@ public:
     virtual void hud(Hud *out) const = 0;
     // Why the game ended, for the game-over card.
     virtual const char *ending() const = 0;
+    // A developer's shortcut (an RPC on the board, a key on the desktop): op and arg are the game's own; true
+    // when it did something. Ridgeback: op 1 parks the truck by summit arg, stopped, to see its view.
+    virtual bool debug(int op, int arg)
+    {
+        (void)op, (void)arg;
+        return false;
+    }
     // The frame is drawn column-major (x * H + y): see games_common.h.
     virtual bool transposed() const
     {

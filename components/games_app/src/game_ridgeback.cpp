@@ -713,6 +713,22 @@ public:
         return &menu_;
     }
 
+    bool debug(int op, int arg) override
+    {
+        if (op != 1 || world_.landform_count() == 0) {
+            return false;
+        }
+        const V3 top = world_.summit(arg % world_.landform_count());  // 4 m short of the top, stopped
+        const float yaw = float(arg) * 1.3f;
+        const V3 p = top - V3{sinf(yaw), 0, cosf(yaw)} * 4;
+        menu_ = Menu{}, map_open_ = false, truck_.winch_on = false;
+        truck_.ctl = VehicleControls{};
+        truck_.place({p.x, world_.ground(p.x, p.z) + 1.2f, p.z}, yaw);
+        truck_.v = truck_.w = V3{0, 0, 0};
+        eye_set_ = false, vista_cam_ = 0, rest_t_ = 0;
+        return true;
+    }
+
     uint32_t wants() const override
     {
         return WANT_PEDALS | WANT_DRAG_LOOK | WANT_TWO_THUMBS | WANT_NO_SHAKE;
