@@ -54,7 +54,6 @@ constexpr uint32_t SAVE_MAGIC = 0x52444742;  // "RDGB"
 constexpr uint16_t SAVE_VERSION = 4;  // 2: challenge trails, crates, tools, vehicles; 3: cabins; 4: jacks, a roll, exact fuel (all still load)
 constexpr int CABIN_LOADS = 3;        // loads of supplies that put a cabin back in use
 constexpr int DEBT_MAX = 600;         // the most the camps will put on the slate
-constexpr uint32_t FIRST_LAND = 0x2B1D9E5u;  // the first expedition's land (the title screen's too)
 constexpr int COMPASS_Y = 78;  // the compass's row (a tap on it turns the view back behind the truck)
 constexpr int MINI_R = 27, MINI_CX = 4 + MINI_R, MINI_CY = 206 - MINI_R;  // the minimap's disc (a tap on it opens the map)
 

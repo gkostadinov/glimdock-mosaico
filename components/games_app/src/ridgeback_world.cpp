@@ -37,7 +37,8 @@ const Palette PALS[NREGIONS] = {
 struct PlaceName {
     const char *name, *lore;
 };
-// Every camp and place: its name and a line of its story (by region: 2 camps, then 8 places).
+// Every camp and place: its name and a line of its story (by region: 2 camps, then 8 places; three sets of 40).
+constexpr int NAME_SETS = 3, NAMES_PER_SET = NREGIONS * 10;
 const PlaceName NAMES[] = {
     {"Larch Camp", "A ranger's camp under the larches: fuel, a workbench and a board of jobs."},
     {"Fern Hollow Camp", "A camp in a fern-filled hollow. The stove is always warm."},
@@ -79,6 +80,87 @@ const PlaceName NAMES[] = {
     {"Bubbling Spring", "Warm enough that ice never forms round it."},
     {"The Snowcat", "Lost in a whiteout. Its tracks point at the hut it never reached."},
     {"Lost Climber's Cairn", "No name, just stones. Everyone who passes adds one."},
+    // ---- a second and third name for every place (another land draws from all three) ----
+    {"Spruce Gap Camp", "A camp in the gap between two spruce stands. The kettle never cools."},
+    {"Tamarack Camp", "Built round an old fire tower's footings: fuel, tools and the day's work."},
+    {"Survey Peg Cairn", "Stacked over a brass survey peg. The date on it is worn to a smudge."},
+    {"Owl Point Lookout", "Owls nest under the cab now. The watcher's chair still faces west."},
+    {"Widow Hale's Cabin", "Swept and tidy, as if she just stepped out. Her tea tin is still full."},
+    {"The Rusty Skidder", "A log skidder that slid off the ridge. Moss has its tyres now."},
+    {"Ribbon Falls", "A thin white thread down a black cliff. It freezes solid in winter."},
+    {"The Lightning Pine", "Split by a strike and still growing, both halves green."},
+    {"Fog Line Cairn", "It stands where the morning fog stops. Above it, always sun."},
+    {"Pine Mast Relay", "A relay mast for the logging radios. It still hums in the wind."},
+    {"Hazel Camp", "A camp among the hazels, nuts underfoot all autumn."},
+    {"Millpond Camp", "Built by the old millpond. The ducks have opinions about trucks."},
+    {"Cider Press House", "Barrels stacked to the rafters, all empty. It still smells sweet."},
+    {"Fox Gate", "A rock arch just wide enough for a fox, or a careful truck."},
+    {"The Council Oak", "The valley's elders met under it. The bench round it is carved with names."},
+    {"Bell Tower Ruin", "The chapel is gone, the tower stayed. The bell rings in a gale."},
+    {"The Milk Lorry", "Its last round ended in the ditch. The churns still stand in a row behind."},
+    {"Amber Steps", "A staircase of little falls, brown as tea from the peat."},
+    {"Harvest Cairn", "One stone added every harvest. It is taller than you now."},
+    {"The Weeping Beech", "Its branches reach the ground all round: a room made of leaves."},
+    {"Mesquite Camp", "A camp in a mesquite thicket: shade, fuel, and a radio for the weather."},
+    {"Rimrock Camp", "Up on the rimrock, where the wind keeps the dust off."},
+    {"Keyhole Arch", "Shaped like a keyhole. They say the right truck unlocks the mesa."},
+    {"Long View Point", "Three canyons meet below. Count the hawks."},
+    {"The Ore Hopper", "An ore car that rolled off the old rails, still half full of copper rock."},
+    {"Coyote Cairn", "Coyotes mark it every night. Drivers mark it every day."},
+    {"Signal Butte Mast", "A heliograph post from the survey days, its mirrors long gone."},
+    {"The Twin Spans", "Two arches side by side, like spectacles on the rock's nose."},
+    {"Vulture's Perch", "A ledge over a drop so deep the river below looks like string."},
+    {"Stage Stop Ruin", "Coaches changed horses here. The trough still catches rain."},
+    {"Icefall Camp", "A hut and a heater under the icefall. Listen to it creak at night."},
+    {"Ptarmigan Camp", "The last camp before the col, named for the white birds round it."},
+    {"Kettle Spring", "It bubbles like a kettle about to boil. Drivers warm their soup in it."},
+    {"Windward Cairn", "Built on the windward side, so it never drifts under."},
+    {"Ranger's Bothy", "Four walls, a bunk and a logbook full of thank-yous."},
+    {"Glacier Window", "A gap in the ridge with the whole glacier framed in it."},
+    {"Avalanche Mast", "Its sensors warn the valley. Its light blinks green: all quiet."},
+    {"Mist Pool", "Steam hangs over it day and night, glowing at dusk."},
+    {"The Plough Truck", "A snowplough that met a bigger drift. Its blade points at the sky."},
+    {"Pennant Cairn", "A pole of faded pennants on top, snapping in the wind."},
+    {"Cold Creek Camp", "A camp where the creek runs clear and cold. Fill your bottles."},
+    {"Hemlock Camp", "Deep in the hemlocks: dark at noon, warm inside."},
+    {"Elk Horn Cairn", "Topped with an antler someone found nearby. It points north."},
+    {"Smoke Ridge Lookout", "The tallest tower on the ridge. The map on its table still shows the old burn."},
+    {"Snowshoe Cabin", "Snowshoes hang by the door, ready for a winter that comes early up here."},
+    {"The Lost Bus", "A school bus, painted over twice. Nobody knows how it got up here."},
+    {"Thunder Chute", "Not tall, but loud: the whole river squeezed through one crack."},
+    {"The Twisted Fir", "Grown in a spiral, as if it turned to watch the sun go round."},
+    {"Lookout Path Cairn", "It marks where the old path to the lookout leaves the road."},
+    {"Weather Vane Mast", "A copper fox on top, turning to face whatever weather comes."},
+    {"Rowan Camp", "Red rowan berries over the gate. The birds eat well here."},
+    {"Goose Meadow Camp", "Geese stop on the meadow every autumn. So do drivers."},
+    {"The Beekeeper's Hut", "Hives behind, honey jars inside, labelled in neat old handwriting."},
+    {"Ivy Bridge", "A stone arch swallowed by ivy. You can just make out the date carved on it."},
+    {"The Old Walnut", "Its nuts are the size of fists. The squirrels guard it fiercely."},
+    {"Pigeon Loft Tower", "Racing pigeons were raised here. A few still come home."},
+    {"The Hay Wain", "A hay cart left mid-field, its wheels sunk to the hubs."},
+    {"Mill Race Falls", "Where the mill's channel spills back into the river, foaming."},
+    {"Boundary Cairn", "Two farms argued over it for fifty years. It hasn't moved."},
+    {"The Hollow Elm", "Hollow enough to stand inside. Children carved it a door."},
+    {"Yucca Camp", "Yuccas round a water tank. Fuel is cheap out here, water is not."},
+    {"Dust Devil Camp", "Out where the dust devils dance. Shut the door behind you."},
+    {"Window Rock", "A square hole high in the cliff, blue sky through it."},
+    {"Canyon Lip", "Step to the edge and look down: the canyon goes on for ever."},
+    {"The Tin Lizzie", "A very old car, sand-blasted down to bare metal and pride."},
+    {"Lizard Cairn", "Lizards sun on it all day. Drive slowly."},
+    {"Fire Tank Tower", "A water tank on legs. The ladder is warm to the touch at noon."},
+    {"Hourglass Arch", "Wide at the top and bottom, thin in the middle. It won't stand for ever."},
+    {"Sundown Shelf", "Flat rock facing west: the best seat for the sunset."},
+    {"Assay Office", "Where miners weighed their luck. The scales still balance."},
+    {"Crampon Camp", "Spikes, ropes and fuel: everything for the climb."},
+    {"Starfield Camp", "So high and clear the stars come down to the snow."},
+    {"Blue Pool", "Hot water, bright blue, in a ring of ice."},
+    {"Whiteout Cairn", "Tall and painted red, so you can find it in a whiteout."},
+    {"Signal Hut", "The old relay hut. The radio still crackles if you switch it on."},
+    {"Eagle's Saddle", "A notch in the ridge, a valley on each side."},
+    {"Ice Watch Tower", "It watched the glacier for a hundred years. The glacier won."},
+    {"Smoking Rock", "Steam rises from a crack in the stone. Snow never settles on it."},
+    {"The Lost Snowmobile", "Half buried, its headlight staring out of the drift."},
+    {"Last Step Cairn", "The last cairn before the top. Most turn back here."},
 };
 const char *const KIND_NAMES[NKINDS] = {"Camp", "Cairn", "Lookout", "Cabin", "Wreck", "Arch", "Falls", "Giant tree", "Hot spring", "Overlook"};
 
@@ -96,26 +178,26 @@ float sq(float x)
 {
     return x * x;
 }
-float hills_for(int b, float x, float z, bool fine)
+float hills_for(int b, float x, float z, bool fine, uint32_t salt)
 {
     switch (b) {
     case AUTUMN:
-        return 8 * vnoise(x / 40, z / 40, 21) + 3 * vnoise(x / 14, z / 14, 22) + (fine ? 0.5f * vnoise(x / 4.2f, z / 4.2f, 23) : 0);
+        return 8 * vnoise(x / 40, z / 40, 21 + salt) + 3 * vnoise(x / 14, z / 14, 22 + salt) + (fine ? 0.5f * vnoise(x / 4.2f, z / 4.2f, 23 + salt) : 0);
     case DESERT:
-        return 5 * vnoise(x / 48, z / 48, 31) + 1.6f * vnoise(x / 16, z / 16, 32) + (fine ? 0.35f * vnoise(x / 4.2f, z / 4.2f, 33) : 0);
+        return 5 * vnoise(x / 48, z / 48, 31 + salt) + 1.6f * vnoise(x / 16, z / 16, 32 + salt) + (fine ? 0.35f * vnoise(x / 4.2f, z / 4.2f, 33 + salt) : 0);
     case SNOW: {
-        const float ridge = 1 - fabsf(2 * vnoise(x / 30, z / 30, 43) - 1);
-        return 11 * vnoise(x / 34, z / 34, 41) + 4 * ridge + 3 * vnoise(x / 11, z / 11, 42) + (fine ? 0.6f * vnoise(x / 4.2f, z / 4.2f, 44) : 0);
+        const float ridge = 1 - fabsf(2 * vnoise(x / 30, z / 30, 43 + salt) - 1);
+        return 11 * vnoise(x / 34, z / 34, 41 + salt) + 4 * ridge + 3 * vnoise(x / 11, z / 11, 42 + salt) + (fine ? 0.6f * vnoise(x / 4.2f, z / 4.2f, 44 + salt) : 0);
     }
     default:
-        return 10 * vnoise(x / 36, z / 36, 11) + 3.6f * vnoise(x / 12, z / 12, 12) + (fine ? 0.6f * vnoise(x / 4.2f, z / 4.2f, 13) : 0);
+        return 10 * vnoise(x / 36, z / 36, 11 + salt) + 3.6f * vnoise(x / 12, z / 12, 12 + salt) + (fine ? 0.6f * vnoise(x / 4.2f, z / 4.2f, 13 + salt) : 0);
     }
 }
-float hills(float x, float z, bool fine)
+float hills(float x, float z, bool fine, uint32_t salt)
 {
     const Blend B = blend_at(z);
-    const float a = hills_for(B.a, x, z, fine);
-    return B.k <= 0 ? a : mixf(a, hills_for(B.b, x, z, fine), B.k);
+    const float a = hills_for(B.a, x, z, fine, salt);
+    return B.k <= 0 ? a : mixf(a, hills_for(B.b, x, z, fine, salt), B.k);
 }
 }  // namespace
 
@@ -232,7 +314,8 @@ void World::index_trails()
 void World::build(uint32_t seed)
 {
     seed_ = seed;
-    Rng r(seed);
+    salt_ = seed == FIRST_LAND ? 0 : (seed * 2654435761u) >> 4 | 1;
+    Rng r(seed), nr(seed ^ 0x5EEDu);  // (the names and the places' order from their own stream: the layout's stays as it was)
     n_sites_ = n_trail_ = 0;
     for (int k = 0; k < NREGIONS; ++k) {
         gate_x_[k] = r.range(-110, 110);
@@ -248,19 +331,31 @@ void World::build(uint32_t seed)
         const int first = n_sites_;
         // camps: one by the way in, one far in
         const float in_x = reg == 0 ? 0 : gate_x_[reg - 1];
-        sites_[n_sites_++] = {{in_x + r.range(-20, 20), 0, z0 + 34}, CAMP, uint8_t(reg), uint8_t(reg * 10)};
-        sites_[n_sites_++] = {{r.range(-220, 220), 0, z0 + 300 + r.range(-12, 12)}, CAMP, uint8_t(reg), uint8_t(reg * 10 + 1)};
+        // each place's name from one of the three sets (the first land: the first set), and the places shuffled
+        auto name_of = [&](int slot) {
+            const int set = salt_ == 0 ? 0 : int(nr.f() * NAME_SETS) % NAME_SETS;
+            return uint8_t(set * NAMES_PER_SET + reg * 10 + slot);
+        };
+        int order[8] = {0, 1, 2, 3, 4, 5, 6, 7};
+        if (salt_ != 0) {
+            for (int k = 7; k > 0; --k) {
+                std::swap(order[k], order[int(nr.f() * float(k + 1)) % (k + 1)]);
+            }
+        }
+        sites_[n_sites_++] = {{in_x + r.range(-20, 20), 0, z0 + 34}, CAMP, uint8_t(reg), name_of(0)};
+        sites_[n_sites_++] = {{r.range(-220, 220), 0, z0 + 300 + r.range(-12, 12)}, CAMP, uint8_t(reg), name_of(1)};
         // places worth finding: a jittered 4 x 2 grid, away from the river and the camps
         for (int k = 0; k < 8 && n_sites_ < MAX_SITES; ++k) {
             const float gx = -330 + 220 * float(k % 4) + r.range(-60, 60);
             float gz = z0 + (k < 4 ? 95 : 250) + r.range(-30, 30);
-            const uint8_t kind = KINDS[reg][k];
+            const int slot = order[k];  // which of the region's places stands in this spot
+            const uint8_t kind = KINDS[reg][slot];
             if (kind == FALLS || kind == SPRING) {
                 gz = river_z(reg, gx) + (r.f() < 0.5f ? -16.f : 16.f);  // by the water
             } else if (fabsf(gz - river_z(reg, gx)) < 22) {
                 gz += gz < river_z(reg, gx) ? -24.f : 24.f;
             }
-            sites_[n_sites_++] = {{gx, 0, gz}, kind, uint8_t(reg), uint8_t(reg * 10 + 2 + k)};
+            sites_[n_sites_++] = {{gx, 0, gz}, kind, uint8_t(reg), name_of(2 + slot)};
         }
         // trails: a tree joining the region's places and gates (Prim), and two loops
         std::vector<V3> nodes;
@@ -333,7 +428,7 @@ void World::build(uint32_t seed)
     for (int reg = 0; reg < NREGIONS; ++reg) {
         for (int k = 0; k < RIVER_N; ++k) {
             const float x = float(k) * 2 - HALF_W, zr = river_z(reg, x);
-            float lv = hills(x, zr, false) - 2.25f;
+            float lv = hills(x, zr, false, salt_) - 2.25f;
             for (float off : {-26.f, -21.f, -16.f, -11.f, 11.f, 16.f, 21.f, 26.f}) {
                 lv = std::min(lv, height_fn(x, zr + off) - 0.25f);
             }
@@ -355,7 +450,7 @@ void World::build(uint32_t seed)
             if (near_site < 45 || trail_distance(p.x, p.z) < 18 || water(p.x, p.z, &level) || (i & 1 && length(V3{crates_[i - 1].x - p.x, 0, crates_[i - 1].z - p.z}) < 150)) {
                 continue;
             }
-            const float sc = rockiness(p.x, p.z) + vnoise(p.x / 40, p.z / 40, 31) + r.f() * 0.3f;  // a rock field or a wood
+            const float sc = rockiness(p.x, p.z) + vnoise(p.x / 40, p.z / 40, 31 + salt_) + r.f() * 0.3f;  // a rock field or a wood
             if (sc > score) {
                 score = sc, best = p;
             }
@@ -380,12 +475,12 @@ void World::build(uint32_t seed)
 
 float World::rockiness(float x, float z) const
 {
-    return vnoise(x / 40, z / 40, 77);
+    return vnoise(x / 40, z / 40, 77 + salt_);
 }
 
 float World::softness(float x, float z) const
 {
-    return vnoise(x / 26, z / 26, 40);
+    return vnoise(x / 26, z / 26, 40 + salt_);
 }
 
 // Each region's three challenge trails: from a trailhead near a camp or a
@@ -566,16 +661,16 @@ const Tree *World::tree(int bi, int bj)
 
 float World::height_fn(float x, float z) const
 {
-    float h = hills(x, z, true);
+    float h = hills(x, z, true, salt_);
     const float d = trail_distance(x, z);
     const float bench = 1 - smoothstep(2.4f, 8.5f, d);
     if (bench > 0) {  // a trail: its roughness eased, its cross slope less
-        h = mixf(h, hills(x, z, false) + 0.3f * vnoise(x / 4.2f, z / 4.2f, 13), bench * 0.8f);
+        h = mixf(h, hills(x, z, false, salt_) + 0.3f * vnoise(x / 4.2f, z / 4.2f, 13 + salt_), bench * 0.8f);
     }
     const Blend B = blend_at(z);
     const float desert = (B.a == DESERT ? 1 - B.k : 0) + (B.b == DESERT ? B.k : 0);
     if (desert > 0) {  // flat-topped mesas, away from trails
-        h += desert * 7.5f * smoothstep(0.55f, 0.6f, vnoise(x / 52, z / 52, 35)) * smoothstep(16, 30, d);
+        h += desert * 7.5f * smoothstep(0.55f, 0.6f, vnoise(x / 52, z / 52, 35 + salt_)) * smoothstep(16, 30, d);
     }
     const int reg = region_at(z);
     // the river's valley: a ford where a trail crosses, deeper away from them
@@ -641,14 +736,14 @@ Mat World::material(float x, float z, float ny, float h) const
         return BANK;
     }
     const float d = trail_distance(x, z);
-    float soft = vnoise(x / 26, z / 26, 40);
+    float soft = vnoise(x / 26, z / 26, 40 + salt_);
     for (int s = 0; s < n_sites_ && soft > 0.6f; ++s) {  // firm ground round camps and places
         if (sq(sites_[s].p.x - x) + sq(sites_[s].p.z - z) < 26 * 26) {
             soft = 0;
         }
     }
     if (d < 2.3f) {
-        return soft > 0.66f && vnoise(x / 2.5f, z / 2.5f, 45) > 0.3f ? SOFT : TRAIL;
+        return soft > 0.66f && vnoise(x / 2.5f, z / 2.5f, 45 + salt_) > 0.3f ? SOFT : TRAIL;
     }
     if (ny < 0.8f) {
         return STONE;
@@ -676,10 +771,10 @@ uint32_t World::soil(Mat m, int reg) const
 
 bool World::rock_in(int i, int j, Rock *out) const
 {
-    const float x = (float(i) + 0.2f + 0.6f * hash2(i, j, 78)) * CELL, z = (float(j) + 0.2f + 0.6f * hash2(i, j, 79)) * CELL;
+    const float x = (float(i) + 0.2f + 0.6f * hash2(i, j, 78u + salt_)) * CELL, z = (float(j) + 0.2f + 0.6f * hash2(i, j, 79u + salt_)) * CELL;
     const float d = trail_distance(x, z);
     const int reg = region_at(z);
-    const bool field = vnoise(x / 40, z / 40, 77) > 0.68f;
+    const bool field = vnoise(x / 40, z / 40, 77 + salt_) > 0.68f;
     float chance, r0, r1;
     if (field && d < 3.2f) {
         chance = 0.42f, r0 = 0.42f, r1 = 0.75f;  // a rock garden across the trail
@@ -688,7 +783,7 @@ bool World::rock_in(int i, int j, Rock *out) const
     } else {
         return false;
     }
-    if (hash2(i, j, 77) > chance) {
+    if (hash2(i, j, 77u + salt_) > chance) {
         return false;
     }
     for (int s = 0; s < n_sites_; ++s) {
@@ -699,7 +794,7 @@ bool World::rock_in(int i, int j, Rock *out) const
     if (fabsf(z - river_z(reg, x)) < 12) {
         return false;
     }
-    const float r = mixf(r0, r1, hash2(i, j, 80));
+    const float r = mixf(r0, r1, hash2(i, j, 80u + salt_));
     out->r = r;
     out->ry = r * (reg == DESERT ? 0.85f : 0.7f);
     out->c = {x, hf.ground(x, z).h - out->ry * 0.2f, z};
@@ -710,18 +805,18 @@ bool World::rock_in(int i, int j, Rock *out) const
 
 bool World::tree_in(int bi, int bj, Tree *out) const
 {
-    const float x = (float(bi) + 0.15f + 0.7f * hash2(bi, bj, 51)) * CELL * 3, z = (float(bj) + 0.15f + 0.7f * hash2(bi, bj, 52)) * CELL * 3;
+    const float x = (float(bi) + 0.15f + 0.7f * hash2(bi, bj, 51u + salt_)) * CELL * 3, z = (float(bj) + 0.15f + 0.7f * hash2(bi, bj, 52u + salt_)) * CELL * 3;
     if (trail_distance(x, z) < 6.5f) {
         return false;
     }
     const Blend B = blend_at(z);
-    const int reg = hash2(bi, bj, 56) < B.k ? B.b : B.a;
-    const float forest = vnoise(x / 40, z / 40, 31);
+    const int reg = hash2(bi, bj, 56u + salt_) < B.k ? B.b : B.a;
+    const float forest = vnoise(x / 40, z / 40, 31 + salt_);
     float chance = forest > 0.55f ? 0.72f : 0.07f;
     if (reg == DESERT) {
         chance = forest > 0.5f ? 0.2f : 0.07f;
     }
-    if (hash2(bi, bj, 53) > chance) {
+    if (hash2(bi, bj, 53u + salt_) > chance) {
         return false;
     }
     if (fabsf(z - river_z(region_at(z), x)) < 14) {
@@ -732,7 +827,7 @@ bool World::tree_in(int bi, int bj, Tree *out) const
             return false;
         }
     }
-    const float hv = hash2(bi, bj, 54), tone = hash2(bi, bj, 55);
+    const float hv = hash2(bi, bj, 54u + salt_), tone = hash2(bi, bj, 55u + salt_);
     out->base = {x, hf.ground(x, z).h - 0.1f, z};
     out->seed = uint32_t(bi * 92821 + bj * 68917);
     switch (reg) {

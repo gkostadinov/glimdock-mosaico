@@ -38,6 +38,7 @@ struct Site {
     uint8_t name;  // index into the name list
 };
 constexpr int MAX_SITES = 48, MAX_TRAIL = 1400;
+constexpr uint32_t FIRST_LAND = 0x2B1D9E5u;  // the first expedition's land (the title screen's too): its ground, places and names never change
 // Challenge trails: routes through hard ground marked by flag posts, from a
 // trailhead (flag 0) to a finish (the last flag); three a region.
 constexpr int MAX_CHALLENGES = 12, MAX_FLAGS = 32;
@@ -175,6 +176,7 @@ public:
 
 private:
     uint32_t seed_ = 1;
+    uint32_t salt_ = 0;  // the land's own noise (its ground, mud, rock fields and woods); the first land's is 0
     Site sites_[MAX_SITES];
     int n_sites_ = 0;
     V3 trail_[MAX_TRAIL];
