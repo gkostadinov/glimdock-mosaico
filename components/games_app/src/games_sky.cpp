@@ -100,7 +100,7 @@ void Sky::draw(uint16_t *fb, const Camera &cam, const Light &light, const SkySty
         pf_[bx] = profile_ ? profile_(ctx_, az, 0) : 0.05f;
         pn_[bx] = profile_ ? profile_(ctx_, az, 1) : 0.02f;
         pl_[bx] = st.landmarks && profile_ ? profile_(ctx_, az, 2) : -1.f;
-        ps_[bx] = pl_[bx] > -0.5f && profile_(ctx_, az, 3) > 0.5f;
+        psl_[bx] = pl_[bx] > -0.5f ? profile_(ctx_, az, 3) : 9.f;
         if (st.dusk_k > 0.01f) {  // (toward the sun: warm; away: the sky's own blue)
             const float sl = sqrtf(light.sun.x * light.sun.x + light.sun.z * light.sun.z) + 1e-4f;
             const float dl = sqrtf(d.x * d.x + d.z * d.z) + 1e-4f, c = (d.x * light.sun.x + d.z * light.sun.z) / (sl * dl);
@@ -157,10 +157,10 @@ void Sky::draw(uint16_t *fb, const Camera &cam, const Light &light, const SkySty
             const float rim = 1 + 0.14f * smoothstep(0.012f, 0, dn);
             const C3 land = mixc(st.landmark, st.haze, 0.18f + 0.3f * smoothstep(0, 0.07f, dn));
             landc[i] = to565(land * rim);
-            // a snowy peak: white down its top (grey-blue in the dark, as the far ridge's caps), into its rock below
+            // a snowy peak's cap (grey-blue in the dark, as the far ridge's caps), hazed a little more down it
             const float lum = (st.haze.r + st.haze.g + st.haze.b) / 765;
-            const C3 snow = mixc(mixc(st.landmark * 1.4f, C3{240, 244, 250}, clampf(lum * 1.5f, 0.2f, 1)), st.haze, 0.2f);
-            lands[i] = to565(mixc(land * rim, snow, smoothstep(0.03f, 0.008f, dn)));
+            const C3 snow = mixc(mixc(st.landmark * 1.4f, C3{240, 244, 250}, clampf(lum * 1.5f, 0.2f, 1)), st.haze, 0.15f + 0.15f * smoothstep(0, 0.05f, dn));
+            lands[i] = to565(snow * (1 + 0.05f * (rim - 1) / 0.14f));
         }
     }
     const float sky_k = float(SKY_N - 1) / (E1 - E0), near_k = float(RIDGE_N - 1) / NEAR_D, far_k = float(RIDGE_N - 1) / FAR_D;
@@ -191,7 +191,7 @@ void Sky::draw(uint16_t *fb, const Camera &cam, const Light &light, const SkySty
             if (e < pn) {
                 px = nearc[std::min(RIDGE_N - 1, int((pn - e) * near_k))];
             } else if (e < pl) {
-                px = (ps_[bx] ? lands : landc)[std::min(RIDGE_N - 1, int((pl - e) * near_k))];
+                px = (e > psl_[bx] ? lands : landc)[std::min(RIDGE_N - 1, int((pl - e) * near_k))];
             } else if (e < pf) {
                 px = farc[std::min(RIDGE_N - 1, int((pf - e) * far_k))];
             } else {

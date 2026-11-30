@@ -881,7 +881,6 @@ private:
     bool pin_on_ = false;   // a place pinned on the map: the compass and the beam point at it till it is reached
     int hint_ = 0;           // the first session's tips given so far
     int truck_peek_ = -1;     // the truck whose row was tapped once (told of; a second tap buys or drives it)
-    float truck_peek_at_ = 0;
     int confirm_menu_ = -1, confirm_row_ = -1;  // a dear purchase waiting for its second tap, and when the first was
     float confirm_at_ = -100, wall_ = 0;  // (wall_: seconds since start, menus and maps included)
     V3 pin_{0, 0, 0};
@@ -1785,7 +1784,7 @@ private:
                 // (a hard jolt that did no harm yet: a thud, and the warning, before one does harm)
                 events_ |= EV_THUD;
                 rattle_t_[k] = 0.3f;
-                if (rattle_tip_ < 3 && rattle_wait_ <= 0) {
+                if (wh.rock && rattle_tip_ < 3 && rattle_wait_ <= 0) {  // (the words only for rock: any jolt thuds)
                     toast("Easy: the rocks are rattling the truck. Slower, or it breaks");
                     ++rattle_tip_, rattle_wait_ = 60;
                 }
@@ -3465,14 +3464,15 @@ private:
             open_menu(c == 0 ? M_GARAGE : c == 1 ? M_GARAGE2 : c == 2 ? M_PAINT : c == 3 ? M_TRUCKS : M_HUB);
             return;
         case M_TRUCKS:
-            if (c >= 0 && c < NTRUCKS && c != vehicle_ && (truck_peek_ != c || wall_ - truck_peek_at_ > 8)) {
-                truck_peek_ = c, truck_peek_at_ = wall_;  // the first tap: what it is like (the second buys it, or drives it)
+            if (c >= 0 && c < NTRUCKS && c != vehicle_ && truck_peek_ != c) {
+                truck_peek_ = c;  // the first tap: what it is like (the second buys it, or drives it)
                 open_menu(M_TRUCKS);
                 return;
             }
             truck_peek_ = -1;
             if (c >= 0 && c < NTRUCKS && !(vehicles_ >> c & 1) && marks_ < TRUCKS[c].price) {  // (not yet: what opens it)
-                toast("The %s: %d challenge trails run, or %d Marks", TRUCKS[c].name, TRUCKS[c].trails, TRUCKS[c].price);
+                toast("The %s: %d of %d challenge trails run, or %d Marks", TRUCKS[c].name, std::min(popcount(ch_done_), TRUCKS[c].trails), TRUCKS[c].trails,
+                      TRUCKS[c].price);
                 open_menu(M_TRUCKS);
                 return;
             }

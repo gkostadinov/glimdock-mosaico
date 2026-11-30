@@ -465,7 +465,7 @@ private:
     // The ridge lines by azimuth: the regions' own outline (worked out when they change) under the real land's
     // skyline from the camera (112-330 m near, 330-680 m far; worked out a slice a frame as the camera moves)
     static constexpr int RIDGE_N = 512, MAX_SKY_LANDFORMS = 20;
-    // the skyline by azimuth: [0] far, [1] near, [2] far landmarks (below 0: none there), [3] whether that landmark is snowy
+    // the skyline by azimuth: [0] far, [1] near, [2] far landmarks (below 0: none there), [3] that landmark's snowline (9: none)
     float ridge_[4][RIDGE_N + 1], ridge_noise_[2][RIDGE_N + 1], sky_real_[4][RIDGE_N + 1], sky_work_[4][RIDGE_N + 1];
     struct SkyLandform {  // a landform past the land drawn, as the skyline sees it: its azimuth and half width, its top and foot
         float az, half, top, base;  // (rad; elevations as the sky measures them)

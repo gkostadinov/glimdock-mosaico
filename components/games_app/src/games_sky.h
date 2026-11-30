@@ -33,8 +33,8 @@ class Sky {
 public:
     // The ridge line's elevation (about 0..0.3) at an azimuth (radians), for
     // layer 0 (far) and 1 (near); with SkyStyle::landmarks, layer 2 too (far
-    // landmarks: below 0 where there are none) and layer 3 (above 0.5: that
-    // landmark's top is snowy).
+    // landmarks: below 0 where there are none) and layer 3 (the elevation
+    // above which that landmark is snowy: a cap; above 1 for none).
     using Profile = float (*)(void *ctx, float azimuth, int layer);
     void set_profile(Profile p, void *ctx)
     {
@@ -60,7 +60,7 @@ private:
     } clouds_[16];
     int n_clouds_ = 0;
     float pf_[W / 2 + 1], pn_[W / 2 + 1], pl_[W / 2 + 1];
-    bool ps_[W / 2 + 1];  // the landmark in this column snowy
+    float psl_[W / 2 + 1];  // the landmark's snowline in this column
     float warm_[W / 2 + 1];  // per block column: how much of the low sun's glow (0..1)
     static constexpr int WARM_LV = 6;  // the low sun's glow in sixths (dithered between neighbours: no bands, no dots)
     uint16_t lut_[128 + 32 + 32 + 128 + WARM_LV * 128 + 2 * 32];  // this frame's colours: the sky, the near and far ridges, the sky half a step up (dither), the sky in each level of the sun's glow, the far landmarks

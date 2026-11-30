@@ -1396,18 +1396,22 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
                 // (a painter's distance: the further off, the bigger it stands over the haze, in height and breadth alike,
                 // from its true size at the land's edge to 1.65 times at 900 m: known from anywhere, still looming as you
                 // come, no jump where it is drawn as land)
-                const float big = sqrtf(d / 330);
+                const float big = sqrtf(d / 330), az = atan2f(dx, dz);
                 const bool snow = L.region == SNOW && L.kind == 2;
-                lf[nlf++] = {atan2f(dx, dz), atanf(ext * big / d), elev(L.top - L.h + L.h * big, d), elev(L.top - L.h, d), L.kind, snow};
+                // (a region's landmark stands clear of the far outline behind it, whatever the distance: known from anywhere)
+                float u = (az + PI) * (float(RIDGE_N) / TAU);
+                const int ci = std::clamp(int(u - floorf(u / float(RIDGE_N)) * float(RIDGE_N)), 0, RIDGE_N);
+                const float clear = L.landmark ? std::max(ridge_noise_[0][ci], sky_have_ ? sky_real_[0][ci] : 0.f) + 0.012f : -1.f;
+                lf[nlf++] = {az, atanf(ext * big / d), std::max(elev(L.top - L.h + L.h * big, d), clear), elev(L.top - L.h, d), L.kind, snow};
                 if (L.landmark && L.kind == 1) {  // (and its butte, where it stands: at the top's far end)
                     const float bx = L.x - L.ca * 0.55f * L.len - sky_at_.x, bz = L.z - L.sa * 0.55f * L.len - sky_at_.z, bd = sqrtf(bx * bx + bz * bz);
-                    lf[nlf++] = {atan2f(bx, bz), atanf(14 * big / bd), elev(L.top - L.h + 1.5f * L.h * big, bd), elev(L.top - L.h + L.h * big, bd), 3, false};
+                    const float block = lf[nlf - 1].top;
+                    lf[nlf++] = {atan2f(bx, bz), atanf(14 * big / bd), block + 0.5f * (block - elev(L.top - L.h, d)), block, 3, false};
                 }
             }
             for (int i = sky_next_; i < end; ++i) {
                 const float az = float(i) * TAU / float(RIDGE_N) - PI, dx = sinf(az), dz = cosf(az);
-                float best[3] = {-1, -1, -1};
-                bool snowy = false;
+                float best[3] = {-1, -1, -1}, snowline = 9;  // (9: no snow)
                 for (int layer = 0; layer < 2; ++layer) {
                     const float *D = layer ? NEAR_D : FAR_D;
                     const int nd = layer ? 8 : 5;
@@ -1428,12 +1432,12 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
                         const uint8_t k = lf[f].kind;
                         const float shape = k == 1 ? smoothstep(1.f, 0.75f, q) : k == 3 ? smoothstep(1.f, 0.55f, q) : k == 2 ? (1 - q * q) * (1 - q * q) : expf(-2.4f * q * q);
                         const float e = lf[f].base + (lf[f].top - lf[f].base) * shape;  // (their own layer: a shape against the far hills)
-                        if (e > best[2]) {
-                            best[2] = e, snowy = lf[f].snow;
+                        if (e > best[2]) {  // (a snowy peak: white above two thirds of its height, a cap, not its outline)
+                            best[2] = e, snowline = lf[f].snow ? lf[f].base + 0.65f * (lf[f].top - lf[f].base) : 9.f;
                         }
                     }
                 }
-                sky_work_[0][i] = std::max(best[0], best[1] * 0.98f), sky_work_[1][i] = best[1], sky_work_[2][i] = best[2], sky_work_[3][i] = snowy ? 1.f : 0.f;
+                sky_work_[0][i] = std::max(best[0], best[1] * 0.98f), sky_work_[1][i] = best[1], sky_work_[2][i] = best[2], sky_work_[3][i] = snowline;
             }
             sky_next_ = end;
             if (sky_next_ > RIDGE_N) {
@@ -1450,7 +1454,7 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             }
             for (int i = 0; i <= RIDGE_N; ++i) {
                 ridge_[2][i] = sky_have_ ? sky_real_[2][i] : -1.f;
-                ridge_[3][i] = sky_have_ ? sky_real_[3][i] : 0.f;
+                ridge_[3][i] = sky_have_ ? sky_real_[3][i] : 9.f;
             }
         }
     }
