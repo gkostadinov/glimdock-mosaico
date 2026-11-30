@@ -40,7 +40,7 @@ struct Site {
 constexpr int MAX_SITES = 48, MAX_TRAIL = 1400;
 // Challenge trails: routes through hard ground marked by flag posts, from a
 // trailhead (flag 0) to a finish (the last flag); three a region.
-constexpr int MAX_CHALLENGES = 12, MAX_FLAGS = 14;
+constexpr int MAX_CHALLENGES = 12, MAX_FLAGS = 32;
 struct Challenge {
     V3 flag[MAX_FLAGS];
     int n;
@@ -189,6 +189,7 @@ private:
     CellCache<TreeSlot, 32> trees_;
     void add_trail(V3 a, V3 b, uint32_t seed);
     Challenge challenges_[MAX_CHALLENGES];
+    Challenge scratch_;  // a trail being tried (World::make_challenges)
     V3 crates_[CRATES] = {};
     int n_challenges_ = 0;
     void make_challenges(Rng &r);
@@ -305,7 +306,11 @@ struct View {
     bool timing = false;  // time each kind of item (DrawStats::us; a clock call per item, so now and then)
     uint64_t found = 0;   // the places found (by site)
     uint64_t restored = 0;  // the cabins put back in use (by site): lit, smoking
-    int beacon = -1;     // a site the job leads to: a beam of light over it
+    bool beacon_on = false;  // where the job leads: a beam of light over it
+    V3 beacon_at{0, 0, 0};
+    bool stranded_on = false;  // a truck stuck in the mud (a recovery job)
+    V3 stranded{0, 0, 0};
+    float stranded_yaw = 0;
     int trail = -1, trail_next = 0;  // the challenge trail under way and its next flag
     const Meteorite *meteors = nullptr;  // MAX_METEORS of them
     uint32_t crates_found = 0;           // (by crate: World::CRATES)
@@ -382,12 +387,14 @@ private:
     void draw_tree(uint16_t *fb, const Camera &cam, World &w, const View &v, const Tree &t, float dist);
     void draw_site(uint16_t *fb, const Camera &cam, World &w, const View &v, int s);
     void draw_gate(uint16_t *fb, const Camera &cam, World &w, const View &v, int k);
-    void draw_beacon(uint16_t *fb, const Camera &cam, World &w, const View &v, int s);
+    void draw_beacon(uint16_t *fb, const Camera &cam, World &w, const View &v, V3 at);
+    void draw_stranded(uint16_t *fb, const Camera &cam, World &w, const View &v);
     void draw_flag(uint16_t *fb, const Camera &cam, World &w, const View &v, int trail, int flag, float dist);
     void draw_meteor(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist);
     void draw_crate(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist);
     Model trailhead_;
     Model cabin_open_;  // a cabin put back in use
+    Model stranded_;    // an old work truck stuck in the mud
 };
 
 // ---- the game's facts, shared by the files ------------------------------------------------------

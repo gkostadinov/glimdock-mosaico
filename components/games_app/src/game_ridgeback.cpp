@@ -53,6 +53,8 @@ constexpr int EXPLORED_BYTES = (EXX * EXZ + 7) / 8;
 constexpr uint32_t SAVE_MAGIC = 0x52444742;  // "RDGB"
 constexpr uint16_t SAVE_VERSION = 3;  // 2: challenge trails, crates, tools, vehicles; 3: cabins (1 and 2 still load)
 constexpr int CABIN_LOADS = 3;        // loads of supplies that put a cabin back in use
+constexpr int DEBT_MAX = 600;         // the most the camps will put on the slate
+constexpr int MINI_R = 27, MINI_CX = 4 + MINI_R, MINI_CY = 206 - MINI_R;  // the minimap's disc (a tap on it opens the map)
 
 // The hull: points of the body that touch the ground.
 const V3 HULL[] = {
@@ -74,7 +76,7 @@ const TruckInfo TRUCKS[NBODIES] = {
     {"Bison", "A big wagon: strong and steady, three crates under its canopy", 5, 2050, 1.25f, 1.25f, 0.9f, 0.52f, 1.35f, 3},
 };
 
-enum JobKind : uint8_t { J_NONE, J_DELIVER, J_SCOUT, J_TRIAL };
+enum JobKind : uint8_t { J_NONE, J_DELIVER, J_SCOUT, J_OLD_TRIAL, J_RECOVER };  // (a trial in an old save is dropped)
 struct Job {
     uint8_t kind = J_NONE, from = 0, to = 0, crates = 0;
     bool fragile = false;
@@ -206,14 +208,14 @@ public:
         j.pay = r.get<int32_t>(), j.rep = r.get<int32_t>();
         j.par = r.get<float>(), j.time = r.get<float>(), j.value = r.get<float>();
         uint16_t ch_found = 0, ch_done = 0, crates = 0;
-        uint8_t anchors = 2, vehicle = 0, vehicles = 1, opened = 1, owned_hi = 0;
+        uint8_t anchors = 2, vehicle = 0, vehicles = 1, opened = 1, owned_hi = 0, meteors_got = 0;
         int32_t owed = 0;
         bool have_spot = false;
         float spot_x = 0, spot_z = 0, spot_yaw = 0;
         if (version >= 2) {
             ch_found = r.get<uint16_t>(), ch_done = r.get<uint16_t>(), crates = r.get<uint16_t>();
             anchors = r.get<uint8_t>(), vehicle = r.get<uint8_t>(), vehicles = r.get<uint8_t>();
-            meteors_got_ = r.get<uint8_t>();
+            meteors_got = r.get<uint8_t>();
             opened = r.get<uint8_t>();
             owned_hi = r.get<uint8_t>();
             owed = r.get<int32_t>();
@@ -229,7 +231,9 @@ public:
         if (!r.ok) {
             return false;
         }
-        ch_found_ = ch_found, ch_done_ = ch_done, crates_ = crates, anchors_ = anchors, vehicle_ = vehicle, vehicles_ = uint8_t(vehicles | 1);
+        ch_found_ = ch_found, ch_done_ = ch_done, crates_ = crates, anchors_ = std::min<int>(anchors, 9), meteors_got_ = meteors_got;
+        vehicles_ = uint8_t((vehicles | 1) & ((1 << NBODIES) - 1));
+        vehicle_ = vehicle < NBODIES && (vehicles_ >> vehicle & 1) ? vehicle : 0;
         if (seed != world_.seed()) {
             world_.build(seed);
             scenery_.build(world_);
@@ -248,14 +252,16 @@ public:
             memcpy(supplies_, supplies, sizeof(supplies_));
         }
         jobs_done_ = int(jobs), distance_ = dist;
-        job_ = j.kind <= J_TRIAL && j.to < world_.site_count() ? j : Job{};
+        job_ = (j.kind == J_DELIVER || j.kind == J_SCOUT || j.kind == J_RECOVER) && j.to < world_.site_count() ? j : Job{};
+        place_stranded();
         camp_ = camp < world_.site_count() && is_base(camp) ? camp : 0;
         world_.open_regions = open_regions();
         if (world_.site(camp_).region >= world_.open_regions || !is_base(camp_)) {  // never a camp past a closed pass
             camp_ = nearest_base(world_.site(camp_).p);
         }
         apply_parts();
-        fuel_ = clampf(fuel, 0, tank()), condition_ = clampf(cond, 0, 1), tod_ = fmodf(std::max(0.f, tod), 1);
+        fuel_ = std::max(clampf(fuel, 0, tank()), 0.5f * tank());  // a run resumes with at least half a tank
+        condition_ = clampf(cond, 0, 1), tod_ = fmodf(std::max(0.f, tod), 1);
         spawn_at_camp(camp_);
         float level;
         if (have_spot && region_at(spot_z) < world_.open_regions && fabsf(spot_x) < HALF_W - 40 && !world_.water(spot_x, spot_z, &level)) {
@@ -345,7 +351,12 @@ public:
                 button(input.button);
             }
             if (input.action) {
-                action();
+                const float mx = float(input.tap_x - MINI_CX), my = float(input.tap_y - MINI_CY);
+                if (input.tap_x >= 0 && !map_open_ && !menu_.open && mx * mx + my * my < float((MINI_R + 6) * (MINI_R + 6))) {
+                    open_map();  // a tap on the minimap: the whole map
+                } else {
+                    action();
+                }
             }
         }
         if (menu_.open || map_open_) {  // the world waits while a card or the map is up
@@ -430,13 +441,21 @@ public:
         v.look = &look_;
         v.found = found_;
         v.restored = restored_;
-        v.beacon = job_.kind != J_NONE && ch_ < 0 ? job_.to : -1;
+        v.beacon_on = job_.kind != J_NONE && !(job_.kind == J_RECOVER && flat_dist(stranded_, truck_.p) < 30);
+        v.beacon_at = job_spot();
+        v.stranded_on = job_.kind == J_RECOVER, v.stranded = stranded_, v.stranded_yaw = stranded_yaw_;
         v.trail = ch_, v.trail_next = ch_next_, v.trails_done = ch_done_;
         v.meteors = meteors_;
         v.crates_found = crates_;
         v.streak = streak_, v.streak_from = streak_from_, v.streak_to = streak_to_;
         v.mask = mask_;
         v.timing = (++frame_ & 7) == 0;  // the scene timed by kind every eighth frame
+        if (map_open_) {  // the map alone (the world waits under it)
+            draw_map(fb);
+            prof_.mark(0);
+            prof_.mark(1);
+            return;
+        }
         scenery_.draw(fb, cam_, world_, v, &stats_);
         if (v.timing) {
             for (int k = 0; k < 11; ++k) {
@@ -459,7 +478,19 @@ public:
                 }
             }
         }
-        if (aim_ok_ && !map_open_) {  // where the winch would hook on: a ring round it
+        if (hooked_ >= 0 && !map_open_) {  // a meteorite on the winch: a ring round it fills as it comes out
+            P2 s;
+            float d;
+            if (cam_.screen(meteors_[hooked_].p + V3{0, 0.4f, 0}, &s, &d) && d > 1) {
+                const float r = clampf(90 / d, 6, 14);
+                const int lit = int(meteors_[hooked_].pull * 24);
+                for (int k = 0; k < 24; ++k) {
+                    const float a0 = -PI / 2 + float(k) * TAU / 24, a1 = a0 + TAU / 24 * 0.7f;
+                    line(fb, s.x + r * cosf(a0), s.y + r * sinf(a0), s.x + r * cosf(a1), s.y + r * sinf(a1), k < lit ? rgb(215, 200, 255) : rgb(70, 60, 110));
+                }
+            }
+        }
+        if (aim_ok_ && !map_open_ && !pulling()) {  // where the winch would hook on: a ring round it
             P2 s;
             float d;
             if (cam_.screen(aim_, &s, &d) && d > 1) {
@@ -510,6 +541,12 @@ public:
         out->toast_seq = toast_seq_;
         out->engine = demo_ || fuel_ <= 0 || condition_ <= 0 ? -1.f : revs_;
         out->engine_load = fabsf(truck_.ctl.throttle);
+        out->engine_whine = truck_.winch_on && truck_.reeling ? clampf(0.35f + 0.65f * truck_.tension / std::max(1.f, truck_.winch_force), 0, 1) : 0.f;
+        float slip = 0;
+        for (const VehicleWheel &wh : truck_.wheel) {  // tyres spinning under power: grit in the hum
+            slip += wh.contact && truck_.ctl.throttle != 0 ? clampf(wh.slip - 1, 0, 1) : 0;
+        }
+        out->engine_slip = slip / 4;
     }
 
     const Menu *menu() const override
@@ -590,6 +627,7 @@ private:
     // the run
     float time_ = 0, tod_ = 0.3f, fuel_ = 40, condition_ = 1;
     bool low_ = false, lock_ = false, aired_ = false, map_open_ = false;
+    uint16_t relief_[EXX * EXZ] = {};  // the map's cells, shaded when it opens
     int region_ = 0, last_region_ = 0;
     float knock_wait_ = 0, flipped_for_ = 0, explore_wait_ = 0, low_fuel_warned_ = 0, gate_wait_ = 0, deep_wait_ = 0, save_wait_ = 0;
     bool rolled_ = false, in_hit_ = false;
@@ -608,6 +646,7 @@ private:
     // challenge trails: found, done, the one under way and its next flag
     uint16_t ch_found_ = 0, ch_done_ = 0, crates_ = 0;
     int ch_ = -1, ch_next_ = 0;
+    bool ch_clean_ = true;  // no righting, no going back to a flag, no tow on this run
     float ch_lost_wait_ = 0;
     int anchors_ = 2, vehicle_ = 0, vehicles_ = 1, meteors_got_ = 0, opened_ = 1, owed_ = 0;
     // meteorites: falling at night, glowing where they land, winched out for Marks
@@ -615,11 +654,16 @@ private:
     float meteor_wait_ = 20, streak_ = -1;
     V3 streak_from_{0, 1, 0}, streak_to_{0, 1, 0};
     int hooked_ = -1;  // the meteorite on the winch
-    float revs_ = 0.14f, spin_prev_ = 0;  // the engine's revs (0..1) and the wheels' turn last step
+    float revs_ = 0.14f, spin_prev_ = 0, base_mass_ = 1650;  // the engine's revs (0..1) and the wheels' turn last step
     uint64_t restored_ = 0;              // the cabins put back in use (by site)
+    V3 stranded_{0, 0, 0};               // a recovery job's truck in the mud, and how it lies
+    float stranded_yaw_ = 0, stranded_pull_ = 0;
+    bool stranded_hooked_ = false, stranded_seen_ = false;
     uint8_t supplies_[MAX_SITES] = {};  // the loads each cabin has had
     // the controls: the module's pedal (eased), the camera turned by a drag, the winch's aim
     float crawl_ = 0, pedal_ = 0, look_yaw_ = 0, look_pitch_ = 0, look_yaw_goal_ = 0, look_pitch_goal_ = 0, look_hold_ = 0;
+    float look_base_yaw_ = 0, look_base_pitch_ = 0;  // the view when the drag began
+    bool looking_ = false;
     float winch_aim_wait_ = 0;
     bool aim_ok_ = false;
     V3 aim_{0, 0, 0}, stake_{0, -1000, 0};
@@ -687,6 +731,7 @@ private:
         s.power = POWER[tiers_[P_ENGINE]] * T.power, s.drive = DRIVE[tiers_[P_ENGINE]] * T.drive, s.top_speed = TOP[tiers_[P_ENGINE]] * T.top;
         top_base_ = s.top_speed;
         s.mass = T.mass, s.steer_max = T.steer;
+        base_mass_ = T.mass;
         s.inertia = V3{2780, 2970, 760} * (T.mass / 1650 * T.inertia);
         s.radius = RADIUS[tiers_[P_TYRES]];
         s.ext_max = EXT[tiers_[P_SUSPENSION]], s.free_len = s.ext_max + 0.04f, s.spring = SPRING[tiers_[P_SUSPENSION]], s.arb = ARB[tiers_[P_SUSPENSION]];
@@ -787,9 +832,51 @@ private:
         region_ = last_region_ = region_at(truck_.p.z);
         pilot_i_ = -1;
         look_yaw_ = look_pitch_ = look_yaw_goal_ = look_pitch_goal_ = look_hold_ = 0;
+        looking_ = false;
         ch_ = -1;
         chase(1, Input{});
         world_.open_regions = open_regions();
+    }
+
+    // A recovery job's truck: stuck in the softest ground 45-110 m from the place named in the job, off the
+    // trails, out of the water (the same spot whenever it is worked out).
+    void place_stranded()
+    {
+        stranded_pull_ = 0, stranded_hooked_ = false, stranded_seen_ = false;
+        if (job_.kind != J_RECOVER) {
+            return;
+        }
+        const Site &near = world_.site(job_.to);
+        Rng r(world_.seed() ^ uint32_t(job_.from * 131 + job_.to * 977 + 0x5157));
+        r.next();
+        V3 best = near.p + V3{30, 0, 30};
+        float score = -1e9f;
+        for (int k = 0; k < 40; ++k) {
+            const float a = r.range(0, TAU), d = r.range(45, 110);
+            const V3 q{near.p.x + sinf(a) * d, 0, near.p.z + cosf(a) * d};
+            float level;
+            if (fabsf(q.x) > HALF_W - 70 || region_at(q.z) != near.region || q.z < float(near.region) * BAND + 25 || q.z > float(near.region + 1) * BAND - 25 ||
+                world_.water(q.x, q.z, &level) || world_.terrain(q.x, q.z).n.y < 0.82f || world_.trail_distance(q.x, q.z) < 10) {
+                continue;
+            }
+            const float sc = world_.softness(q.x, q.z) + 0.3f * r.f();
+            if (sc > score) {
+                score = sc, best = q;
+            }
+        }
+        stranded_ = {best.x, world_.ground(best.x, best.z), best.z};
+        stranded_yaw_ = r.range(0, TAU);
+    }
+
+    // Where the job leads: its place, or the truck to recover.
+    V3 job_spot() const
+    {
+        return job_.kind == J_RECOVER ? stranded_ : world_.site(job_.to).p;
+    }
+
+    bool pulling() const  // the winch on something to drag out (a meteorite, a stuck truck)
+    {
+        return hooked_ >= 0 || stranded_hooked_;
     }
 
     // A base: a camp, or a cabin put back in use (fuel, repairs, rest and travel; the garage is at camps).
@@ -921,7 +1008,7 @@ private:
         c.steer = clampf(in.x, -1, 1) * (1 - 0.35f * clampf(fabsf(v) / 18, 0, 1));
         float thr = 0, brk = 0;
         float y = clampf(in.y, -1, 1);
-        if (in.module) {  // the module's buttons are the pedals: right drives, left brakes (then backs up); eased in
+        if (in.module && (in.module_left || in.module_right || fabsf(pedal_) > 0.05f)) {  // the module's buttons are the pedals (right drives, left brakes, then backs up), eased in; tilt or a thumb otherwise
             const float want = in.module_right && !in.module_left ? 1.f : in.module_left && !in.module_right ? -1.f : 0.f;
             pedal_ += clampf(want - pedal_, -dt * 4, dt * 4);
             if (want == 0 && fabsf(pedal_) < 0.05f) {
@@ -944,10 +1031,15 @@ private:
             } else {
                 thr = y;  // reverse
             }
-        } else if (fabsf(v) < 1.2f) {
-            brk = std::max(brk, 0.35f);  // holds it on a slope
+        } else if (fabsf(v) < 1.5f) {
+            brk = std::max(brk, 0.6f);  // holds it on a slope (to about 30 degrees)
+        } else {  // off the pedal: the engine holds it back, hard in low range (a crawl down a slope)
+            brk = std::max(brk, low_ ? clampf((fabsf(v) - 1.2f) * 0.8f, 0, 1) : clampf((fabsf(v) - 5.f) * 0.2f, 0, 0.5f));
         }
-        if (truck_.winch_on && !truck_.reeling) {  // holding: slack taken up; cable let out while the pedal pulls away from the anchor
+        if (pulling() && fabsf(thr) < 0.1f) {
+            brk = 1;  // something on the winch to drag out: dig in while it pulls
+        }
+        if (truck_.winch_on && !truck_.reeling && !pulling()) {  // holding: slack taken up; cable let out while the pedal pulls away from the anchor
             const float l = length(truck_.anchor - truck_.at(truck_.winch_mount));
             if (thr * dot(truck_.anchor - truck_.p, truck_.bz) < 0 && fabsf(thr) > 0.1f) {
                 truck_.cable = std::min(winch_reach() + 4, std::max(truck_.cable, l - 0.05f) + 1.5f * fabsf(thr) * dt);
@@ -958,7 +1050,8 @@ private:
         if (stalled) {
             thr = 0;
         }
-        // limping below 30%: half the top speed
+        // the cargo's weight (70 kg a crate); limping below 30%: half the top speed
+        truck_.spec.mass = base_mass_ + (job_.kind == J_DELIVER ? 70.f * float(job_.crates) : 0.f);
         truck_.spec.top_speed = top_base_ * (condition_ < 0.3f ? 0.5f : 1) * (aired_ ? 0.9f : 1);
         c.throttle = thr;
         c.brake = brk;
@@ -966,12 +1059,12 @@ private:
         const int n = std::clamp(int(dt / STEP + 0.5f), 1, 8);
         for (int k = 0; k < n; ++k) {
             truck_.step(dt / float(n), world_);
-            if (truck_.winch_on && truck_.reeling && truck_.cable <= 2.4f) {
+            if (truck_.winch_on && truck_.reeling && truck_.cable <= 2.4f && !pulling()) {
                 truck_.reeling = false;
             }
         }
         collide();
-        fuel_ = std::max(0.f, fuel_ - dt * (0.03f + 0.2f * fabsf(c.throttle) * (low_ ? 1.15f : 1) * (aired_ ? 1.1f : 1) * sqrtf(truck_.spec.power / 26000)));
+        fuel_ = std::max(0.f, fuel_ - dt * (0.004f + 0.05f * fabsf(c.throttle) * (low_ ? 1.15f : 1) * (aired_ ? 1.1f : 1) * sqrtf(truck_.spec.power / 26000)));
         distance_ += fabsf(v) * dt;
     }
 
@@ -1048,27 +1141,38 @@ private:
         }
         // a closed pass: the bar across it (the ridge either side is too steep to climb)
         const float zmax = BAND * float(world_.open_regions) - 2.5f;
-        if (world_.open_regions < NREGIONS && truck_.p.z > zmax && fabsf(truck_.p.x - world_.gate(world_.open_regions - 1).x) < 30) {
+        if (world_.open_regions < NREGIONS && truck_.p.z > zmax) {
             truck_.p.z = zmax;
             if (truck_.v.z > 0) {
                 truck_.v.z *= -0.3f;
             }
             if (gate_wait_ <= 0 && !demo_) {
-                toast("The pass to %s opens at %d reputation", region_name(world_.open_regions), REP_GATE[world_.open_regions]);
+                if (fabsf(truck_.p.x - world_.gate(world_.open_regions - 1).x) < 30) {
+                    toast("The pass to %s opens at %d reputation", region_name(world_.open_regions), REP_GATE[world_.open_regions]);
+                } else {
+                    toast("The ridge is closed off here: the pass to %s opens at %d rep", region_name(world_.open_regions), REP_GATE[world_.open_regions]);
+                }
                 gate_wait_ = 6;
             }
         }
     }
 
-    // The camera behind the truck, or round it where a drag has turned it
-    // (with the tilt steering): it holds that view a moment, then comes back.
+    // The camera behind the truck, or round it where a drag has turned it: the
+    // view stays where it was put (to watch the wheels on a tight trail), and a
+    // new drag turns it on from there; let go near behind, it settles behind.
     void chase(float dt, const Input &in)
     {
         if (in.look) {
-            look_yaw_goal_ = in.look_x * PI, look_pitch_goal_ = clampf(-in.look_y, -1, 1);
-            look_hold_ = 1.5f;
-        } else if ((look_hold_ -= dt) <= 0) {
-            look_yaw_goal_ = 0, look_pitch_goal_ = 0;
+            if (!looking_) {
+                looking_ = true, look_base_yaw_ = look_yaw_goal_, look_base_pitch_ = look_pitch_goal_;
+            }
+            const float a = look_base_yaw_ + in.look_x * PI;
+            look_yaw_goal_ = atan2f(sinf(a), cosf(a)), look_pitch_goal_ = clampf(look_base_pitch_ - in.look_y, -1, 1);
+        } else if (looking_) {
+            looking_ = false;
+            if (fabsf(look_yaw_goal_) < 0.2f && fabsf(look_pitch_goal_) < 0.15f) {
+                look_yaw_goal_ = look_pitch_goal_ = 0;
+            }
         }
         look_yaw_ += angle_diff(look_yaw_, look_yaw_goal_) * std::min(1.f, dt * 6);
         look_pitch_ += (look_pitch_goal_ - look_pitch_) * std::min(1.f, dt * 6);
@@ -1178,7 +1282,7 @@ private:
             const Site &site = world_.site(s);
             const float d = flat_dist(site.p, truck_.p);
             const bool here = d < (site.kind == CAMP ? 16.f : 14.f);
-            if (!here) {
+            if (!here || site.region >= world_.open_regions) {
                 continue;
             }
             if (!(found_ >> s & 1)) {
@@ -1210,7 +1314,13 @@ private:
             }
         }
         // the job
-        if (job_.kind != J_NONE) {
+        if (job_.kind != J_RECOVER) {
+            stranded_hooked_ = false;  // (the job given up)
+        }
+        if (job_.kind == J_RECOVER) {
+            job_.time += dt;
+            recover(dt);
+        } else if (job_.kind != J_NONE) {
             job_.time += dt;
             const Site &to = world_.site(job_.to);
             if (flat_dist(to.p, truck_.p) < (to.kind == CAMP ? 16.f : 14.f) && fabsf(truck_.speed()) < 4) {
@@ -1238,14 +1348,53 @@ private:
                 events_ |= EV_PICKUP | EV_SAVE;
             }
         }
-        if (truck_.winch_on && !truck_.reeling && truck_.tension < 200 && truck_.cable < 3) {
+        if (truck_.winch_on && !truck_.reeling && truck_.tension < 200 && truck_.cable < 3 && !pulling()) {
             truck_.winch_on = false;
+            toast("Reeled in: the winch lets go");
         }
         if (save_wait_ <= 0 && !demo_) {  // now and then, so a crash loses little
             save_wait_ = 90;
             events_ |= EV_SAVE;
         }
         score_ = marks_;
+    }
+
+    // A recovery: find the stuck truck, hook the winch on and hold still while it drags it out of the mud.
+    void recover(float dt)
+    {
+        const float d = flat_dist(stranded_, truck_.p);
+        if (!stranded_seen_ && d < 28) {
+            stranded_seen_ = true;
+            toast("There it is: hook the winch on and pull it free");
+        }
+        if (!stranded_hooked_) {
+            return;
+        }
+        if (!truck_.winch_on) {
+            stranded_hooked_ = false;
+            return;
+        }
+        truck_.reeling = true;
+        const V3 hook = truck_.at(truck_.winch_mount);
+        if (truck_.tension > 0.3f * truck_.winch_force) {  // straining: it comes, slowly, throwing mud
+            stranded_pull_ += dt / 7.f;
+            const V3 to{hook.x - stranded_.x, 0, hook.z - stranded_.z};
+            const float l = length(to);
+            if (l > 0.5f) {
+                stranded_ = stranded_ + to * (0.35f * dt / l);
+                stranded_.y = world_.ground(stranded_.x, stranded_.z);
+            }
+            truck_.anchor = stranded_ + V3{0, 0.9f, 0};
+            if (fx_.rng.f() < dt * 10) {
+                fx_.emit(FX_GRIT, stranded_ + V3{fx_.rng.range(-1, 1), 0.3f, fx_.rng.range(-1.5f, 1.5f)},
+                         V3{fx_.rng.range(-1, 1), fx_.rng.range(1, 3), fx_.rng.range(-1, 1)}, 0.05f, 0.9f, 0x3E2C1E);
+            }
+        }
+        if (stranded_pull_ >= 1 || flat_dist(stranded_, hook) < 4.5f) {
+            truck_.winch_on = truck_.reeling = false;
+            stranded_hooked_ = false;
+            finish_job();
+        }
     }
 
     // Meteorites: at night a star falls now and then and lands within a couple
@@ -1296,9 +1445,26 @@ private:
                 truck_.winch_on = truck_.reeling = false;
                 hooked_ = -1;
             } else {
-                m.pull += dt / (2.5f + 2 * m.size) * (truck_.tension > 1500 ? 1.f : 0.25f);
-                if (m.pull >= 1) {
-                    const int pay = int(30 * m.size * REGION_PAY[region_at(m.p.z)]);
+                // the winch keeps pulling while it is on one; it comes out (and slides toward the hook) while the cable strains
+                truck_.reeling = true;
+                const V3 hook = truck_.at(truck_.winch_mount);
+                if (truck_.tension > 0.3f * truck_.winch_force) {
+                    m.pull += dt / (3.f + 1.5f * m.size);
+                    const V3 to{hook.x - m.p.x, 0, hook.z - m.p.z};
+                    const float l = length(to);
+                    if (l > 0.5f) {
+                        m.p = m.p + to * (0.3f * dt / l);
+                        m.p.y = world_.ground(m.p.x, m.p.z);
+                    }
+                    truck_.anchor = m.p + V3{0, 0.3f, 0};
+                    if (fx_.rng.f() < dt * 8) {  // earth thrown up as it ploughs out
+                        fx_.emit(FX_GRIT, m.p + V3{0, 0.2f, 0}, V3{fx_.rng.range(-1, 1), fx_.rng.range(1, 3), fx_.rng.range(-1, 1)}, 0.04f, 0.8f,
+                                 world_.surface_look(uint8_t(GROUND + NMATS * region_at(m.p.z))).soil);
+                    }
+                }
+                if (m.pull >= 1 || flat_dist(m.p, hook) < 2.2f) {
+                    static const int PAY[3] = {60, 140, 260};
+                    const int pay = int(float(PAY[std::clamp(int(m.size) - 1, 0, 2)]) * REGION_PAY[region_at(m.p.z)]);
                     earn(pay);
                     ++meteors_got_;
                     for (int k = 0; k < 18; ++k) {  // it bursts out of the ground in violet sparks and dust
@@ -1332,12 +1498,12 @@ private:
             const float d = flat_dist(c.flag[0], truck_.p);
             if (!(ch_found_ >> t & 1) && d < 30) {
                 ch_found_ = uint16_t(ch_found_ | 1 << t);
-                toast("Trail found: %s (%s). Drive through the sign to start", challenge_name(t), c.level == 1 ? "easy" : c.level == 2 ? "hard" : "brutal");
+                toast("Trail found: %s (%s). Stop at the sign to start", challenge_name(t), c.level == 1 ? "easy" : c.level == 2 ? "hard" : "brutal");
                 events_ |= EV_PICKUP | EV_SAVE;
             }
-            if (ch_ < 0 && d < 5 && sp < 9) {
-                ch_ = t, ch_next_ = 1;
-                toast("%s: follow the flags, 1 of %d", challenge_name(t), c.n - 1);
+            if (ch_ < 0 && d < 6 && sp < 1.5f && !menu_.open) {  // stopped at its sign: under way
+                ch_ = t, ch_next_ = 1, ch_clean_ = true;
+                toast("%s: %d flags, %d m. No righting, no going back: a clean run pays half again", challenge_name(t), c.n - 1, int(trail_length(c)));
                 events_ |= EV_POWER;
             }
         }
@@ -1349,11 +1515,11 @@ private:
         if (d < 5.5f) {
             if (++ch_next_ >= c.n) {
                 const bool first = !(ch_done_ >> ch_ & 1);
-                const int pay = first ? int(120 * float(c.level) * REGION_PAY[c.region]) : 25, rep = first ? 12 * c.level : 1;
+                const int pay = first ? int(120 * float(c.level) * REGION_PAY[c.region] * (ch_clean_ ? 1.5f : 1.f)) : 25, rep = first ? 12 * c.level : 1;
                 earn(pay);
                 rep_ += rep;
                 ch_done_ = uint16_t(ch_done_ | 1 << ch_);
-                toast("%s done! +%d Marks, +%d rep", challenge_name(ch_), pay, rep);
+                toast("%s done%s +%d Marks, +%d rep", challenge_name(ch_), first && ch_clean_ ? ", clean!" : "!", pay, rep);
                 unlock_trucks();
                 events_ |= EV_LEVEL | EV_SAVE;
                 ch_ = -1;
@@ -1366,6 +1532,15 @@ private:
             toast("Off the trail: flag %d is %d m away", ch_next_, int(d));
             ch_lost_wait_ = 10;
         }
+    }
+
+    static float trail_length(const Challenge &c)
+    {
+        float l = 0;
+        for (int f = 1; f < c.n; ++f) {
+            l += flat_dist(c.flag[f], c.flag[f - 1]);
+        }
+        return l;
     }
 
     // Trucks open up as challenge trails are done.
@@ -1469,11 +1644,12 @@ private:
         marks_ += m;
     }
     // What a camp does for a broke driver it adds to the slate.
+    // What is paid now, the rest on the slate (help when broke), never more than DEBT_MAX owed.
     void spend(int cost)
     {
         const int paid = std::min(marks_, cost);
         marks_ -= paid;
-        owed_ += cost - paid;
+        owed_ = std::min(DEBT_MAX, owed_ + cost - paid);
     }
 
     void region_complete(int reg)
@@ -1503,7 +1679,7 @@ private:
             r.next();
             Job j;
             j.from = uint8_t(camp);
-            const int type = k == 0 ? J_DELIVER : k == 1 ? (r.f() < 0.6f ? J_SCOUT : J_DELIVER) : (r.f() < 0.5f ? J_SCOUT : J_DELIVER);
+            const int type = k == 0 ? J_DELIVER : k == 1 ? (r.f() < 0.6f ? J_SCOUT : J_DELIVER) : (r.f() < 0.55f ? J_RECOVER : r.f() < 0.5f ? J_SCOUT : J_DELIVER);
             const Site &from = world_.site(camp);
             // a target in an open region (the same one, mostly); first, a cabin that wants supplies
             int best = -1;
@@ -1530,7 +1706,7 @@ private:
                 if (type == J_SCOUT && (to.kind == CAMP || (found_ >> t & 1))) {
                     continue;
                 }
-                if (type == J_TRIAL && (d < 60 || d > 220)) {
+                if (type == J_RECOVER && (to.kind == CAMP || d < 50)) {
                     continue;
                 }
                 bool taken = false;  // one offer a place
@@ -1557,14 +1733,13 @@ private:
                 j.pay = int((60 + 0.9f * d) * (1 + 0.35f * float(j.crates - 1)) * mult * (j.fragile ? 1.3f : 1));
                 j.rep = int(6 + d / 40 + float(j.crates) * 2);
                 break;
-            case J_SCOUT:
+            case J_RECOVER:
+                j.pay = int((110 + 1.0f * d) * mult);
+                j.rep = int(9 + d / 40);
+                break;
+            default:  // scout
                 j.pay = int((40 + 0.6f * d) * mult);
                 j.rep = int(5 + d / 50);
-                break;
-            default:
-                j.par = d / (5.5f - 0.6f * float(to.region)) + 10;
-                j.pay = int((80 + 0.8f * d) * mult);
-                j.rep = 8 + int(d / 60);
             }
             offers_[k] = j;
         }
@@ -1585,8 +1760,8 @@ private:
         case J_SCOUT:
             snprintf(out, size_t(cap), "Scout %s", to);
             break;
-        case J_TRIAL:
-            snprintf(out, size_t(cap), "Trial to %s, par %d s", to, int(j.par));
+        case J_RECOVER:
+            snprintf(out, size_t(cap), "Winch out a truck stuck near %s", to);
             break;
         default:
             snprintf(out, size_t(cap), "No job");
@@ -1598,6 +1773,7 @@ private:
     {
         job_ = j;
         job_.time = 0, job_.value = 1;
+        place_stranded();
         char d[48], n[24];
         describe(job_, d, sizeof(d), n, sizeof(n));
         toast("%s", d);
@@ -1609,18 +1785,13 @@ private:
         int pay = job_.pay;
         if (job_.kind == J_DELIVER) {
             pay = int(float(pay) * job_.value);
-        } else if (job_.kind == J_TRIAL) {
-            pay = int(float(pay) * clampf(job_.par / std::max(1.f, job_.time), 0.5f, 1.5f));
         }
         earn(pay);
-        rep_ += int(float(job_.rep) * REGION_PAY[world_.site(job_.to).region] + 0.5f);
+        const int rep = int(float(job_.rep) * REGION_PAY[world_.site(job_.to).region] + 0.5f);
+        rep_ += rep;
         ++jobs_done_;
         const int before = world_.open_regions;
-        if (job_.kind == J_TRIAL) {
-            toast("Trial done in %d s (par %d): +%d Marks", int(job_.time), int(job_.par), pay);
-        } else {
-            toast("%s: +%d Marks, +%d rep", job_.kind == J_DELIVER ? "Delivered" : "Scouted", pay, job_.rep);
-        }
+        toast("%s: +%d Marks, +%d rep", job_.kind == J_DELIVER ? "Delivered" : job_.kind == J_RECOVER ? "Pulled free" : "Scouted", pay, rep);
         const int to = job_.to;
         const Site &dest = world_.site(to);
         if (job_.kind == J_DELIVER && dest.kind == CABIN && !(restored_ >> to & 1)) {  // a cabin's supplies: three loads open it again
@@ -1656,6 +1827,7 @@ private:
             truck_.place({truck_.p.x, world_.ground(truck_.p.x, truck_.p.z) + 1.4f, truck_.p.z}, yaw);
             condition_ = std::max(0.f, condition_ - 0.05f * armour());
             rolled_ = false;
+            ch_clean_ = false;
             toast("Back on its wheels");
             return;
         }
@@ -1718,6 +1890,13 @@ private:
                 best = score, *out = p;
             }
         };
+        if (job_.kind == J_RECOVER) {  // the stuck truck in view wins
+            const float before = best;
+            consider(stranded_ + V3{0, 0.9f, 0});
+            if (best < before) {
+                best -= 10;
+            }
+        }
         for (const Meteorite &m : meteors_) {  // a meteorite in view wins
             if (m.on) {
                 const float before = best;
@@ -1782,12 +1961,18 @@ private:
         }
         hook_to(anchor);
         hooked_ = -1;
+        stranded_hooked_ = job_.kind == J_RECOVER && length(anchor - (stranded_ + V3{0, 0.9f, 0})) < 0.5f;
+        if (stranded_hooked_) {
+            toast("Hooked it: hold still while the winch drags it out");
+            events_ |= EV_POWER;
+            return;
+        }
         for (int i = 0; i < MAX_METEORS; ++i) {
             if (meteors_[i].on && length(meteors_[i].p + V3{0, 0.3f, 0} - anchor) < 0.5f) {
                 hooked_ = i;
             }
         }
-        toast("%s", hooked_ >= 0 ? "Hooked the meteorite: keep the cable taut (brake or back off)" : "Winching: drive gently with it");
+        toast("%s", hooked_ >= 0 ? "Hooked the meteorite: hold still while it winches out" : "Winching: drive gently with it");
         events_ |= EV_POWER;
     }
 
@@ -2052,13 +2237,14 @@ private:
         }
         case M_TRAVEL: {
             snprintf(menu_.title, sizeof(menu_.title), "Travel");
-            const bool cargo = job_.kind == J_DELIVER || job_.kind == J_TRIAL;
+            const bool cargo = job_.kind == J_DELIVER;
             snprintf(menu_.body, sizeof(menu_.body), "%s", cargo ? "Not with a job under way: drive it there." : "To a camp or cabin you have found. A couple of hours pass on the way.");
             n_travel_ = 0;
             for (int s = 0; s < world_.site_count() && n_travel_ < MENU_ROWS; ++s) {
                 if (s != camp_ && is_base(s) && (found_ >> s & 1) && world_.site(s).region < world_.open_regions) {
-                    snprintf(note, sizeof(note), "%d Marks", int(20 + 0.1f * flat_dist(world_.site(s).p, world_.site(camp_).p)));
-                    row(n_travel_, !cargo, note, "%s", site_name(world_.site(s).name));
+                    const int fare = int(20 + 0.1f * flat_dist(world_.site(s).p, world_.site(camp_).p));
+                    snprintf(note, sizeof(note), "%d Marks", fare);
+                    row(n_travel_, !cargo && marks_ >= fare, note, "%s", site_name(world_.site(s).name));
                     travel_[n_travel_++] = s;
                 }
             }
@@ -2203,8 +2389,8 @@ private:
             open_menu(M_TRUCKS);
             return;
         case M_TRAVEL:
-            if (c >= 0 && c < n_travel_ && job_.kind != J_DELIVER && job_.kind != J_TRIAL) {
-                spend(int(20 + 0.1f * flat_dist(world_.site(travel_[c]).p, world_.site(camp_).p)));
+            if (c >= 0 && c < n_travel_ && job_.kind != J_DELIVER && marks_ >= int(20 + 0.1f * flat_dist(world_.site(travel_[c]).p, world_.site(camp_).p))) {
+                marks_ -= int(20 + 0.1f * flat_dist(world_.site(travel_[c]).p, world_.site(camp_).p));  // paid up front: no slate for travel
                 camp_ = travel_[c];
                 tod_ = fmodf(tod_ + 0.08f, 1.f);
                 spawn_at_camp(camp_);
@@ -2227,7 +2413,7 @@ private:
             switch (c) {
             case 0:
                 open_menu(M_NONE);
-                map_open_ = true;
+                open_map();
                 return;
             case 1:
                 if (cans_ > 0) {
@@ -2283,6 +2469,7 @@ private:
                     truck_.place({a.x, world_.ground(a.x, a.z) + 1.2f, a.z}, atan2f(b.x - a.x, b.z - a.z));
                     truck_.winch_on = false;
                     eye_set_ = false;
+                    ch_clean_ = false;
                     toast("Back at flag %d", ch_next_ - 1);
                 }
                 break;
@@ -2338,11 +2525,10 @@ private:
         if (job_.kind != J_NONE) {
             const Site &to = world_.site(job_.to);
             const int d = int(flat_dist(to.p, truck_.p));
-            const char *verb = job_.kind == J_DELIVER ? "Deliver" : job_.kind == J_SCOUT ? "Scout" : "Trial";
-            if (job_.kind == J_TRIAL) {
-                snprintf(line_, sizeof(line_), "%s to %s · %d m · %d/%d s", verb, site_name(to.name), d, int(job_.time), int(job_.par));
+            if (job_.kind == J_RECOVER) {
+                snprintf(line_, sizeof(line_), "Stuck truck near %s · %d m", site_name(to.name), int(flat_dist(stranded_, truck_.p)));
             } else {
-                snprintf(line_, sizeof(line_), "%s to %s · %d m", verb, site_name(to.name), d);
+                snprintf(line_, sizeof(line_), "%s to %s · %d m", job_.kind == J_DELIVER ? "Deliver" : "Scout", site_name(to.name), d);
             }
             return;
         }
@@ -2528,7 +2714,7 @@ private:
 
     void draw_minimap(uint16_t *fb) const
     {
-        constexpr int R = 27, CX = 4 + R, CY = 206 - R;  // a disc above the buttons, bottom left
+        constexpr int R = MINI_R, CX = MINI_CX, CY = MINI_CY;  // a disc above the buttons, bottom left
         constexpr float SCALE = 4;                        // metres a pixel
         const float yaw = atan2f(cam_.fwd.x, cam_.fwd.z), cy = cosf(yaw), sy = sinf(yaw);
         auto to_px = [&](float wx, float wz, float *sx, float *sz) {  // the view's way is up
@@ -2634,7 +2820,7 @@ private:
             return true;
         }
         if (job_.kind != J_NONE) {
-            *t = world_.site(job_.to).p;
+            *t = job_spot();
             return true;
         }
         return false;
@@ -2661,6 +2847,27 @@ private:
         fill_poly(fb, tri, 3, rgb(255, 170, 70));
     }
 
+    // The map opens: each 20 m cell's colour worked out once (the world waits while it is up): the land's
+    // shape everywhere (hill shade, water), bright where the truck has been, dim where not yet.
+    void open_map()
+    {
+        for (int cz = 0; cz < EXZ; ++cz) {
+            for (int cx = 0; cx < EXX; ++cx) {
+                const int b = cz * EXX + cx;
+                const int reg = region_at((float(cz) + 0.5f) * EXC);
+                const bool seen = explored_[b >> 3] >> (b & 7) & 1;
+                const float x = (float(cx) + 0.5f) * EXC - HALF_W, z = (float(cz) + 0.5f) * EXC, e = EXC;
+                const float shade = clampf(1 + (world_.ground(x - e, z) - world_.ground(x + e, z) + world_.ground(x, z + e) - world_.ground(x, z - e)) * 0.03f,
+                                           0.6f, 1.4f);
+                float level;
+                const bool wet = world_.water(x, z, &level) && level > world_.ground(x, z) + 0.15f;
+                const C3 tone = c3(wet ? palette(reg).water : palette(reg).ground[1]);
+                relief_[b] = to565(tone * ((seen ? 0.62f : reg < world_.open_regions ? 0.2f : 0.09f) * (wet ? 1.f : shade)));
+            }
+        }
+        map_open_ = true;
+    }
+
     void draw_map(uint16_t *fb) const
     {
         constexpr float SCALE = 6.2f;  // metres a pixel: the whole world on the frame
@@ -2670,24 +2877,14 @@ private:
             *sy = oy - z / SCALE;
         };
         for (int i = 0; i < W * H; ++i) {
-            fb[i] = mix565(fb[i], rgb(6, 8, 12), 24);
+            fb[i] = rgb(8, 10, 14);
         }
-        for (int cz = 0; cz < EXZ; ++cz) {  // where the truck has been
+        for (int cz = 0; cz < EXZ; ++cz) {  // the land (open_map() shaded it)
             for (int cx = 0; cx < EXX; ++cx) {
-                const int b = cz * EXX + cx;
-                const int reg = region_at((float(cz) + 0.5f) * EXC);
-                const bool seen = explored_[b >> 3] >> (b & 7) & 1;
                 float x0, y0, x1, y1;
                 to_px(float(cx) * EXC - HALF_W, float(cz) * EXC, &x0, &y0);
                 to_px(float(cx + 1) * EXC - HALF_W, float(cz + 1) * EXC, &x1, &y1);
-                // the land's shape everywhere (hill shade, water); bright where the truck has been, dim where not yet
-                const float x = (float(cx) + 0.5f) * EXC - HALF_W, z = (float(cz) + 0.5f) * EXC, e = EXC;
-                const float shade = clampf(1 + (world_.ground(x - e, z) - world_.ground(x + e, z) + world_.ground(x, z + e) - world_.ground(x, z - e)) * 0.03f,
-                                           0.6f, 1.4f);
-                float level;
-                const bool wet = world_.water(x, z, &level) && level > world_.ground(x, z) + 0.15f;
-                const C3 tone = c3(wet ? palette(reg).water : palette(reg).ground[1]);
-                const uint16_t col = to565(tone * ((seen ? 0.62f : reg < world_.open_regions ? 0.2f : 0.09f) * (wet ? 1.f : shade)));
+                const uint16_t col = relief_[cz * EXX + cx];
                 for (int y = int(y1); y < int(y0); ++y) {
                     for (int x = int(x0); x < int(x1); ++x) {
                         px(fb, x, y, col);
@@ -2742,7 +2939,7 @@ private:
         }
         if (job_.kind != J_NONE) {
             float sx, sy;
-            to_px(world_.site(job_.to).p.x, world_.site(job_.to).p.z, &sx, &sy);
+            to_px(job_spot().x, job_spot().z, &sx, &sy);
             const uint16_t c = (int(time_ * 4) & 1) ? rgb(255, 150, 60) : rgb(255, 230, 160);
             for (int e = -4; e <= 4; ++e) {
                 px(fb, int(sx) + e, int(sy) - 4, c);

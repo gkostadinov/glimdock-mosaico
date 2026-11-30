@@ -380,6 +380,9 @@ float World::softness(float x, float z) const
 // stock wading depth), towards another place.
 void World::make_challenges(Rng &r)
 {
+    // Each trail leaves a place for another in its region by way of the
+    // roughest ground near (two detours for the brutal ones): about 300, 450
+    // and 600 m by level; the longest of three tries is kept.
     n_challenges_ = 0;
     for (int reg = 0; reg < NREGIONS; ++reg) {
         const float z0 = float(reg) * BAND;
@@ -390,74 +393,115 @@ void World::make_challenges(Rng &r)
             }
         }
         for (int k = 0; k < 3 && n_challenges_ < MAX_CHALLENGES && ns >= 2; ++k) {
-            Challenge &c = challenges_[n_challenges_];
             const int from = region_sites[(k * 3 + 1) % ns];
             int to = region_sites[(k * 3 + 5) % ns];
             if (to == from) {
                 to = region_sites[(k * 3 + 6) % ns];
             }
-            const V3 goal = sites_[to].p;
-            V3 p = sites_[from].p + norm(V3{goal.x - sites_[from].p.x, 0, goal.z - sites_[from].p.z}) * 18.f;  // the trailhead, out of the camp
-            c.n = 0, c.region = uint8_t(reg), c.level = uint8_t(1 + std::min(2, (reg + k) / 2));
-            c.flag[c.n++] = {p.x, height_fn(p.x, p.z), p.z};
-            const float L = 22;
-            for (int step = 0; step < 24 && c.n < MAX_FLAGS; ++step) {
-                const float gd = length(V3{goal.x - p.x, 0, goal.z - p.z});
-                if (gd < 28 && c.n >= 6) {
-                    break;
-                }
-                const float head = atan2f(goal.x - p.x, goal.z - p.z);
-                float best = -1e9f;
-                V3 pick = p;
-                for (int a = -6; a <= 6; ++a) {
-                    const float ang = head + float(a) * 0.22f;
-                    const V3 q{p.x + sinf(ang) * L, 0, p.z + cosf(ang) * L};
-                    if (q.z < z0 + 22 || q.z > z0 + BAND - 26 || fabsf(q.x) > HALF_W - 70) {
-                        continue;
-                    }
-                    // drivable? the steepest stretch and the deepest water on the way
-                    float slope = 0, h0 = height_fn(p.x, p.z), water_hit = 0;
-                    bool ok = true;
-                    for (int t = 1; t <= 11 && ok; ++t) {
-                        const float u = float(t) / 11;
-                        const float x = p.x + (q.x - p.x) * u, z = p.z + (q.z - p.z) * u, h = height_fn(x, z);
-                        slope = std::max(slope, fabsf(h - h0) / (L / 11));
-                        h0 = h;
-                        float level;
-                        if (water(x, z, &level) && level - h > 0.45f) {
-                            ok = false;
-                        } else if (water(x, z, &level) && level > h) {
-                            water_hit = 1;
+            const int level = 1 + std::min(2, (reg + k) / 2);
+            const float want = 150 + 150 * float(level);
+            Challenge &best = challenges_[n_challenges_];
+            best.n = 0;
+            float best_len = 0;
+            for (int attempt = 0; attempt < 3 && best_len < want; ++attempt) {
+                Challenge &c = scratch_;
+                V3 way[3];
+                int nw = 0;
+                V3 at = sites_[from].p;
+                for (int d = 0; d < (level == 3 ? 2 : 1); ++d) {  // a detour through rock, mud or ice
+                    V3 pick = at;
+                    float ps = -1e9f;
+                    for (int t = 0; t < 24; ++t) {
+                        const V3 q{r.range(-HALF_W + 90, HALF_W - 90), 0, z0 + r.range(40, BAND - 40)};
+                        const float dist = length(V3{q.x - at.x, 0, q.z - at.z});
+                        float lv;
+                        if (dist < 110 || dist > 240 || water(q.x, q.z, &lv)) {
+                            continue;
+                        }
+                        const float sc = rockiness(q.x, q.z) + softness(q.x, q.z) + (reg == SNOW && fabsf(q.z - river_z(reg, q.x)) < 12 ? 0.8f : 0) + r.range(0, 0.4f);
+                        if (sc > ps) {
+                            ps = sc, pick = q;
                         }
                     }
-                    if (!ok || slope > 0.62f) {
-                        continue;
-                    }
-                    const float mx = (p.x + q.x) / 2, mz = (p.z + q.z) / 2;
-                    float score = 1.6f * (gd - length(V3{goal.x - q.x, 0, goal.z - q.z})) / L;  // getting there
-                    score += rockiness(mx, mz) > 0.68f ? 2.f : 0;                                // the hard parts
-                    score += softness(mx, mz) > 0.7f ? 1.5f : 0;
-                    score += water_hit * 2;
-                    score += reg == SNOW && fabsf(mz - river_z(reg, mx)) < 10 ? 1.5f : 0;  // the frozen river
-                    score += slope > 0.25f ? (slope - 0.25f) * 6 : 0;
-                    score += trail_distance(mx, mz) > 7 ? 0.6f : -1.f;  // off the beaten track
-                    for (int f = 0; f + 1 < c.n; ++f) {                // never doubling back on itself
-                        if (length(V3{c.flag[f].x - q.x, 0, c.flag[f].z - q.z}) < L * 0.8f) {
-                            score -= 3;
-                        }
-                    }
-                    score += r.range(-0.5f, 0.5f);
-                    if (score > best) {
-                        best = score, pick = q;
-                    }
+                    way[nw++] = pick;
+                    at = pick;
                 }
-                if (best < -1e8f) {
-                    break;  // boxed in: end it here
-                }
-                p = pick;
+                way[nw++] = sites_[to].p;
+                int wi = 0;
+                V3 p = sites_[from].p + norm(V3{way[0].x - sites_[from].p.x, 0, way[0].z - sites_[from].p.z}) * 18.f;  // the trailhead, out of the place
+                c.n = 0, c.region = uint8_t(reg), c.level = uint8_t(level);
                 c.flag[c.n++] = {p.x, height_fn(p.x, p.z), p.z};
+                const float L = 22;
+                for (int step = 0; step < 48 && c.n < MAX_FLAGS; ++step) {
+                    V3 goal = way[wi];
+                    float gd = length(V3{goal.x - p.x, 0, goal.z - p.z});
+                    if (gd < 28 && wi + 1 < nw) {  // on to the next leg
+                        goal = way[++wi];
+                        gd = length(V3{goal.x - p.x, 0, goal.z - p.z});
+                    }
+                    if (gd < 28 && c.n >= 6) {
+                        break;
+                    }
+                    const float head = atan2f(goal.x - p.x, goal.z - p.z);
+                    float score_best = -1e9f;
+                    V3 pick = p;
+                    for (int a = -6; a <= 6; ++a) {
+                        const float ang = head + float(a) * 0.22f;
+                        const V3 q{p.x + sinf(ang) * L, 0, p.z + cosf(ang) * L};
+                        if (q.z < z0 + 22 || q.z > z0 + BAND - 26 || fabsf(q.x) > HALF_W - 70) {
+                            continue;
+                        }
+                        // drivable? the steepest stretch and the deepest water on the way
+                        float slope = 0, h0 = height_fn(p.x, p.z), water_hit = 0;
+                        bool ok = true;
+                        for (int t = 1; t <= 8 && ok; ++t) {
+                            const float u = float(t) / 8;
+                            const float x = p.x + (q.x - p.x) * u, z = p.z + (q.z - p.z) * u, h = height_fn(x, z);
+                            slope = std::max(slope, fabsf(h - h0) / (L / 8));
+                            h0 = h;
+                            float lv;
+                            if (water(x, z, &lv) && lv - h > 0.45f) {
+                                ok = false;
+                            } else if (water(x, z, &lv) && lv > h) {
+                                water_hit = 1;
+                            }
+                        }
+                        if (!ok || slope > 0.62f) {
+                            continue;
+                        }
+                        const float mx = (p.x + q.x) / 2, mz = (p.z + q.z) / 2;
+                        float score = 1.6f * (gd - length(V3{goal.x - q.x, 0, goal.z - q.z})) / L;  // getting there
+                        score += rockiness(mx, mz) > 0.68f ? 2.f : 0;                                // the hard parts
+                        score += softness(mx, mz) > 0.7f ? 1.5f : 0;
+                        score += water_hit * 2;
+                        score += reg == SNOW && fabsf(mz - river_z(reg, mx)) < 10 ? 1.5f : 0;  // the frozen river
+                        score += slope > 0.25f ? (slope - 0.25f) * 6 : 0;
+                        score += trail_distance(mx, mz) > 7 ? 0.6f : -1.f;  // off the beaten track
+                        for (int f = 0; f + 1 < c.n; ++f) {                // never doubling back on itself
+                            if (length(V3{c.flag[f].x - q.x, 0, c.flag[f].z - q.z}) < L * 0.8f) {
+                                score -= 3;
+                            }
+                        }
+                        score += r.range(-0.5f, 0.5f);
+                        if (score > score_best) {
+                            score_best = score, pick = q;
+                        }
+                    }
+                    if (score_best < -1e8f) {
+                        break;  // boxed in: end it here
+                    }
+                    p = pick;
+                    c.flag[c.n++] = {p.x, height_fn(p.x, p.z), p.z};
+                }
+                float len = 0;
+                for (int f = 1; f < c.n; ++f) {
+                    len += length(V3{c.flag[f].x - c.flag[f - 1].x, 0, c.flag[f].z - c.flag[f - 1].z});
+                }
+                if (c.n >= 6 && len > best_len) {
+                    best = c, best_len = len;
+                }
             }
-            if (c.n >= 6) {
+            if (best.n >= 6) {
                 ++n_challenges_;
             }
         }

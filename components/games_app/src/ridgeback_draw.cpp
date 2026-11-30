@@ -10,7 +10,7 @@ namespace games {
 namespace rb {
 
 namespace {
-enum { K_CELL, K_BIG, K_ROCK, K_TREE, K_SITE, K_GATE, K_BEACON, K_FX, K_MOTE, K_TRUCK, K_FAN, K_FLAG, K_METEOR, K_CRATE };
+enum { K_CELL, K_BIG, K_ROCK, K_TREE, K_SITE, K_GATE, K_BEACON, K_FX, K_MOTE, K_TRUCK, K_FAN, K_FLAG, K_METEOR, K_CRATE, K_STRANDED };
 int stat_slot(int kind)  // DrawStats::us: fans count as big cells, flags, meteorites and crates as sites
 {
     return kind == K_FAN ? K_BIG : kind >= K_FLAG ? K_SITE : kind;
@@ -480,6 +480,22 @@ void Scenery::build(World &world)
     }
     build_gate(gate_open_, true);
     build_gate(gate_shut_, false);
+    {  // an old work truck stuck in the mud (a recovery job): faded yellow, its wheels sunk
+        Model &m = stranded_;
+        m.clear();
+        const uint32_t paint = 0xC89A3C;
+        m.box({-0.95f, 0.5f, -2.3f}, {0.95f, 1.15f, 2.3f}, paint, 0.2f, 0xD8B25A);
+        const V3 A[4] = {{-0.9f, 1.15f, -0.2f}, {0.9f, 1.15f, -0.2f}, {0.9f, 1.15f, 1.2f}, {-0.9f, 1.15f, 1.2f}};
+        const V3 B[4] = {{-0.8f, 1.95f, -0.15f}, {0.8f, 1.95f, -0.15f}, {0.8f, 1.95f, 0.75f}, {-0.8f, 1.95f, 0.75f}};
+        const int cab = m.loft(A, B, 4, paint, 0.2f, paint, 0xD8B25A);
+        V3 q[4] = {{-0.7f, 1.3f, 1.18f}, {0.7f, 1.3f, 1.18f}, {0.62f, 1.85f, 0.78f}, {-0.62f, 1.85f, 0.78f}};
+        m.decal(m.face(cab, 4), q, 4, 0x1E2226, 0.3f);
+        for (int k = 0; k < 4; ++k) {  // its wheels
+            const float x = (k & 1) ? 0.98f : -0.98f, z = (k & 2) ? 1.45f : -1.45f;
+            m.box({x - 0.17f, 0.05f, z - 0.42f}, {x + 0.17f, 0.9f, z + 0.42f}, 0x2A2C2E, 0.3f);
+        }
+        m.box({-0.85f, 0.95f, 2.3f}, {0.85f, 1.1f, 2.4f}, 0x6E6A62, 0.4f);  // a bumper to hook on
+    }
     {  // a cabin put back in use: fresh boards, a mended roof, a lamp, fuel drums and a pennant
         Model &m = cabin_open_;
         m.clear();
@@ -843,9 +859,9 @@ void Scenery::draw_tree(uint16_t *fb, const Camera &cam, World &w, const View &v
         const float len = std::min(3.f, t.h * 0.35f / std::max(0.25f, l.sun.y));
         const float rr = t.kind == 3 ? t.h * 0.6f : t.kind == 2 ? 0.35f : t.h * 0.22f;
         V3 q[8];
+        static constexpr float C8[8] = {1, 0.7071f, 0, -0.7071f, -1, -0.7071f, 0, 0.7071f}, S8[8] = {0, 0.7071f, 1, 0.7071f, 0, -0.7071f, -1, -0.7071f};
         for (int k = 0; k < 8; ++k) {
-            const float a = float(k) * TAU / 8;
-            const V3 p = t.base - sf * len + V3{rr * cosf(a) * 1.2f, 0, rr * sinf(a) * 1.2f};
+            const V3 p = t.base - sf * len + V3{rr * C8[k] * 1.2f, 0, rr * S8[k] * 1.2f};
             q[k] = {p.x, w.hf.ground(p.x, p.z).h + 0.05f, p.z};
         }
         cam.tint_world(fb, q, 8, 0, int(9 * l.sun_k + 2));
@@ -902,6 +918,20 @@ void Scenery::draw_tree(uint16_t *fb, const Camera &cam, World &w, const View &v
             prism(t.base, tr, t.h * 0.32f, 5, 0x5C4631, tr * 0.8f);
             solid(fb, cam, l, 0, 0, dist);
         }
+        // the crowns' rings, worked out once: N 5 or 6 points, turned a radian more each layer
+        static float ring_c[2][3][7], ring_s[2][3][7];
+        static bool rings = false;
+        if (!rings) {
+            for (int n = 0; n < 2; ++n) {
+                for (int ly = 0; ly < 3; ++ly) {
+                    for (int k = 0; k <= 6; ++k) {
+                        const float a = float(k) * TAU / float(5 + n) + float(ly);
+                        ring_c[n][ly][k] = cosf(a), ring_s[n][ly][k] = sinf(a);
+                    }
+                }
+            }
+            rings = true;
+        }
         const int layers = far ? 1 : med ? 2 : 3;
         for (int layer = 0; layer < layers; ++layer) {
             const float y0 = t.h * (0.18f + (med ? 0.34f : 0.24f) * float(layer)), y1 = far ? t.h : y0 + t.h * (med ? 0.56f : 0.46f);
@@ -909,9 +939,9 @@ void Scenery::draw_tree(uint16_t *fb, const Camera &cam, World &w, const View &v
             const V3 sw0 = sway(y0 / t.h), sw1 = sway(y1 / t.h);
             const V3 apex = t.base + V3{0, y1, 0} + sw1, mid = t.base + V3{0, (y0 + y1) / 2, 0} + (sw0 + sw1) * 0.5f;
             const int N = med ? 5 : 6;
+            const float *rc = ring_c[N - 5][layer], *rs = ring_s[N - 5][layer];
             for (int k = 0; k < N; ++k) {
-                const float a0 = float(k) * TAU / float(N) + float(layer), a1 = float(k + 1) * TAU / float(N) + float(layer);
-                const V3 p0 = t.base + sw0 + V3{rr * cosf(a0), y0, rr * sinf(a0)}, p1 = t.base + sw0 + V3{rr * cosf(a1), y0, rr * sinf(a1)};
+                const V3 p0 = t.base + sw0 + V3{rr * rc[k], y0, rr * rs[k]}, p1 = t.base + sw0 + V3{rr * rc[k + 1], y0, rr * rs[k + 1]};
                 const int fi = nf3_;
                 f3({p0, p1, apex}, mid, t.tone);
                 if (t.kind == 4 && fi < nf3_) {  // snow on the tips and on top of each tier
@@ -1017,11 +1047,9 @@ void Scenery::draw_gate(uint16_t *fb, const Camera &cam, World &w, const View &v
     draw_model(fb, cam, v.light, k + 1 < w.open_regions ? gate_open_ : gate_shut_, xf, frame_, sh, o, nullptr, nullptr, nullptr);
 }
 
-void Scenery::draw_beacon(uint16_t *fb, const Camera &cam, World &w, const View &, int s)
+void Scenery::draw_beacon(uint16_t *fb, const Camera &cam, World &w, const View &, V3 at)
 {
-    const Site &site = w.site(s);
-    const float gy = w.hf.ground(site.p.x, site.p.z).h;
-    const V3 base{site.p.x, gy, site.p.z};
+    const V3 base{at.x, w.hf.ground(at.x, at.z).h, at.z};
     const V3 side = norm(cross(V3{0, 1, 0}, cam.fwd)) * 0.6f;
     for (int k = 0; k < 8; ++k) {  // a column of light, fading upward
         const float y0 = float(k) * 5, y1 = y0 + 5;
@@ -1029,6 +1057,32 @@ void Scenery::draw_beacon(uint16_t *fb, const Camera &cam, World &w, const View 
         cam.tint_world(fb, q, 4, rgb(255, 170, 70), std::max(2, 18 - 2 * k));
     }
     cam.glow_at(fb, base + V3{0, 1, 0}, 1.4f, rgb(170, 110, 40), 0.3f, 30);
+}
+
+// A truck stuck in the mud, down by the nose and leaning, in a wallow of mud.
+void Scenery::draw_stranded(uint16_t *fb, const Camera &cam, World &w, const View &v)
+{
+    const V3 c = v.stranded;
+    const float gy = w.hf.ground(c.x, c.z).h;
+    V3 q[10];
+    for (int k = 0; k < 10; ++k) {
+        const float a = float(k) * TAU / 10;
+        const float x = c.x + 2.0f * cosf(a + v.stranded_yaw), z = c.z + 3.1f * sinf(a + v.stranded_yaw);
+        q[k] = {x, w.hf.ground(x, z).h + 0.04f, z};
+    }
+    cam.poly_world(fb, q, 10, v.light.px(0x3E2C1E, {0, 1, 0}, c, cam.pos, 0.3f));
+    const float yaw = v.stranded_yaw, pitch = 0.1f, roll = 0.09f;
+    Xf xf{{c.x, gy - 0.35f, c.z}, {cosf(yaw), 0, -sinf(yaw)}, {0, 1, 0}, {sinf(yaw), 0, cosf(yaw)}};
+    xf.x = norm(xf.x * cosf(roll) + xf.y * sinf(roll));
+    xf.z = norm(xf.z * cosf(pitch) - xf.y * sinf(pitch));
+    xf.y = norm(cross(xf.z, xf.x));
+    PropShader sh;
+    sh.L = &v.light;
+    sh.dusk = v.dusk;
+    frame_.clear();
+    ModelDrawOpts o;
+    o.outline = 0;
+    draw_model(fb, cam, v.light, stranded_, xf, frame_, sh, o, nullptr, nullptr, nullptr);
 }
 
 // ---- the frame -----------------------------------------------------------------------------------
@@ -1090,10 +1144,10 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
     scene_.clear();
     const float reach = std::min(DRAW, l.fog1 + 4);
     // beams far beyond the land: straight after the sky
-    if (v.beacon >= 0 && v.beacon < w.site_count()) {
-        const V3 bp = w.site(v.beacon).p;
+    if (v.beacon_on) {
+        const V3 bp = v.beacon_at;
         if (length(V3{bp.x - cam.pos.x, 0, bp.z - cam.pos.z}) > reach) {
-            draw_beacon(fb, cam, w, v, v.beacon);
+            draw_beacon(fb, cam, w, v, bp);
         }
     }
     {  // tall places beyond the land, as silhouettes in the haze: something to head for
@@ -1109,6 +1163,22 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             if (dxz > reach && dxz < 170 && in_view(cam, site.p + V3{0, 5, 0}, 10, 180, &d)) {
                 draw_site(fb, cam, w, far, s);
             }
+        }
+        for (int t = 0; t < w.challenge_count(); ++t) {  // trailheads not yet run: a tall marker pole with a pennant, hazy with distance
+            const Challenge &ch = w.challenge(t);
+            const V3 b = ch.flag[0];
+            const float dxz = length(V3{b.x - cam.pos.x, 0, b.z - cam.pos.z});
+            float d;
+            if (ch.region >= w.open_regions || (v.trails_done >> t & 1) || v.trail == t || dxz <= reach || dxz > 150 ||
+                !in_view(cam, b + V3{0, 3, 0}, 4, 160, &d)) {
+                continue;
+            }
+            const int k = int(20 * (1 - (dxz - reach) / (150 - reach))) + 4;
+            const V3 top = b + V3{0, 6, 0}, side = norm(cross(V3{0, 1, 0}, cam.fwd));
+            const V3 pole[4] = {b - side * 0.25f, b + side * 0.25f, top + side * 0.25f, top - side * 0.25f};
+            cam.tint_world(fb, pole, 4, rgb(235, 225, 205), k);
+            const V3 pennant[3] = {top, top + side * 2.2f + V3{0, -0.6f, 0}, top + V3{0, -1.3f, 0}};
+            cam.tint_world(fb, pennant, 3, rgb(255, 120, 40), k + 4);
         }
     }
     // the land: 4 m cells far out, the four 2 m cells they hold near the camera
@@ -1224,11 +1294,17 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             scene_.add(d, K_GATE, k);
         }
     }
-    if (v.beacon >= 0 && v.beacon < w.site_count()) {
-        const V3 bp = w.site(v.beacon).p;
+    if (v.beacon_on) {
+        const V3 bp = v.beacon_at;
         float d;
         if (length(V3{bp.x - cam.pos.x, 0, bp.z - cam.pos.z}) <= reach && in_view(cam, bp + V3{0, 10, 0}, 20, reach, &d)) {
-            scene_.add(d, K_BEACON, v.beacon);
+            scene_.add(d, K_BEACON, 0);
+        }
+    }
+    if (v.stranded_on) {
+        float d;
+        if (in_view(cam, v.stranded + V3{0, 1, 0}, 3, reach, &d)) {
+            scene_.add(d, K_STRANDED, 0);
         }
     }
     if (v.meteors) {  // meteorites: near ones in the scene, far ones a faint pillar of light (seen from afar at night)
@@ -1271,8 +1347,13 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
     }
     for (int i = 0; i < World::CRATES; ++i) {  // crates not yet found
         float d;
-        if (!(v.crates_found >> i & 1) && in_view(cam, w.crate(i) + V3{0, 0.3f, 0}, 0.6f, std::min(reach, 26.f), &d)) {
+        if (v.crates_found >> i & 1) {
+            continue;
+        }
+        if (in_view(cam, w.crate(i) + V3{0, 0.3f, 0}, 0.6f, std::min(reach, 26.f), &d)) {
             scene_.add(d, K_CRATE, i);
+        } else if (in_view(cam, w.crate(i) + V3{0, 0.5f, 0}, 0.6f, 70, &d) && d > 26) {  // farther: now and then a glint off it
+            scene_.add(d, K_CRATE, i, 1);
         }
     }
     for (int t = 0; t < w.challenge_count(); ++t) {  // trailheads, and the next flags of the trail under way
@@ -1373,7 +1454,10 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             draw_gate(fb, cam, w, v, it.a);
             break;
         case K_BEACON:
-            draw_beacon(fb, cam, w, v, it.a);
+            draw_beacon(fb, cam, w, v, v.beacon_at);
+            break;
+        case K_STRANDED:
+            draw_stranded(fb, cam, w, v);
             break;
         case K_FLAG:
             draw_flag(fb, cam, w, v, it.a, it.b, it.depth);
@@ -1382,7 +1466,18 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             draw_meteor(fb, cam, w, v, it.a, it.depth);
             break;
         case K_CRATE:
-            draw_crate(fb, cam, w, v, it.a, it.depth);
+            if (it.b) {  // a far one: only its glint, every few seconds by day
+                const float t = fmodf(v.time * 0.35f + float(it.a) * 0.37f, 1.f);
+                P2 s;
+                if (t < 0.07f && v.dusk < 0.5f && cam.screen(w.crate(it.a) + V3{0, 0.8f, 0}, &s)) {
+                    const int r = t < 0.035f ? 3 : 2;
+                    const uint16_t g = rgb(255, 250, 225);
+                    line(fb, s.x - r, s.y, s.x + r, s.y, g);
+                    line(fb, s.x, s.y - r, s.x, s.y + r, g);
+                }
+            } else {
+                draw_crate(fb, cam, w, v, it.a, it.depth);
+            }
             break;
         case K_FX:
             v.fx->draw(fb, cam, l, it.a, fv);
