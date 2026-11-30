@@ -1241,7 +1241,8 @@ uint32_t World::ground_colour(float x, float z, V3 n, float y, float hv, Mat m) 
         break;
     case SOFT:
         col = pick(pa.soft, pb.soft);
-        {  // the deepest of it (a bog to the axles) darker and wetter, puddles in it; deep snow drifts bluer
+        {
+            // the deepest of it (a bog to the axles) darker and wetter, puddles in it; deep snow drifts bluer
             const float deep = smoothstep(0.78f, 0.9f, softness(x, z));
             const float snow = (B.a == SNOW ? 1 - B.k : 0) + (B.b == SNOW ? B.k : 0);
             if (deep > 0) {

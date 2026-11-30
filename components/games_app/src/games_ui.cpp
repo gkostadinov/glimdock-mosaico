@@ -1312,7 +1312,8 @@ void tick(lv_timer_t *)
     // a view the game wants seen bare: the words and meters away, its name and a line in its bars
     const bool bare = hud.cinematic > 0.5f;
     if (bare != G.shown_bare) {
-        for (lv_obj_t *o : {G.h_score, G.h_line, G.h_name, G.h_track}) {
+        lv_obj_t *const words[] = {G.h_score, G.h_line, G.h_name, G.h_track};
+        for (lv_obj_t *o : words) {
             set_hidden(o, bare);
         }
         set_hidden(G.h_name2, bare || !two);
