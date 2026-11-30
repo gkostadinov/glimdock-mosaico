@@ -57,6 +57,7 @@ void Vehicle::step(float dt, VehicleWorld &world)
         const V3 down = by * -1, M = at(s.mounts[k]);
         wh.ext_prev = wh.ext;
         wh.contact = wh.water = false;
+        wh.slip_prev = wh.slip;
         wh.load = wh.slip = 0;
         if (by.y < 0.25f) {  // on its side or roof: the body takes it
             wh.ext = s.ext_max;
@@ -68,7 +69,7 @@ void Vehicle::step(float dt, VehicleWorld &world)
             const V3 rim = down * SAMPLE_COS[i] + fw * SAMPLE_SIN[i];
             const V3 P = M + down * s.ext_max + rim * s.radius;
             const Contact c = world.touch(P.x, P.z);
-            const float e = s.ext_max - (c.h - P.y) / by.y;
+            const float e = s.ext_max - (c.h - wh.sink - P.y) / by.y;  // (sitting lower where it has dug in)
             if (e < best) {
                 best = e, bs = SAMPLE_SIN[i], bc = SAMPLE_COS[i], hit = c;
             }
@@ -85,6 +86,11 @@ void Vehicle::step(float dt, VehicleWorld &world)
         wh.cp = M + down * wh.ext + rim * s.radius;
         wh.n = rim * -1;
         wh.rock = hit.rock, wh.ice = hit.ice, wh.surface = hit.surface;
+        {  // soft ground: a spinning tyre digs itself in, a rolling one climbs out (aired down, it floats more)
+            const float deep = world.sink(wh.surface) * (ctl.aired ? 0.6f : 1.f);
+            const float want = deep * clampf(0.3f + 0.7f * (wh.slip_prev - 0.8f), 0.3f, 1.f);
+            wh.sink += clampf(want - wh.sink, -0.35f * dt, (want > wh.sink ? 0.22f : 0.f) * dt);
+        }
         float level;
         wh.water = world.water(wh.cp.x, wh.cp.z, &level) && wh.cp.y < level - 0.05f;
     }
@@ -152,7 +158,7 @@ void Vehicle::step(float dt, VehicleWorld &world)
         if (ctl.brake > 0) {
             flon -= clampf(vlon * 9000, -ctl.brake * s.brake, ctl.brake * s.brake);
         }
-        flon -= vlon * (60 + world.drag(wh.surface) + (wh.water ? 600 : 0) + (ctl.aired ? 40 : 0));
+        flon -= vlon * (60 + world.drag(wh.surface) + (wh.water ? 600 : 0) + (ctl.aired ? 40 : 0) + 5000 * wh.sink);  // (a rut holds it back)
         const float dem = sqrtf(flat * flat + flon * flon);
         wh.slip = cap[k] > 0 ? dem / cap[k] : 0;
         if (dem > cap[k] && dem > 0) {

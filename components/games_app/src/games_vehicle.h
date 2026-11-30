@@ -35,6 +35,11 @@ public:
     // aired: the tyres are aired down.
     virtual float grip(uint8_t surface, bool aired) const = 0;
     virtual float drag(uint8_t surface) const = 0;
+    // How deep a spinning tyre can dig into a surface, m (mud, soft sand, deep snow; 0: firm).
+    virtual float sink(uint8_t) const
+    {
+        return 0;
+    }
     // The water's level at a point, if there is water.
     virtual bool water(float, float, float *) const
     {
@@ -65,6 +70,7 @@ struct VehicleWheel {
     bool contact = false, rock = false, water = false, ice = false;
     V3 cp{0, 0, 0}, n{0, 1, 0};
     float load = 0, slip = 0;
+    float sink = 0, slip_prev = 0;  // how deep it has dug in, m (soft ground: deeper while it spins, out as it rolls); last step's slip
     uint8_t surface = 0;
 };
 

@@ -163,7 +163,7 @@ struct Shared {
     float pad_x = 0, pad_y = 0;
     float drag_x = 0, drag_y = 0;  // the finger's drag from where it went down, px
     int taps = 0;
-    int tap_x = -1, tap_y = -1;    // where the last tap was, screen px
+    int tap_x = -1, tap_y = -1;    // where the last quick tap was, screen px (-1: none since the game read it)
     bool look = false;             // two thumbs: a drag along the top looks around
     float look_x = 0, look_y = 0;
     int button = -1, choice = -1;  // a game's button, a row of its menu, tapped (-2: the menu closed)
@@ -471,6 +471,7 @@ bool frame_once()
         reset_seq = T.s.reset_seq, level_seq = T.s.level_seq;
         down = T.s.down, pad_x = T.s.pad_x, pad_y = T.s.pad_y, taps = T.s.taps;
         drag_x = T.s.drag_x, drag_y = T.s.drag_y, tap_x = T.s.tap_x, tap_y = T.s.tap_y;
+        T.s.tap_x = T.s.tap_y = -1;
         look = T.s.look, look_x = T.s.look_x, look_y = T.s.look_y;
         T.s.taps = 0;
         button = T.s.button, choice = T.s.choice;
@@ -531,7 +532,7 @@ bool frame_once()
     } else if (live && look) {  // two thumbs: the drag along the top
         in.look = true, in.look_x = look_x, in.look_y = look_y;
     }
-    if (in.action && taps > 0 && tap_x >= 0) {  // where it was tapped, in the frame's pixels
+    if (live && tap_x >= 0) {  // where it was tapped, in the frame's pixels
         in.tap_x = tap_x * games::W / PANEL, in.tap_y = tap_y * games::H / PANEL;
     }
     in.button = live ? button : -1;
@@ -1100,9 +1101,12 @@ void frame_touch_cb(lv_event_t *e)
             T.s.pad_x = T.s.pad_y = 0;
         }
         const int moved = abs(int(p.x - G.press.x)) + abs(int(p.y - G.press.y));
-        // a quick tap is the action (with two thumbs, only along the top: a thumb's dab on a pedal isn't)
-        if (code == LV_EVENT_RELEASED && now_us() - G.press_at < 260000 && moved < 18 && (!thumbs || G.press.y < TOP_BAND)) {
-            ++T.s.taps;
+        // a quick tap is the action (with two thumbs, only along the top: a thumb's dab on a pedal isn't);
+        // where any quick tap was goes to the game too (a tap on its minimap, say)
+        if (code == LV_EVENT_RELEASED && now_us() - G.press_at < 260000 && moved < 18) {
+            if (!thumbs || G.press.y < TOP_BAND) {
+                ++T.s.taps;
+            }
             T.s.tap_x = G.press.x, T.s.tap_y = G.press.y;
         }
     }

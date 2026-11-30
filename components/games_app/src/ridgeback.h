@@ -102,11 +102,13 @@ public:
     Contact touch(float x, float z) const override;
     float grip(uint8_t surface, bool aired) const override;
     float drag(uint8_t surface) const override;
+    float sink(uint8_t surface) const override;
     bool water(float x, float z, float *level) const override;
     void land(const FxBit &b, bool wet) override;
     SurfaceLook surface_look(uint8_t surface) const override;
     float grip_k = 1;  // the tyres' own grip (the garage), times the rain's
     float river_z(int region, float x) const;  // the river's line
+    float river_level(int region, float x) const;  // its water (or ice), kept below the land on its banks
     float water_level(int region) const
     {
         return water_[region];
@@ -190,6 +192,8 @@ private:
     void add_trail(V3 a, V3 b, uint32_t seed);
     Challenge challenges_[MAX_CHALLENGES];
     Challenge scratch_;  // a trail being tried (World::make_challenges)
+    static constexpr int RIVER_N = int(2 * HALF_W / 2) + 2;
+    float river_lv_[NREGIONS][RIVER_N];  // each region's river level every 2 m across
     V3 crates_[CRATES] = {};
     int n_challenges_ = 0;
     void make_challenges(Rng &r);

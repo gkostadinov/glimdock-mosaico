@@ -326,6 +326,20 @@ void World::build(uint32_t seed)
     for (int s = 0; s < n_sites_; ++s) {
         sites_[s].p.y = height_fn(sites_[s].p.x, sites_[s].p.z);
     }
+    // The rivers' levels: 2.25 m below the hills at the bed, but always a
+    // little below the ground on either bank (to 26 m out, where the water
+    // ends), so it stays in its channel instead of flooding low ground beside
+    // it or hanging over a dip (a stretch whose banks fall away runs low).
+    for (int reg = 0; reg < NREGIONS; ++reg) {
+        for (int k = 0; k < RIVER_N; ++k) {
+            const float x = float(k) * 2 - HALF_W, zr = river_z(reg, x);
+            float lv = hills(x, zr, false) - 2.25f;
+            for (float off : {-26.f, -21.f, -16.f, -11.f, 11.f, 16.f, 21.f, 26.f}) {
+                lv = std::min(lv, height_fn(x, zr + off) - 0.25f);
+            }
+            river_lv_[reg][k] = lv;
+        }
+    }
     make_challenges(r);
     for (int i = 0; i < CRATES; ++i) {  // crates: off the trails, by rocks or in the woods, away from camps and places
         const int reg = i / 2;
@@ -598,6 +612,13 @@ Ground World::terrain(float x, float z)
     return hf.ground(x, z);
 }
 
+float World::river_level(int reg, float x) const
+{
+    const float u = clampf((x + HALF_W) / 2, 0, float(RIVER_N - 2));
+    const int k = int(u);
+    return mixf(river_lv_[reg][k], river_lv_[reg][k + 1], u - float(k));
+}
+
 bool World::water(float x, float z, float *level) const
 {
     const int reg = region_at(z);
@@ -608,7 +629,7 @@ bool World::water(float x, float z, float *level) const
     if (fabsf(z - zr) > 26) {
         return false;
     }
-    *level = hills(x, zr, false) - 2.25f;
+    *level = river_level(reg, x);
     return true;
 }
 
@@ -616,7 +637,7 @@ Mat World::material(float x, float z, float ny, float h) const
 {
     const int reg = region_at(z);
     const float zr = river_z(reg, x);
-    if (fabsf(z - zr) < 24 && h < hills(x, zr, false) - 1.8f) {
+    if (fabsf(z - zr) < 24 && h < river_level(reg, x) + 0.45f) {
         return BANK;
     }
     const float d = trail_distance(x, z);
@@ -753,7 +774,7 @@ const CellInfo &World::cell(int i, int j)
         const float lo = std::min(std::min(p00.y, p10.y), std::min(p01.y, p11.y));
         c->wet = c->water > -1e8f && lo < c->water;
         if (reg == SNOW && fabsf(z0 - river_z(reg, x0)) < 26) {  // the frozen river
-            const float ice = hills(x0, river_z(reg, x0), false) - 2.35f;
+            const float ice = river_level(reg, x0) - 0.1f;
             if (lo < ice) {
                 c->wet = true;
                 c->water = ice;
@@ -904,6 +925,12 @@ SurfaceLook World::surface_look(uint8_t surface) const
         }
     }
     return s;
+}
+
+float World::sink(uint8_t surface) const
+{
+    static const float S[NREGIONS] = {0.26f, 0.24f, 0.16f, 0.2f};  // mud, mud, soft sand, deep snow
+    return surface % NMATS == SOFT ? S[surface / NMATS % NREGIONS] : 0;
 }
 
 float World::drag(uint8_t surface) const

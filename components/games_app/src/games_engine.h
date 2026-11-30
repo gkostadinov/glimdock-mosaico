@@ -48,7 +48,7 @@ struct Input {
     bool module = false, module_left = false, module_right = false;
     bool look = false;
     float look_x = 0, look_y = 0;
-    int tap_x = -1, tap_y = -1;  // with a tap's action: where it was, in the frame's pixels (-1: not a tap)
+    int tap_x = -1, tap_y = -1;  // a quick tap anywhere (even one that isn't the action, with two thumbs): where it was, in the frame's pixels (-1: none)
 };
 
 // What a game asks of the controls (Game::wants()).
