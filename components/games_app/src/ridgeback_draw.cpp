@@ -1380,19 +1380,31 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             // the skyline's nearer layer, each by its shape (a peak's bell, a mesa's block and butte, a ridge's long back)
             SkyLandform *lf = sky_lf_;  // (the object's, not the stack's)
             int nlf = 0;
-            for (int f = 0; f < w.landform_count() && nlf < MAX_SKY_LANDFORMS; ++f) {
+            auto elev = [&](float h, float d) {
+                const float t = h + 3 - sky_at_.y;
+                return t / sqrtf(d * d + t * t);
+            };
+            for (int f = 0; f < w.landform_count() && nlf < MAX_SKY_LANDFORMS - 1; ++f) {
                 const World::Landform &L = w.landform(f);
                 const float dx = L.x - sky_at_.x, dz = L.z - sky_at_.z, d = sqrtf(dx * dx + dz * dz);
                 if (d < 330) {
                     continue;  // (drawn as land)
                 }
-                const float reach = (L.kind == 2 ? 0.75f * L.r : L.kind == 1 ? 0.9f * std::max(L.r, L.len) : 0.8f * std::max(L.r, L.len));
-                const float t = L.top + (L.landmark && L.kind == 1 ? 0.5f * L.h : 0.f) + 3 - sky_at_.y, b = L.top - L.h + 3 - sky_at_.y;
-                lf[nlf++] = {atan2f(dx, dz), atanf(reach / d), t / sqrtf(d * d + t * t), b / sqrtf(d * d + b * b), L.kind};
+                // how wide it stands across the view: a long one end-on is narrow (its axis ca, sa against the way to it)
+                const float along = fabsf(dx * L.ca + dz * L.sa) / d, across = sqrtf(std::max(0.f, 1 - along * along));
+                const float ext = L.kind == 2 ? 0.75f * L.r : sqrtf(L.len * across * L.len * across + L.r * along * L.r * along) * (L.kind == 1 ? 0.9f : 0.8f);
+                // (a painter's distance: the further off, the taller it stands over the haze, from its true height at the
+                // land's edge to 2.5 times it at 900 m: the land's landmarks known from anywhere, no jump where it is drawn)
+                const float tall = 1 + 1.5f * smoothstep(330, 900, d);
+                lf[nlf++] = {atan2f(dx, dz), atanf(ext / d), elev(L.top - L.h + L.h * tall, d), elev(L.top - L.h, d), L.kind};
+                if (L.landmark && L.kind == 1) {  // (and its butte, where it stands: at the top's far end)
+                    const float bx = L.x - L.ca * 0.55f * L.len - sky_at_.x, bz = L.z - L.sa * 0.55f * L.len - sky_at_.z, bd = sqrtf(bx * bx + bz * bz);
+                    lf[nlf++] = {atan2f(bx, bz), atanf(14 / bd), elev(L.top - L.h + 1.5f * L.h * tall, bd), elev(L.top - L.h + L.h * tall, bd), 3};
+                }
             }
             for (int i = sky_next_; i < end; ++i) {
                 const float az = float(i) * TAU / float(RIDGE_N) - PI, dx = sinf(az), dz = cosf(az);
-                float best[2] = {-1, -1};
+                float best[3] = {-1, -1, -1};
                 for (int layer = 0; layer < 2; ++layer) {
                     const float *D = layer ? NEAR_D : FAR_D;
                     const int nd = layer ? 8 : 5;
@@ -1410,11 +1422,12 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
                     da -= TAU * floorf((da + PI) / TAU);
                     const float q = fabsf(da) / lf[f].half;
                     if (q < 1) {
-                        const float shape = lf[f].kind == 1 ? smoothstep(1.f, 0.75f, q) : lf[f].kind == 2 ? (1 - q * q) * (1 - q * q) : expf(-2.4f * q * q);
-                        best[1] = std::max(best[1], lf[f].base + (lf[f].top - lf[f].base) * shape);  // (in the nearer, darker layer: a shape against the far hills' haze)
+                        const uint8_t k = lf[f].kind;
+                        const float shape = k == 1 ? smoothstep(1.f, 0.75f, q) : k == 3 ? smoothstep(1.f, 0.55f, q) : k == 2 ? (1 - q * q) * (1 - q * q) : expf(-2.4f * q * q);
+                        best[2] = std::max(best[2], lf[f].base + (lf[f].top - lf[f].base) * shape);  // (their own layer: a shape against the far hills)
                     }
                 }
-                sky_work_[0][i] = std::max(best[0], best[1] * 0.98f), sky_work_[1][i] = best[1];
+                sky_work_[0][i] = std::max(best[0], best[1] * 0.98f), sky_work_[1][i] = best[1], sky_work_[2][i] = best[2];
             }
             sky_next_ = end;
             if (sky_next_ > RIDGE_N) {
@@ -1428,6 +1441,9 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
                 for (int i = 0; i <= RIDGE_N; ++i) {
                     ridge_[l][i] = sky_have_ ? std::max(ridge_noise_[l][i], sky_real_[l][i]) : ridge_noise_[l][i] * (l ? 2.f : 1.25f);
                 }
+            }
+            for (int i = 0; i <= RIDGE_N; ++i) {
+                ridge_[2][i] = sky_have_ ? sky_real_[2][i] : -1.f;
             }
         }
     }

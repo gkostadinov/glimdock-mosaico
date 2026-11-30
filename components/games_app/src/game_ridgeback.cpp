@@ -82,13 +82,14 @@ struct TruckInfo {
     float grip;   // its tyres' grip, times the garage's (the Burro's soft, light-loaded ones bite)
     float low;    // its low range's pull, times the garage's (the Ox's crawler gears)
     float com;    // its weight's height, added (m: the Burro's low, the Jackal's high on its tall tyres)
+    float tough;  // what knocks cost it, times the armour's (the Bison's heavy frame shrugs off more)
 };
 const TruckInfo TRUCKS[NTRUCKS] = {
-    {"Ridgeback", "The pickup: a bit of everything", 0, 0, 1650, 1, 1, 1, 0.6f, 1, 1, PICKUP, 1, 1, 0.22f, 1, 1, 0},
-    {"Burro", "Short, light and low, soft tyres and limited slips: climbs well for its price, carries little", 2, 8000, 1350, 0.9f, 1.f, 0.95f, 0.7f, 0.75f, 1, BURRO, 1, 0.9f, 0.55f, 1.14f, 1.12f, -0.07f},
-    {"Bison", "A big wagon: strong, steady and low, slow to rear up, three crates under its canopy", 5, 18000, 2050, 1.25f, 1.25f, 0.9f, 0.52f, 1.35f, 3, BISON, 1, 1.15f, 0.15f, 1.02f, 1.05f, -0.06f},
-    {"Jackal", "A light pickup on tall tyres: the quickest, with the clearance to roll over rock", 7, 24000, 1480, 1.08f, 1.02f, 1.08f, 0.66f, 0.9f, 1, PICKUP, 1.12f, 1, 0.2f, 1.04f, 1, 0.03f},
-    {"Ox", "An old workhorse on crawler gears and strong limited slips: it creeps up what stops others, its winch half again as strong", 9, 32000, 2300, 1.4f, 1.5f, 0.78f, 0.5f, 1.5f, 3, BISON, 1.08f, 1.5f, 0.65f, 1.06f, 1.3f, -0.02f},
+    {"Ridgeback", "The pickup: a bit of everything", 0, 0, 1650, 1, 1, 1, 0.6f, 1, 1, PICKUP, 1, 1, 0.22f, 1, 1, 0, 1},
+    {"Burro", "Short, light and low, soft tyres and limited slips: climbs well for its price, carries little", 2, 8000, 1350, 0.9f, 1.f, 0.95f, 0.7f, 0.75f, 1, BURRO, 1, 0.9f, 0.55f, 1.14f, 1.12f, -0.07f, 1},
+    {"Bison", "A big wagon: strong, steady and tough, knocks cost it less, three crates under its canopy", 5, 18000, 2050, 1.25f, 1.25f, 0.9f, 0.52f, 1.35f, 3, BISON, 1, 1.15f, 0.15f, 1.02f, 1.05f, -0.06f, 0.7f},
+    {"Jackal", "A light pickup on tall tyres: the quickest, with the clearance to roll over rock", 7, 24000, 1480, 1.08f, 1.02f, 1.08f, 0.66f, 0.9f, 1, PICKUP, 1.12f, 1, 0.2f, 1.04f, 1, 0.03f, 1},
+    {"Ox", "An old workhorse on crawler gears and strong limited slips: it creeps up what stops others, its winch half again as strong", 9, 32000, 2300, 1.4f, 1.5f, 0.78f, 0.5f, 1.5f, 3, BISON, 1.08f, 1.5f, 0.65f, 1.06f, 1.3f, -0.02f, 0.9f},
 };
 
 const char *const SPECIES_SHORT[NSPECIES] = {"Red deer", "Fox", "Wild boar", "Jackrabbit", "Coyote", "Mountain goat", "Snow hare"};
@@ -891,9 +892,11 @@ private:
     float strike_wait_[4] = {};  // until each wheel can strike again
     int drive_dir_ = 1;          // which way the pedal last drove it (1 forward, -1 back)
     int rattle_tip_ = 0;         // how often the rocks' warning was given (a few times, then the jolt alone)
-    float rattle_wait_ = 0;
+    float rattle_wait_ = 0, rattle_t_[4] = {};  // until the warning, and each wheel's rattle, may come again
+    bool locker_hint_ = false;   // the garage's lockers pointed out, once there are Marks for them
     int hit_tip_ = 0;                     // "hit hard" said (twice a session at most)
     float power_base_ = 0;                // the engine's power as fitted (damage takes some of it)
+    static constexpr int LOCKER_PRICE = 300;  // (the garage's first lockers: PARTS)
     static constexpr float STRIKE = 4.4f, STRIKE_K = 0.7f; // a wheel's travel closing faster than this (m/s): a strike
     float air_t_ = 0;  // how long all four wheels have been off the ground
     Weather weather_, weather_goal_;
@@ -1146,7 +1149,7 @@ private:
     float armour() const
     {
         static const float A[4] = {1, 0.75f, 0.55f, 0.4f};
-        return A[tiers_[P_ARMOUR]];
+        return A[tiers_[P_ARMOUR]] * TRUCKS[vehicle_].tough;
     }
     int crates_max() const
     {
@@ -1380,6 +1383,9 @@ private:
         s.stars = smoothstep(0.55f, 0.95f, night) * (1 - overcast);
         s.moon = smoothstep(0.35f, 0.8f, night) * (1 - 0.7f * overcast);
         s.moon_dir = l.sun;  // (the moonlight comes from it)
+        // the far landmarks on the skyline: between the near and far hills' tones, darker, the land's own hue in it
+        s.landmarks = true;
+        s.landmark = mixc(mixc(s.far_hills, s.near_hills, 0.6f) * 0.9f, c3(mixp(a.ground[0], b.ground[0])) * (1 - 0.8f * night), 0.15f);
         // the truck's lamps after dusk: a cone ahead (further with the light bar), lighting what is in it
         const float lamps = smoothstep(0.25f, 0.55f, night);
         if (lamps > 0 && !demo_) {
@@ -1754,6 +1760,13 @@ private:
     {
         knock_wait_ = std::max(0.f, knock_wait_ - dt);
         rattle_wait_ = std::max(0.f, rattle_wait_ - dt);
+        if (!locker_hint_ && !demo_ && tiers_[P_LOCKERS] == 0 && marks_ >= LOCKER_PRICE && fabsf(truck_.speed()) < 3) {
+            const int camp = nearest_base(truck_.p);  // (at a camp, with the Marks: what makes the climbs)
+            if (camp >= 0 && flat_dist(world_.site(camp).p, truck_.p) < 30) {
+                toast("%d Marks: enough for lockers at this camp's garage. Every wheel pulls, and steep climbs go", LOCKER_PRICE);
+                locker_hint_ = true;
+            }
+        }
         moment_t_ = std::max(0.f, moment_t_ - dt);
         gate_wait_ = std::max(0.f, gate_wait_ - dt);
         deep_wait_ = std::max(0.f, deep_wait_ - dt);
@@ -1764,12 +1777,12 @@ private:
             VehicleWheel &wh = truck_.wheel[k];
             // (the fastest its travel closed in any physics step since the last frame: the same at any frame rate)
             const float closing = wh.hit * STRIKE_K;
-            wh.hit = 0, strike_wait_[k] = std::max(0.f, strike_wait_[k] - dt);
+            wh.hit = 0, strike_wait_[k] = std::max(0.f, strike_wait_[k] - dt), rattle_t_[k] = std::max(0.f, rattle_t_[k] - dt);
             const float strike = STRIKE + 0.7f * float(tiers_[P_SUSPENSION]);  // (long travel soaks up more of a hit)
-            if (wh.contact && closing > strike * 0.75f && closing <= strike && strike_wait_[k] <= 0 && !demo_ && length(truck_.v) > 2.f) {
-                // (a hard jolt that did no harm yet: the warning, before one does)
-                events_ |= EV_HIT;
-                strike_wait_[k] = 0.3f;
+            if (wh.contact && closing > strike * 0.75f && closing <= strike && rattle_t_[k] <= 0 && !demo_ && length(truck_.v) > 2.f) {
+                // (a hard jolt that did no harm yet: a thud, and the warning, before one does harm)
+                events_ |= EV_THUD;
+                rattle_t_[k] = 0.3f;
                 if (rattle_tip_ < 3 && rattle_wait_ <= 0) {
                     toast("Easy: the rocks are rattling the truck. Slower, or it breaks");
                     ++rattle_tip_, rattle_wait_ = 60;
@@ -1779,9 +1792,7 @@ private:
                 const float dmg = std::min(0.06f, (closing - strike) * 0.012f * (wh.rock ? 1.6f : 1.f) * armour());
                 condition_ = std::max(0.f, condition_ - dmg);
                 strike_wait_[k] = 0.3f;
-                if (dmg > 0.012f) {
-                    events_ |= EV_HIT;  // (a knock you hear and feel)
-                }
+                events_ |= EV_HIT;  // (every knock that costs: heard and felt)
                 if (dmg > 0.03f && wear_.n_spots < VehicleFx::MAX_SPOTS) {  // a scrape low on that side
                     wear_.spots[wear_.n_spots++] = {uint8_t(k & 1), fx_.rng.range(-1.6f, 1.4f), fx_.rng.range(0.2f, 0.35f), 0.05f + dmg * 0.6f, fx_.rng.range(0, TAU), 0x4A4642};
                 }

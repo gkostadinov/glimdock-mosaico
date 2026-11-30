@@ -43,7 +43,7 @@ void Sky::draw_night(uint16_t *fb, const Camera &cam, const SkyStyle &st, float 
                 continue;
             }
             const int x = int(p.x), y = int(p.y);
-            if (x < 0 || y < 0 || x >= W || y >= H || float(s.y) * (1 / 127.f) < std::max(pf_[x >> 1], pn_[x >> 1]) + 0.004f) {
+            if (x < 0 || y < 0 || x >= W || y >= H || float(s.y) * (1 / 127.f) < std::max(std::max(pf_[x >> 1], pn_[x >> 1]), pl_[x >> 1]) + 0.004f) {
                 continue;  // (off the frame, or behind the ridges)
             }
             // (a twinkle: a triangle wave, 0.75..1)
@@ -57,7 +57,7 @@ void Sky::draw_night(uint16_t *fb, const Camera &cam, const SkyStyle &st, float 
     if (st.moon > 0.02f && st.moon_dir.y > -0.02f) {
         P2 c;
         if (cam.screen(cam.pos + st.moon_dir * 1000, &c) &&
-                !(c.x >= 0 && c.x < W && st.moon_dir.y < std::max(pf_[int(c.x) >> 1], pn_[int(c.x) >> 1]))) {  // (not behind the ridges)
+                !(c.x >= 0 && c.x < W && st.moon_dir.y < std::max(std::max(pf_[int(c.x) >> 1], pn_[int(c.x) >> 1]), pl_[int(c.x) >> 1]))) {  // (not behind the ridges)
             const float r = 0.032f * cam.focal;
             cam.glow_at(fb, cam.pos + st.moon_dir * 1000, 1000 * 0.11f, to565(C3{120, 130, 165} * st.moon), 0.2f, 26);
             for (int y = int(c.y - r) - 1; y <= int(c.y + r) + 1; ++y) {
@@ -99,6 +99,7 @@ void Sky::draw(uint16_t *fb, const Camera &cam, const Light &light, const SkySty
         const float az = atan2f(d.x, d.z);
         pf_[bx] = profile_ ? profile_(ctx_, az, 0) : 0.05f;
         pn_[bx] = profile_ ? profile_(ctx_, az, 1) : 0.02f;
+        pl_[bx] = st.landmarks && profile_ ? profile_(ctx_, az, 2) : -1.f;
         if (st.dusk_k > 0.01f) {  // (toward the sun: warm; away: the sky's own blue)
             const float sl = sqrtf(light.sun.x * light.sun.x + light.sun.z * light.sun.z) + 1e-4f;
             const float dl = sqrtf(d.x * d.x + d.z * d.z) + 1e-4f, c = (d.x * light.sun.x + d.z * light.sun.z) / (sl * dl);
@@ -115,6 +116,7 @@ void Sky::draw(uint16_t *fb, const Camera &cam, const Light &light, const SkySty
     constexpr float E0 = -0.25f, E1 = 0.75f, NEAR_D = 0.08f, FAR_D = 0.1f;
     uint16_t *sky = lut_, *nearc = lut_ + SKY_N, *farc = lut_ + SKY_N + RIDGE_N, *sky_up = lut_ + SKY_N + 2 * RIDGE_N;
     uint16_t *sky_warm = lut_ + 2 * SKY_N + 2 * RIDGE_N;  // (the glow's levels, SKY_N apart)
+    uint16_t *landc = sky_warm + WARM_LV * SKY_N;           // (the far landmarks, by depth under their line)
     bool warm = false;
     for (int bx = 0; bx < BW && !warm; ++bx) {
         warm = warm_[bx] > 0.02f;
@@ -149,6 +151,9 @@ void Sky::draw(uint16_t *fb, const Camera &cam, const Light &light, const SkySty
             c = mixc(c, snow, st.snow_caps * smoothstep(0.05f, 0.02f, df));
         }
         farc[i] = to565(c);
+        if (st.landmarks) {  // (darker than the far hills, hazed less: a shape against them; a lit rim along the top)
+            landc[i] = to565(mixc(st.landmark, st.haze, 0.18f + 0.3f * smoothstep(0, 0.07f, dn)) * (i == 0 ? 1.12f : 1.f));
+        }
     }
     const float sky_k = float(SKY_N - 1) / (E1 - E0), near_k = float(RIDGE_N - 1) / NEAR_D, far_k = float(RIDGE_N - 1) / FAR_D;
     constexpr int SPAN = 4;  // the elevation is worked out every 4 blocks and drawn straight between
@@ -173,10 +178,12 @@ void Sky::draw(uint16_t *fb, const Camera &cam, const Light &light, const SkySty
                 continue;
             }
             const float a = (float(bx * 2) + 1 - cam.cx) * inv_f;
-            const float pn = pn_[bx], pf = pf_[bx];
+            const float pn = pn_[bx], pf = pf_[bx], pl = pl_[bx];
             uint16_t px;
             if (e < pn) {
                 px = nearc[std::min(RIDGE_N - 1, int((pn - e) * near_k))];
+            } else if (e < pl) {
+                px = landc[std::min(RIDGE_N - 1, int((pl - e) * near_k))];
             } else if (e < pf) {
                 px = farc[std::min(RIDGE_N - 1, int((pf - e) * far_k))];
             } else {

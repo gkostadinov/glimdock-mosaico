@@ -24,12 +24,16 @@ struct SkyStyle {
     // The night sky: stars (0..1, a band of the faint ones across it) and the moon (0..1) the way moon_dir points.
     float stars = 0, moon = 0;
     V3 moon_dir{0, 1, 0};
+    // Far landmarks on the skyline (the profile's layer 2), in front of the far hills, behind the near: in their own tone.
+    bool landmarks = false;
+    C3 landmark{110, 118, 130};
 };
 
 class Sky {
 public:
     // The ridge line's elevation (about 0..0.3) at an azimuth (radians), for
-    // layer 0 (far) and 1 (near).
+    // layer 0 (far) and 1 (near); with SkyStyle::landmarks, layer 2 too (far
+    // landmarks: below 0 where there are none).
     using Profile = float (*)(void *ctx, float azimuth, int layer);
     void set_profile(Profile p, void *ctx)
     {
@@ -54,10 +58,10 @@ private:
         float az, el, size;
     } clouds_[16];
     int n_clouds_ = 0;
-    float pf_[W / 2 + 1], pn_[W / 2 + 1];
+    float pf_[W / 2 + 1], pn_[W / 2 + 1], pl_[W / 2 + 1];
     float warm_[W / 2 + 1];  // per block column: how much of the low sun's glow (0..1)
     static constexpr int WARM_LV = 6;  // the low sun's glow in sixths (dithered between neighbours: no bands, no dots)
-    uint16_t lut_[128 + 32 + 32 + 128 + WARM_LV * 128];  // this frame's colours: the sky, the near and far ridges, the sky half a step up (dither), the sky in each level of the sun's glow
+    uint16_t lut_[128 + 32 + 32 + 128 + WARM_LV * 128 + 32];  // this frame's colours: the sky, the near and far ridges, the sky half a step up (dither), the sky in each level of the sun's glow, the far landmarks
     struct Star {
         int8_t x, y, z;  // its direction (x127)
         uint8_t b, col, rate;  // brightness, colour (0 white, 1 warm, 2 blue), twinkle rate
