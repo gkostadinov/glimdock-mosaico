@@ -3276,7 +3276,7 @@ private:
             snprintf(menu_.close, sizeof(menu_.close), "Back");
             break;
         case M_TRUCKS: {
-            snprintf(menu_.title, sizeof(menu_.title), "Trucks");
+            snprintf(menu_.title, sizeof(menu_.title), "Trucks \xC2\xB7 %d Marks", marks_);
             if (truck_peek_ >= 0 && truck_peek_ < NTRUCKS && truck_peek_ != vehicle_) {  // (a row tapped once: that truck, before it is bought or driven)
                 snprintf(menu_.body, sizeof(menu_.body), "The %s: %s.", TRUCKS[truck_peek_].name, TRUCKS[truck_peek_].what);
             } else {
@@ -3290,7 +3290,8 @@ private:
                     snprintf(note, sizeof(note), "ready");
                 } else {
                     char what[32];
-                    snprintf(what, sizeof(what), "%d trails or %d.%dk", TRUCKS[t].trails, TRUCKS[t].price / 1000, TRUCKS[t].price % 1000 / 100);
+                    snprintf(what, sizeof(what), "%d/%d trails, %d.%dk", std::min(popcount(ch_done_), TRUCKS[t].trails), TRUCKS[t].trails, TRUCKS[t].price / 1000,
+                             TRUCKS[t].price % 1000 / 100);  // (how far to it: trails run of those it takes, or its price)
                     snprintf(note, sizeof(note), "%.19s", what);
                 }
                 if (t == truck_peek_ && t != vehicle_ && ((have && job_.kind != J_DELIVER) || (!have && marks_ >= TRUCKS[t].price))) {
@@ -3469,13 +3470,11 @@ private:
                 open_menu(M_TRUCKS);
                 return;
             }
-            truck_peek_ = -1;
-            if (c >= 0 && c < NTRUCKS && !(vehicles_ >> c & 1) && marks_ < TRUCKS[c].price) {  // (not yet: what opens it)
-                toast("The %s: %d of %d challenge trails run, or %d Marks", TRUCKS[c].name, std::min(popcount(ch_done_), TRUCKS[c].trails), TRUCKS[c].trails,
-                      TRUCKS[c].price);
+            if (c >= 0 && c < NTRUCKS && !(vehicles_ >> c & 1) && marks_ < TRUCKS[c].price) {  // (not yet: the card says what opens it)
                 open_menu(M_TRUCKS);
                 return;
             }
+            truck_peek_ = -1;
             if (c >= 0 && c < NTRUCKS && !(vehicles_ >> c & 1) && marks_ >= TRUCKS[c].price) {  // bought: in the garage, ready
                 marks_ -= TRUCKS[c].price;
                 vehicles_ = uint8_t(vehicles_ | 1 << c);

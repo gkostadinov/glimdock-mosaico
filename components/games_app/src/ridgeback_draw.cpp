@@ -1398,15 +1398,31 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
                 // come, no jump where it is drawn as land)
                 const float big = sqrtf(d / 330), az = atan2f(dx, dz);
                 const bool snow = L.region == SNOW && L.kind == 2;
-                // (a region's landmark stands clear of the far outline behind it, whatever the distance: known from anywhere)
-                float u = (az + PI) * (float(RIDGE_N) / TAU);
-                const int ci = std::clamp(int(u - floorf(u / float(RIDGE_N)) * float(RIDGE_N)), 0, RIDGE_N);
-                const float clear = L.landmark ? std::max(ridge_noise_[0][ci], sky_have_ ? sky_real_[0][ci] : 0.f) + 0.012f : -1.f;
-                lf[nlf++] = {az, atanf(ext * big / d), std::max(elev(L.top - L.h + L.h * big, d), clear), elev(L.top - L.h, d), L.kind, snow};
-                if (L.landmark && L.kind == 1) {  // (and its butte, where it stands: at the top's far end)
+                // (a region's landmark stands clear of the far outline behind it, known from anywhere: that outline worked
+                // out here and now along its bearing, not the last pass's (which may be from another place); the lift fading
+                // in from 330 to 520 m, so there is no jump where it is drawn as land)
+                float clear = -1;
+                if (L.landmark) {
+                    float u = (az + PI) * (float(RIDGE_N) / TAU);
+                    const int ci = std::clamp(int(u - floorf(u / float(RIDGE_N)) * float(RIDGE_N)), 0, RIDGE_N);
+                    float far = ridge_noise_[0][ci];
+                    const float ux = dx / d, uz = dz / d;
+                    for (const float fd : FAR_D) {
+                        const float x = sky_at_.x + ux * fd, z = sky_at_.z + uz * fd;
+                        if (fabsf(x) > HALF_W - 52 || z < 20 || z > WORLD_Z - 20) {
+                            break;
+                        }
+                        const float dh = w.coarse_h(x, z) + 3 - sky_at_.y;
+                        far = std::max(far, dh / sqrtf(fd * fd + dh * dh));
+                    }
+                    clear = far + 0.012f;
+                }
+                const float own = elev(L.top - L.h + L.h * big, d), foot = elev(L.top - L.h, d);
+                const float top = own + std::max(0.f, clear - own) * smoothstep(330, 520, d);
+                lf[nlf++] = {az, atanf(ext * big / d), top, foot, L.kind, snow};
+                if (L.landmark && L.kind == 1) {  // (and its butte, where it stands at the top's far end: half its own height again)
                     const float bx = L.x - L.ca * 0.55f * L.len - sky_at_.x, bz = L.z - L.sa * 0.55f * L.len - sky_at_.z, bd = sqrtf(bx * bx + bz * bz);
-                    const float block = lf[nlf - 1].top;
-                    lf[nlf++] = {atan2f(bx, bz), atanf(14 * big / bd), block + 0.5f * (block - elev(L.top - L.h, d)), block, 3, false};
+                    lf[nlf++] = {atan2f(bx, bz), atanf(14 * big / bd), top + 0.5f * (own - foot), top, 3, false};
                 }
             }
             for (int i = sky_next_; i < end; ++i) {
@@ -1430,7 +1446,8 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
                     const float q = fabsf(da) / lf[f].half;
                     if (q < 1) {
                         const uint8_t k = lf[f].kind;
-                        const float shape = k == 1 ? smoothstep(1.f, 0.75f, q) : k == 3 ? smoothstep(1.f, 0.55f, q) : k == 2 ? (1 - q * q) * (1 - q * q) : expf(-2.4f * q * q);
+                        // (a peak: a mountain's pointed top, not a mound)
+                        const float shape = k == 1 ? smoothstep(1.f, 0.75f, q) : k == 3 ? smoothstep(1.f, 0.55f, q) : k == 2 ? (1 - q) * (1 - 0.35f * q) / (1 + 0.6f * q) : expf(-2.4f * q * q);
                         const float e = lf[f].base + (lf[f].top - lf[f].base) * shape;  // (their own layer: a shape against the far hills)
                         if (e > best[2]) {  // (a snowy peak: white above two thirds of its height, a cap, not its outline)
                             best[2] = e, snowline = lf[f].snow ? lf[f].base + 0.65f * (lf[f].top - lf[f].base) : 9.f;
