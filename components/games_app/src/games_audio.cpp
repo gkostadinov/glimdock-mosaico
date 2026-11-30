@@ -422,7 +422,8 @@ int32_t Mixer::sample()
     }
     // the music: a soft drone under it (the key's root and fifth, swelling slowly), up to four plucks ringing
     // over it (a soft tone with a little second and third harmonic)
-    const int32_t d_target = st_.music == 4 ? 9000 : st_.music ? 4096 : 0;  // (a moment: the drone swells)
+    // (a moment: the drone swells; between phrases it sinks to a breath, so the music rests)
+    const int32_t d_target = st_.music == 4 ? 9000 : st_.music ? (phrase_left_ > 0 ? 4096 : 700) : 0;
     drone_gain_ += drone_gain_ < d_target ? 1 : drone_gain_ > d_target ? -1 : 0;  // about 85 ms in or out
     if (drone_gain_ > 0) {
         static const uint32_t ROOT_HZ[4] = {196, 147, 165, 220};

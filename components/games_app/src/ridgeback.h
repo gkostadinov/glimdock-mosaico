@@ -119,7 +119,7 @@ public:
     }
     // The distance to the nearest trail; its way there (unit) and which
     // side of it the point lies (signed offset) if asked.
-    float trail_distance(float x, float z, V3 *way = nullptr, float *off = nullptr) const;
+    float trail_distance(float x, float z, V3 *way = nullptr, float *off = nullptr, int *seg = nullptr) const;  // seg: the nearest piece's first point
     const CellInfo &cell(int i, int j);
     const Tree *tree(int bi, int bj);  // the tree in a 6 m block, if any (cached)
     bool rock_in(int i, int j, Rock *out) const;
@@ -167,6 +167,7 @@ public:
     const char *summit_name(int i) const;
     float landform_h(float x, float z) const;  // what the landforms add to the ground there
     float knoll_h(float x, float z) const;     // what a lookout's knoll adds there (a rise of its own to look out from)
+    bool ramp_blocked(const Landform &mesa, const Landform &o) const;  // another landform on a mesa's ramp (or its foot)
     // Crates hidden off the trails, four a region (paint, spares, Marks inside).
     static constexpr int CRATES = 4 * NREGIONS;
     V3 crate(int i) const
@@ -261,6 +262,7 @@ private:
     int n_knolls_[NREGIONS] = {};
     V3 trail_[MAX_TRAIL];
     int16_t trail_link_[MAX_TRAIL];
+    uint8_t trail_graded_[MAX_TRAIL] = {};  // 1: a summit's track (laid at its grade: its bed is not smoothed)
     int n_trail_ = 0;
     float gate_x_[NREGIONS] = {};
     float water_[NREGIONS] = {};

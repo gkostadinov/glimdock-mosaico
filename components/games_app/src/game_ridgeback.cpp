@@ -52,7 +52,10 @@ constexpr int EXX = 46, EXZ = 72;  // the explored map: 20 m cells
 constexpr float EXC = 20;
 constexpr int EXPLORED_BYTES = (EXX * EXZ + 7) / 8;
 constexpr uint32_t SAVE_MAGIC = 0x52444742;  // "RDGB"
-constexpr uint16_t SAVE_VERSION = 7;  // 2: trails, crates, tools, vehicles; 3: cabins; 4: jacks, roll, fuel; 5: summits; 6: parts per truck; 7: five trucks
+constexpr uint16_t SAVE_VERSION = 8;  // 2: trails, crates, tools, vehicles; 3: cabins; 4: jacks, roll, fuel; 5: summits; 6: parts per truck; 7: five trucks; 8: world gen
+// How the lands are laid out (World::build's rules): a save from other rules keeps its progress, but not where the
+// truck was left or the pin (the ground there may be a hill now): it starts at its camp.
+constexpr uint16_t WORLD_GEN = 13;
 constexpr int CABIN_LOADS = 3;        // loads of supplies that put a cabin back in use
 constexpr int DEBT_MAX = 600;         // the most the camps will put on the slate
 constexpr int COMPASS_Y = 78;  // the compass's row (a tap on it turns the view back behind the truck)
@@ -257,6 +260,7 @@ public:
             }
         }
         uint8_t species = 0;
+        uint16_t gen = 0;
         if (version >= 6) {
             for (int t = 0; t < (version >= 7 ? NTRUCKS : 3); ++t) {  // (6: three trucks)
                 r.bytes(stash[t], NPARTS);
@@ -268,6 +272,10 @@ public:
                 pin_on_ = r.get<uint8_t>() != 0;
                 pin_.x = r.get<float>(), pin_.z = r.get<float>();
             }
+            gen = version >= 8 ? r.get<uint16_t>() : 0;
+        }
+        if (gen != WORLD_GEN) {  // (laid out by other rules: from its camp, no pin)
+            have_spot = false, pin_on_ = false;
         }
         if (!r.ok) {
             return false;
@@ -414,11 +422,13 @@ public:
         w.put(uint8_t(pin_on_));
         w.put(pin_.x);
         w.put(pin_.z);
+        w.put(WORLD_GEN);
         return w.n <= cap ? w.n : 0;
     }
 
     void step(float dt, const Input &input) override
     {
+        ++steps_;
         dt_avg_ += (std::min(dt, 0.2f) - dt_avg_) * 0.05f;  // the frames' pace (for the vistas)
         dt = std::min(dt, 0.1f);
         toasts(dt);
@@ -598,6 +608,19 @@ public:
             }
         }
         const float bare = smoothstep(0.4f, 0.9f, vista_cam_);  // the view: bars top and bottom, no HUD
+        for (int k = 0; k < n_marks_ && bare > 0.5f; ++k) {  // what the view named: a pennant over each, far off
+            P2 sp;
+            float dist;
+            const V3 at = marks_at_[k] + V3{0, world_.ground(marks_at_[k].x, marks_at_[k].z) - marks_at_[k].y + 6, 0};
+            if (cam_.screen(at, &sp, &dist) && dist > 20 && sp.x > 4 && sp.x < W - 8 && sp.y > 28 && sp.y < H - 30) {
+                const float bob = 1.5f * sinf(time_ * 2 + float(k));
+                const uint16_t pole = rgb(240, 236, 220), flag = rgb(255, 176, 64);
+                line(fb, sp.x, sp.y + 10, sp.x, sp.y - 6 + bob, pole);
+                for (int r = 0; r < 4; ++r) {
+                    line(fb, sp.x + 1, sp.y - 6 + bob + float(r), sp.x + 6 - float(r) * 1.5f, sp.y - 6 + bob + float(r), flag);
+                }
+            }
+        }
         if (bare > 0) {
             const int bar = int(24 * bare + 0.5f);
             for (int y = 0; y < bar; ++y) {
@@ -870,12 +893,17 @@ private:
     float view_yaw_ = 0, view_pan_ = 0;  // the way the land falls away most (as the view began), and its slow pan
     float view_rim_ = 0;                 // how far out toward the edge the camera floats (a mesa's broad top: out to its rim)
     float view_tower_ = 0;               // 1: the view is from a fire lookout's cab
+    float insight_wait_ = 0;             // until the view says what is in sight
+    V3 marks_at_[4];                     // what it named, marked in the frame while the view lasts
+    int n_marks_ = 0;
     float last_x_ = 0, last_y_ = 0;      // the last input (for debug's report)
     bool last_look_ = false;
     bool view_off_ = false;  // a tap ended the view: none again until it moves
     float moment_t_ = 0;     // a moment's music still to play (a cabin reopened)
     float spin_tip_t_ = 0;   // until a stuck tip may come again (one clock for all of them)
     int spin_tips_ = 0;      // the open-axle advice given (three at most a session)
+    int coach_tips_ = 0;     // "try low range, let the air down" given (three at most a session)
+    uint32_t steps_ = 0, toast_frame_ = 0;  // steps taken; the step the last message was shown in
     uint8_t hints_[NSPECIES] = {};  // "an animal ahead" said, by kind (this session)
     float hint_wait_ = 0;           // until the next may be said
     char view_title_[32] = "", view_sub_[48] = "";  // what the view is of (a summit's name, an overlook's)
@@ -1271,19 +1299,21 @@ private:
         const uint32_t day_sun = mixp(a.sun_col, b.sun_col), day_amb = mixp(a.amb_col, b.amb_col);
         l.sun_col = mixc(mixc(c3(day_sun), c3(0xFF9A58), golden * 0.8f), c3(0x8090C0), night);
         l.amb_col = mixc(c3(day_amb), c3(0x5A6A9A), night * 0.85f);
-        l.sun_k = mixf(a.sun_k, b.sun_k, B.k) * (1 - overcast) * (1 - 0.7f * night);
-        l.amb_k = mixf(a.amb_k, b.amb_k, B.k) * (1 + overcast * 0.25f) * (1 - 0.45f * night);
+        const float moon = night * vista_cam_;  // (a view by night: the moon's light, enough to see the land below)
+        l.sun_k = mixf(a.sun_k, b.sun_k, B.k) * (1 - overcast) * (1 - 0.7f * night + 0.45f * moon);
+        l.amb_k = mixf(a.amb_k, b.amb_k, B.k) * (1 + overcast * 0.25f) * (1 - 0.45f * night + 0.35f * moon);
         uint32_t haze = mixp(a.haze, b.haze);
         haze = mixhex(haze, 0xF0A070, golden * 0.45f);
         haze = mixhex(haze, 0xA8B0BA, overcast * 0.6f);
         haze = mixhex(haze, 0xD89A60, weather_.dust * 0.7f);
-        haze = mixhex(haze, 0x1C2440, night);
+        haze = mixhex(haze, 0x1C2440, night * (1 - 0.35f * vista_cam_));
         l.haze = haze;
         const float lights = 0.55f + 0.12f * float(tiers_[P_LIGHTS]);
         // the near land is drawn to 38 m: without the far land the haze closes in before it; with it, the
         // haze thins out to the far land's edge (weather and night still pull it in)
-        const float clear = (1 - 0.3f * weather_.rain - 0.45f * weather_.dust - 0.3f * weather_.snow) * mixf(1, lights, night);
-        l.fog0 = mixf(a.fog0, b.fog0, B.k) * 0.8f * (1 - 0.4f * weather_.rain - 0.5f * weather_.dust - 0.35f * weather_.snow) * mixf(1, lights, night);
+        const float dark = night * (1 - 0.8f * vista_cam_);  // (the headlamps' reach, but not in a moonlit view)
+        const float clear = (1 - 0.3f * weather_.rain - 0.45f * weather_.dust - 0.3f * weather_.snow) * mixf(1, lights, dark);
+        l.fog0 = mixf(a.fog0, b.fog0, B.k) * 0.8f * (1 - 0.4f * weather_.rain - 0.5f * weather_.dust - 0.35f * weather_.snow) * mixf(1, lights, dark);
         l.fog1 = std::min(Scenery::DRAW - 2, mixf(a.fog1, b.fog1, B.k) * 0.82f) * clear;
         if (far_ > Scenery::DRAW + 8) {  // the haze thins out to the far land's edge
             const float vista = smoothstep(Scenery::DRAW + 8, FAR_MAX, far_);
@@ -1580,8 +1610,16 @@ private:
             }
             view_tower_ = on_site >= 0 && world_.site(on_site).kind == TOWER ? 1.f : 0.f;
             if (on_summit >= 0 || on_site >= 0) {
+                insight_wait_ = 2.5f;  // (said once the view has settled)
+            }
+        }
+        if (insight_wait_ > 0 && (insight_wait_ -= dt) <= 0) {
+            if (vista_cam_ > 0.5f) {
                 in_sight_toast(view_yaw_);
             }
+        }
+        if (vista_cam_ < 0.05f && !view) {  // (no view: nothing marked, nothing to say)
+            n_marks_ = 0, insight_wait_ = 0;
         }
         view_pan_ += dt * vista_cam_;
         vista_cam_ += ((view ? 1.f : 0.f) - vista_cam_) * std::min(1.f, dt * (view ? 0.7f : 3.f));
@@ -1650,7 +1688,12 @@ private:
             for (const VehicleWheel &wh : truck_.wheel) {
                 free = std::max(free, wh.contact ? wh.free_spin : 0.f);
             }
-            if (free > 0.5f && !lock_ && tiers_[P_LOCKERS] > 0 && spin_tip_t_ <= 0) {
+            const bool soft_under = truck_.wheel[0].surface == truck_.wheel[1].surface && world_.sink_at(truck_.p.x, truck_.p.z, truck_.wheel[0].surface) > 0.05f;
+            if (spin_tip_t_ <= 0 && coach_tips_ < 3 && (!low_ || (soft_under && !aired_))) {  // (a new driver: the truck's own tricks first)
+                toast(!low_ ? "Stuck: tap Low for low range (slow, strong), and Air to let the tyres down in mud or sand"
+                      : "In the mud: tap Air to let the tyres down, they float and grip");
+                spin_tip_t_ = 60, ++coach_tips_;
+            } else if (free > 0.5f && !lock_ && tiers_[P_LOCKERS] > 0 && spin_tip_t_ <= 0) {
                 toast("A wheel spins on its own: tap Lock to drive both sides");
                 spin_tip_t_ = 60;
             } else if (free > 0.5f && !lock_ && spin_tip_t_ <= 0 && spin_tips_ < 3) {
@@ -2211,7 +2254,7 @@ private:
         }
         const Challenge &c = world_.challenge(ch_);
         const float d = flat_dist(c.flag[ch_next_], truck_.p);
-        if (d < 5.5f) {
+        if (d < (ch_next_ + 1 >= c.n ? 7.5f : 5.5f)) {  // (the last flag, at a place: a wider ring)
             if (++ch_next_ >= c.n) {
                 const bool first = !(ch_done_ >> ch_ & 1);
                 const int pay = first ? int(120 * float(c.level) * REGION_PAY[c.region] * (ch_clean_ ? 1.5f : 1.f)) : 25, rep = first ? 12 * c.level : 1;
@@ -2767,6 +2810,14 @@ private:
 
     void open_menu(MenuKind k)
     {
+        if (!menu_.open && k != M_NONE && toast_frame_ == steps_ && toast_left_ > 0 && toast_[0] && n_queued_ < 4) {
+            // a message from the moment a card comes up: it waits for the card to go (the card is read first)
+            for (int i = n_queued_; i > 0; --i) {
+                snprintf(queued_[i], sizeof(queued_[0]), "%s", queued_[i - 1]);
+            }
+            snprintf(queued_[0], sizeof(queued_[0]), "%s", toast_);
+            ++n_queued_, toast_left_ = 0;
+        }
         menu_kind_ = k;
         const uint32_t seq = menu_.seq + 1;
         menu_ = Menu{};
@@ -3373,8 +3424,10 @@ private:
     {
         static const char *const WAY[8] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
         const char *name[2] = {};
+        V3 name_p[2] = {};
         float name_d[2] = {1e9f, 1e9f};
         int name_way[2] = {}, unfound = 0;
+        V3 unf[4];
         uint8_t ways = 0;  // (the unfound places' directions, a bit each)
         auto in_view = [&](V3 p, int *way) {
             const float d = flat_dist(p, truck_.p), a = atan2f(p.x - truck_.p.x, p.z - truck_.p.z);
@@ -3392,7 +3445,7 @@ private:
                 name[1] = name[0], name_d[1] = name_d[0], name_way[1] = name_way[0];
             }
             if (at < 2) {
-                name[at] = what, name_d[at] = d, name_way[at] = way;
+                name[at] = what, name_d[at] = d, name_way[at] = way, name_p[at] = p;
             }
         };
         for (int i = 0; i < world_.landform_count(); ++i) {
@@ -3406,8 +3459,20 @@ private:
             if (st.kind == CAMP) {
                 named(st.p, site_name(st.name));
             } else if (!(found_ >> s & 1) && in_view(st.p, &way) > 0) {
+                if (unfound < 4) {
+                    unf[unfound] = st.p;
+                }
                 ++unfound, ways = uint8_t(ways | 1 << way);
             }
+        }
+        n_marks_ = 0;  // (marked in the frame: the named first, then places to find)
+        for (int k = 0; k < 2; ++k) {
+            if (name[k]) {
+                marks_at_[n_marks_++] = name_p[k];
+            }
+        }
+        for (int k = 0; k < std::min(unfound, 4) && n_marks_ < 4; ++k) {
+            marks_at_[n_marks_++] = unf[k];
         }
         char text[96] = "In sight: ";
         int items = 0;
@@ -3432,6 +3497,7 @@ private:
 
     void show_toast(const char *text)
     {
+        toast_frame_ = steps_;
         snprintf(toast_, sizeof(toast_), "%s", text);
         ++toast_seq_;
         toast_left_ = 2.f + 0.035f * float(strlen(text));  // (as long as it takes to read: 2.5 s to 5 s)
@@ -3446,7 +3512,7 @@ private:
                 open_menu(menu_kind_);
             }
         }
-        if ((toast_left_ -= dt * (1 + 0.25f * float(n_queued_))) <= 0 && n_queued_ > 0) {  // a queue moves a little faster: none waits long
+        if ((toast_left_ -= dt * (1 + 0.25f * float(n_queued_))) <= 0 && n_queued_ > 0 && !menu_.open) {  // (a card up: the queue waits)  // a queue moves a little faster: none waits long
             show_toast(queued_[0]);
             for (int i = 1; i < n_queued_; ++i) {
                 snprintf(queued_[i - 1], sizeof(queued_[0]), "%s", queued_[i]);

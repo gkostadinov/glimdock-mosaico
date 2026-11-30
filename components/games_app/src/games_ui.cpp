@@ -1332,7 +1332,11 @@ void tick(lv_timer_t *)
         set_hidden(G.h_track2, bare || !two);
         set_hidden(G.h_title, !bare);
         set_hidden(G.h_sub, !bare);
+        lv_obj_set_y(G.h_toast, bare ? 424 : 104);  // (a bare view: messages in its bottom bar, off the horizon)
         G.shown_bare = bare;
+    }
+    if (bare) {
+        set_hidden(G.h_sub, G.toast_until != 0);  // (the line gives way to a message)
     }
     if (bare && strcmp(hud.title, G.shown_title)) {
         set_text(G.h_title, hud.title);
