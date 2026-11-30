@@ -272,7 +272,9 @@ public:
         spawn_at_camp(camp_);
         jacks_ = std::min<int>(jacks, 2);
         float level;
-        if (rolled && have_spot) {  // left on its roof: the tow it would have needed, then the camp
+        float spot_level = 0;
+        const bool drowned = have_spot && world_.water(spot_x, spot_z, &spot_level) && spot_level - world_.ground(spot_x, spot_z) > wade();
+        if ((rolled || drowned) && have_spot) {  // left on its roof or in deep water: the tow it would have needed, then the camp
             const int c = nearest_base({spot_x, 0, spot_z});
             const int cost = c >= 0 ? int(80 + 0.2f * flat_dist(world_.site(c).p, V3{spot_x, 0, spot_z})) : 80;
             spend(cost);
@@ -281,7 +283,7 @@ public:
                 spawn_at_camp(camp_);
             }
             fuel_ = std::max(fuel_, 5.f), condition_ = std::max(condition_, 0.1f);
-            toast("Left on its roof: towed to %s, -%d Marks", site_name(world_.site(camp_).name), cost);
+            toast("%s: towed to %s, -%d Marks", rolled ? "Left on its roof" : "Left in deep water", site_name(world_.site(camp_).name), cost);
         } else if (have_spot && region_at(spot_z) < world_.open_regions && fabsf(spot_x) < HALF_W - 40 && !world_.water(spot_x, spot_z, &level)) {
             // where it was left, on its wheels
             truck_.place({spot_x, world_.ground(spot_x, spot_z) + 1.2f, spot_z}, spot_yaw);
@@ -371,7 +373,7 @@ public:
                 button(input.button);
             }
             const bool tapped = input.tap_x >= 0;
-            tilt_ = input.absolute;
+            tilt_ = input.absolute, pad_ = input.pad;
             const float mx = float(input.tap_x - MINI_CX), my = float(input.tap_y - MINI_CY);
             if (map_open_ && tapped && map_tap(input.tap_x, input.tap_y)) {
                 // a place on the map: its name said, the map stays
@@ -727,6 +729,11 @@ private:
     int jacks_ = 2;         // rights after a roll left on this trip (the camps refill them)
     bool pedals_used_ = false;  // the module's pedals drive: the tilt no longer does
     bool tilt_ = true;          // steering by tilt (a tap anywhere acts), else two thumbs (only the top band acts)
+    bool pad_ = false;          // a game controller (its R1 acts)
+    const char *act(bool cap) const  // what to do to act, for the prompts
+    {
+        return pad_ ? (cap ? "Press R1" : "press R1") : tilt_ ? (cap ? "Tap" : "tap") : (cap ? "Tap up top" : "tap up top");
+    }
     // the vistas: the far land's reach (m), grown while the frames have time to spare (with a clock), and
     // the frame time it follows (a running average, ms)
     static constexpr float FAR_MAX = 112, FAR_SLOW_MS = 26;
@@ -839,7 +846,7 @@ private:
     void apply_parts()
     {
         VehicleSpec &s = truck_.spec;
-        static const float POWER[4] = {26000, 30000, 35000, 41000}, DRIVE[4] = {2300, 2500, 2750, 3000}, TOP[4] = {14, 16, 18, 20};
+        static const float POWER[4] = {26000, 30000, 35000, 41000}, DRIVE[4] = {2300, 2500, 2750, 3000}, TOP[4] = {12, 13.5f, 15, 16.5f};
         static const float RADIUS[4] = {0.5f, 0.52f, 0.55f, 0.58f}, GRIP[4] = {1, 1.06f, 1.12f, 1.18f};
         static const float EXT[4] = {0.5f, 0.6f, 0.7f, 0.8f}, SPRING[4] = {19000, 17000, 15500, 14500}, ARB[4] = {8000, 7000, 5500, 4500};
         static const float LOW[4] = {1.8f, 1.8f, 2.1f, 2.5f}, LOWV[4] = {0.42f, 0.42f, 0.36f, 0.3f};
@@ -848,6 +855,7 @@ private:
         s.power = POWER[tiers_[P_ENGINE]] * T.power, s.drive = DRIVE[tiers_[P_ENGINE]] * T.drive, s.top_speed = TOP[tiers_[P_ENGINE]] * T.top;
         top_base_ = s.top_speed;
         s.mass = T.mass, s.steer_max = T.steer;
+        s.steer_rate = 1.4f, s.steer_return = 2.4f;  // a crawler's steering: in gently, back quickly
         base_mass_ = T.mass;
         s.inertia = V3{2780, 2970, 760} * (T.mass / 1650 * T.inertia);
         s.radius = RADIUS[tiers_[P_TYRES]];
@@ -1175,7 +1183,7 @@ private:
                 thr = y;  // reverse
             }
         } else if (fabsf(v) < 1.5f) {
-            brk = std::max(brk, 0.6f);  // holds it on a slope (to about 30 degrees)
+            brk = std::max(brk, fabsf(v) < 0.6f ? 1.f : 0.6f);  // holds it on a slope (stopped: the full brake, past 35 degrees)
         } else {  // off the pedal: the engine holds it back, hard in low range (a crawl down a slope)
             brk = std::max(brk, low_ ? clampf((fabsf(v) - 1.2f) * 0.8f, 0, 1) : clampf((fabsf(v) - 5.f) * 0.2f, 0, 0.5f));
         }
@@ -1395,7 +1403,7 @@ private:
         }
         flipped_for_ = upside && fabsf(truck_.speed()) < 1.5f ? flipped_for_ + dt : 0;
         if (flipped_for_ > 1.2f && flipped_for_ - dt <= 1.2f) {
-            toast("Rolled! %s to right the truck", tilt_ ? "Tap" : "Tap up top");
+            toast("Rolled! %s to right the truck", act(true));
         }
         // into water at a pace: a splash
         bool wading = false;
@@ -1421,7 +1429,7 @@ private:
         }
         // fuel
         if (fuel_ < tank() * 0.2f && low_fuel_warned_ <= 0) {
-            toast(fuel_ <= 0 ? "Out of fuel: %s for a jerry can or a tow" : "Fuel low", tilt_ ? "tap" : "tap up top");
+            toast(fuel_ <= 0 ? "Out of fuel: %s for a jerry can or a tow" : "Fuel low", act(false));
             low_fuel_warned_ = 30;
             events_ |= EV_WARN;
         }
@@ -1579,8 +1587,11 @@ private:
                          V3{fx_.rng.range(-1, 1), fx_.rng.range(1, 3), fx_.rng.range(-1, 1)}, 0.05f, 0.9f, 0x3E2C1E);
             }
         } else if (truck_.reeling && truck_.tension >= 0.95f * truck_.winch_force && stranded_warn_ <= 0) {
-            toast("%s", truck_.winch_force < resist ? "It won't budge: a stronger winch, or pull it off the slope another way" : "Hold your truck still: it's sliding");
-            stranded_warn_ = 6;
+            const bool sliding = fabsf(truck_.speed()) > 0.3f;
+            toast("%s", truck_.winch_force < resist ? "It won't budge: a stronger winch, or pull it off the slope another way"
+                  : sliding                         ? "Hold your truck still: it's sliding"
+                                                    : "Slow going: it's deep in. A stronger winch would be quicker");
+            stranded_warn_ = sliding ? 6 : 20;
         }
         stranded_warn_ -= dt;
         const bool firm = soft < 0.55f && world_.terrain(stranded_.x, stranded_.z).n.y > 0.88f;
@@ -1651,7 +1662,8 @@ private:
             } else {
                 // it comes out (and slides toward the hook) while the cable strains
                 const V3 hook = truck_.at(truck_.winch_mount);
-                if (truck_.tension > 0.3f * truck_.winch_force) {
+                // (at the bumper the cable is at its shortest and goes slack, but the winch still has it: it keeps coming)
+                if (truck_.tension > 0.3f * truck_.winch_force || (truck_.reeling && flat_dist(m.p, hook) < 2.4f)) {
                     m.pull += dt / (3.f + 1.5f * m.size);
                     const V3 to{hook.x - m.p.x, 0, hook.z - m.p.z};
                     const float l = length(to);
@@ -1709,7 +1721,7 @@ private:
             }
             if (ch_ < 0 && d < 7 && sp < 1.5f && !menu_.open && sign_hint_ != t) {  // stopped at its sign: say how to start
                 sign_hint_ = t;
-                toast("%s, %d m: %s to start%s", challenge_name(t), int(trail_length(c)), tilt_ ? "tap" : "tap up top", ch_done_ >> t & 1 ? " again" : "");
+                toast("%s, %d m: %s to start%s", challenge_name(t), int(trail_length(c)), act(false), ch_done_ >> t & 1 ? " again" : "");
                 events_ |= EV_POWER;
             }
         }
@@ -2796,7 +2808,7 @@ private:
                 water = water || w.water;
             }
         }
-        snprintf(line_, sizeof(line_), "%s · %s · %s", region_name(region_), water ? "Water" : SURFACE_NAMES[m][region_], tilt_ ? "tap for the menu" : "tap up top: menu");
+        snprintf(line_, sizeof(line_), "%s · %s · %s", region_name(region_), water ? "Water" : SURFACE_NAMES[m][region_], pad_ ? "R1 for the menu" : tilt_ ? "tap for the menu" : "tap up top: menu");
     }
 
     // ---- the truck's look this frame ---------------------------------------------------------------

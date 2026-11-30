@@ -47,7 +47,10 @@ void Vehicle::step(float dt, VehicleWorld &world)
         T = T + cross(at_point - p, f);
     };
     F = F - v * (1.4f * length(v));
-    steer += clampf(ctl.steer * s.steer_max - steer, -2.5f * dt, 2.5f * dt);
+    {
+        const float want = ctl.steer * s.steer_max, rate = (fabsf(want) < fabsf(steer) ? s.steer_return : s.steer_rate) * dt;
+        steer += clampf(want - steer, -rate, rate);
+    }
 
     // where each rim meets the ground: samples round the lower rim
     for (int k = 0; k < 4; ++k) {

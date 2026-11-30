@@ -54,6 +54,7 @@ struct VehicleSpec {
     V3 com{0, 0.32f, -0.05f};
     V3 mounts[4] = {{-0.95f, 0.3f, 1.32f}, {0.95f, 0.3f, 1.32f}, {-0.95f, 0.3f, -1.3f}, {0.95f, 0.3f, -1.3f}};  // FL FR RL RR
     float drive = 2300, power = 26000, brake = 3800, steer_max = 0.6f;  // per wheel: N; W; N; rad
+    float steer_rate = 2.5f, steer_return = 2.5f;                       // how fast the wheels turn, and turn back (rad/s)
     float top_speed = 22, reverse_speed = 6;                             // m/s, in high range
     float low_pull = 1.8f, low_speed = 0.42f;                            // low range: drive times, top speed times
     const V3 *hull = nullptr;                                            // points of the body that hit the ground

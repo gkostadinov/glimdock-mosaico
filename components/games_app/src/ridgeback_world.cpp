@@ -633,6 +633,9 @@ void World::make_challenges(Rng &r)
                 }
             }
             if (best.n >= 6) {
+                if (best_len < want * 0.6f) {  // it came out short (boxed in): graded by what it is, not what was asked
+                    best.level = uint8_t(std::max(1, level - (best_len < want * 0.4f ? 2 : 1)));
+                }
                 ++n_challenges_;
             }
         }
