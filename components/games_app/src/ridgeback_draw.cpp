@@ -1376,6 +1376,20 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
         if (sky_next_ >= 0) {
             static const float NEAR_D[8] = {112, 128, 150, 175, 205, 240, 282, 330}, FAR_D[5] = {385, 445, 515, 595, 680};
             const int end = std::min(RIDGE_N + 1, sky_next_ + 64);
+            // the big landforms past the land drawn (beyond 330 m, to the far side of the world): their outlines on
+            // the skyline's nearer layer, each by its shape (a peak's bell, a mesa's block and butte, a ridge's long back)
+            SkyLandform *lf = sky_lf_;  // (the object's, not the stack's)
+            int nlf = 0;
+            for (int f = 0; f < w.landform_count() && nlf < MAX_SKY_LANDFORMS; ++f) {
+                const World::Landform &L = w.landform(f);
+                const float dx = L.x - sky_at_.x, dz = L.z - sky_at_.z, d = sqrtf(dx * dx + dz * dz);
+                if (d < 330) {
+                    continue;  // (drawn as land)
+                }
+                const float reach = (L.kind == 2 ? 0.75f * L.r : L.kind == 1 ? 0.9f * std::max(L.r, L.len) : 0.8f * std::max(L.r, L.len));
+                const float t = L.top + (L.landmark && L.kind == 1 ? 0.5f * L.h : 0.f) + 3 - sky_at_.y, b = L.top - L.h + 3 - sky_at_.y;
+                lf[nlf++] = {atan2f(dx, dz), atanf(reach / d), t / sqrtf(d * d + t * t), b / sqrtf(d * d + b * b), L.kind};
+            }
             for (int i = sky_next_; i < end; ++i) {
                 const float az = float(i) * TAU / float(RIDGE_N) - PI, dx = sinf(az), dz = cosf(az);
                 float best[2] = {-1, -1};
@@ -1389,6 +1403,15 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
                         }
                         const float dh = w.coarse_h(x, z) + 3 - sky_at_.y;  // (+3: the woods on it)
                         best[layer] = std::max(best[layer], dh / sqrtf(D[q] * D[q] + dh * dh));
+                    }
+                }
+                for (int f = 0; f < nlf; ++f) {
+                    float da = az - lf[f].az;
+                    da -= TAU * floorf((da + PI) / TAU);
+                    const float q = fabsf(da) / lf[f].half;
+                    if (q < 1) {
+                        const float shape = lf[f].kind == 1 ? smoothstep(1.f, 0.75f, q) : lf[f].kind == 2 ? (1 - q * q) * (1 - q * q) : expf(-2.4f * q * q);
+                        best[1] = std::max(best[1], lf[f].base + (lf[f].top - lf[f].base) * shape);  // (in the nearer, darker layer: a shape against the far hills' haze)
                     }
                 }
                 sky_work_[0][i] = std::max(best[0], best[1] * 0.98f), sky_work_[1][i] = best[1];
