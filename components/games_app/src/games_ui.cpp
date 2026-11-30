@@ -35,6 +35,7 @@
 
 #include "esp_log.h"
 #include "games_common.h"
+#include "games_picker.h"
 #include "mui.h"
 #include "nvs.h"
 #include "src/core/lv_obj_event_private.h"  // the cover check: the frame hides what is under it

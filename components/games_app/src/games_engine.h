@@ -178,7 +178,6 @@ protected:
     uint32_t events_ = 0;
 };
 
-std::unique_ptr<Game> make_game(int index);
 
 // A size x size thumbnail: the frame's centre (2 * size square) box-filtered 2:1.
 void thumbnail(const uint16_t *frame, bool transposed, uint16_t *out, int size);

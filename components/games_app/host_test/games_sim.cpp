@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "games_engine.h"
+#include "games_picker.h"
 
 namespace {
 
