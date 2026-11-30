@@ -1307,8 +1307,9 @@ void tick(lv_timer_t *)
         }
     }
     show_game_extras(hud, menu);
-    if ((events & games::EV_SAVE) && hud.score > 0 && uint32_t(hud.score) > G.best[G.game]) {  // a game that never ends: its best as it goes
-        G.best[G.game] = uint32_t(hud.score);
+    const int best_now = hud.lifetime > 0 ? hud.lifetime : hud.score;  // a game that never ends: all it has earned
+    if ((events & games::EV_SAVE) && best_now > 0 && uint32_t(best_now) > G.best[G.game]) {  // its best as it goes
+        G.best[G.game] = uint32_t(best_now);
         save_best(G.game);
     }
     // what happened: one sound, a buzz, the sub-board's lights
@@ -1345,9 +1346,10 @@ void tick(lv_timer_t *)
     if (hud.engine >= 0 && G.sound && G.hooks.engine && G.mode == Mode::Play && !G.menu_up) {
         G.hooks.engine(hud.engine, hud.engine_load, hud.engine_whine, hud.engine_slip);
     }
-    if (G.sound && G.hooks.ambient && G.mode == Mode::Play && !G.menu_up &&
-        hud.ambient_wind + hud.ambient_rain + hud.ambient_birds + hud.ambient_crickets > 0) {
-        G.hooks.ambient(hud.ambient_wind, hud.ambient_rain, hud.ambient_birds, hud.ambient_crickets);
+    if (G.sound && G.hooks.ambient && G.mode == Mode::Play &&
+        hud.ambient_wind + hud.ambient_rain + hud.ambient_birds + hud.ambient_crickets > 0) {  // the land goes on under a card, softer
+        const float k = G.menu_up ? 0.6f : 1.f;
+        G.hooks.ambient(hud.ambient_wind * k, hud.ambient_rain * k, hud.ambient_birds * k, hud.ambient_crickets * k);
     }
     if (over) {
         const int score = std::max(0, hud.score);

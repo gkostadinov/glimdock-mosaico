@@ -85,6 +85,7 @@ struct Menu {
 // What the app shows over the frame.
 struct Hud {
     int score = 0;
+    int lifetime = 0;              // a game that never ends: all it has earned (its Best, as spending lowers the score); else 0
     float meter = 1;               // 0..1
     uint32_t meter_color = 0xFFFFFF;
     const char *meter_name = "";   // "Oil", "Shield", "Time"
