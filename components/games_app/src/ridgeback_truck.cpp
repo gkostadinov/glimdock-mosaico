@@ -722,7 +722,7 @@ void TruckModel::draw(uint16_t *fb, const Camera &cam, const Light &light, const
         cam.tint_world(fb, s, 10, 0, std::max(2, int(12 - lift * 4)));
     }
     // the headlamps' pool on the ground ahead, at dusk
-    if (look.dusk > 0.3f) {
+    if (false && look.dusk > 0.3f) {  // (the lamps light the land now: Light::lamp; no painted pool over it)
         const V3 f = norm(V3{v.bz.x, 0, v.bz.z}), r = norm(cross(V3{0, 1, 0}, f));
         const float reach_k = kit_.lightbar ? 1.35f : 1;
         for (int layer = 0; layer < 3; ++layer) {  // nested, so the pool fades out

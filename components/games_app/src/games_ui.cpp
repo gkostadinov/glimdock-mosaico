@@ -1383,12 +1383,16 @@ void tick(lv_timer_t *)
         }
     }
     // a running engine (Hud::engine): a hum that follows its revs, in play with the sound on
-    if (hud.engine >= 0 && G.sound && G.hooks.engine && G.mode == Mode::Play && !G.menu_up) {
-        G.hooks.engine(hud.engine, hud.engine_load, hud.engine_whine, hud.engine_slip);
+    if (hud.engine >= 0 && G.sound && G.hooks.engine && (G.mode == Mode::Play || G.mode == Mode::Paused)) {  // (aside: it idles, not cut)
+        if (G.menu_up || G.mode == Mode::Paused) {
+            G.hooks.engine(std::min(hud.engine, 0.12f), 0, 0, 0);
+        } else {
+            G.hooks.engine(hud.engine, hud.engine_load, hud.engine_whine, hud.engine_slip);
+        }
     }
-    if (G.sound && G.hooks.ambient && G.mode == Mode::Play &&
+    if (G.sound && G.hooks.ambient && (G.mode == Mode::Play || G.mode == Mode::Paused) &&
             hud.ambient_wind + hud.ambient_rain + hud.ambient_birds + hud.ambient_crickets > 0) {  // the land goes on under a card, softer
-        const float k = G.menu_up ? 0.6f : 1.f;
+        const float k = G.menu_up || G.mode == Mode::Paused ? 0.6f : 1.f;
         G.hooks.ambient(hud.ambient_wind * k, hud.ambient_rain * k, hud.ambient_birds * k, hud.ambient_crickets * k);
     }
     if (over) {

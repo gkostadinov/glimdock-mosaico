@@ -47,7 +47,7 @@ const char *const SURFACE_NAMES[NMATS][NREGIONS] = {
 };
 
 constexpr float STEP = 1.f / 120;  // physics
-constexpr float DAY = 720;         // seconds a day takes (nights go faster)
+constexpr float DAY = 1440;        // seconds a day takes: a minute an hour
 constexpr int EXX = 46, EXZ = 72;  // the explored map: 20 m cells
 constexpr float EXC = 20;
 constexpr int EXPLORED_BYTES = (EXX * EXZ + 7) / 8;
@@ -457,14 +457,16 @@ public:
                 action();
             }
         }
+        if (map_open_ && !menu_.open) {
+            map_move(dt, input);
+        }
         if (menu_.open || map_open_) {  // the world waits while a card or the map is up
             refresh_hud_line();
             return;
         }
         time_ += dt;
-        // the clock: nights go faster
-        const float night = dusk();
-        tod_ = fmodf(tod_ + dt / DAY * (night > 0.5f ? 2.2f : 1.f), 1.f);
+        // the clock: a minute an hour, nights as long as days
+        tod_ = fmodf(tod_ + dt / DAY, 1.f);
         weather_step(dt);
         Input in = input;
         if (demo_ || bot_) {
@@ -649,19 +651,22 @@ public:
             // (the drawing's own time, and the frames' pace: a frame that misses the panel's beat halves it)
             render_avg_ += (float(clock_us() - render_t0) * 1e-3f - render_avg_) * 0.1f;
             far_wait_ = std::max(0, far_wait_ - 1);
-            // (it steps back to FAR_MIN while frames are slow; off only where they are slow even so, as in Glimdock)
+            // (it eases back towards FAR_MIN while frames are slow, and out again slowly when they are quick: never in jumps,
+            // and never off while driving, so the land on the horizon does not come and go; off only when even a
+            // still truck's frames are far too slow, as in Glimdock)
             const bool resting = fabsf(truck_.speed()) < 0.6f && fabsf(truck_.ctl.throttle) < 0.1f;
             if (!resting && far_ > FAR_MAX) {
-                far_ = std::max(FAR_MAX, far_ - 4);  // (off again: back to the driving reach)
+                far_ = std::max(FAR_MAX, far_ - 1.5f);  // (off the view: back to the driving reach)
             }
-            if (render_avg_ > (resting ? FAR_SLOW_MS + 14 : FAR_OFF_MS)) {  // (still, it steps back first: off only past 40 ms)
+            if (resting && render_avg_ > FAR_SLOW_MS + 16) {
                 far_ = 0, far_wait_ = 150;
-            } else if (resting ? render_avg_ > FAR_SLOW_MS + 7 : render_avg_ > FAR_SLOW_MS || dt_avg_ > 1.f / 27.5f) {
-                far_ = std::max(FAR_MIN, far_ - 2);
-                far_wait_ = 45;  // then a second and a half before it may grow again
+            } else if (resting ? render_avg_ > FAR_SLOW_MS + 7 : render_avg_ > FAR_SLOW_MS + 2 || dt_avg_ > 1.f / 27.f) {
+                far_ = far_ > 0 ? std::max(FAR_MIN, far_ - 0.6f) : FAR_MIN;
+                far_wait_ = 60;  // then two seconds before it may grow again
             } else if (far_wait_ == 0 && (resting ? render_avg_ < FAR_SLOW_MS + 4 : render_avg_ < FAR_SLOW_MS - 3 && dt_avg_ < 1.f / 29.f)) {
-                far_ = std::min(vista_cam_ > 0.5f ? FAR_VIEW : FAR_MAX, std::max(far_, FAR_MIN) + (resting ? 2 : 1));  // (still: a still view can spare the time; the view itself, farther)
+                far_ = std::min(vista_cam_ > 0.5f ? FAR_VIEW : FAR_MAX, std::max(far_, FAR_MIN) + (resting ? 1.f : 0.25f));  // (still: a still view can spare the time; the view itself, farther)
             }
+            fog_far_ += (far_ - fog_far_) * 0.04f;  // (the haze follows it smoothly: no frame-to-frame shimmer in the land's colours)
             // and the spray, dust and grit thin out (to 60%) while frames run long even without it
             const float keep = render_avg_ > FAR_SLOW_MS + 5 ? 0.6f : render_avg_ < FAR_SLOW_MS + 1 ? 1.f : fx_.density;
             fx_.density += (keep - fx_.density) * 0.03f;
@@ -688,8 +693,9 @@ public:
         }
         snprintf(out->toast, sizeof(out->toast), "%s", toast_);
         out->toast_seq = toast_seq_;
-        out->engine = demo_ || map_open_ || fuel_ <= 0 || condition_ <= 0 ? -1.f : revs_;
+        out->engine = demo_ || fuel_ <= 0 || condition_ <= 0 ? -1.f : map_open_ ? std::min(revs_, 0.12f) : revs_;  // (the map up: idling)
         out->engine_load = fabsf(truck_.ctl.throttle);
+        out->engine_kind = uint8_t(vehicle_);  // (the Ridgeback a six, the Burro a four, the Bison a V8, the Jackal a turbo four, the Ox a diesel)
         out->engine_whine = truck_.winch_on && truck_.reeling ? clampf(0.35f + 0.65f * truck_.tension / std::max(1.f, truck_.winch_force), 0, 1) : 0.f;
         float slip = 0;
         for (const VehicleWheel &wh : truck_.wheel) {  // tyres spinning under power: grit in the hum
@@ -842,6 +848,9 @@ private:
     // the run
     float time_ = 0, tod_ = 0.3f, fuel_ = 40, condition_ = 1;
     bool low_ = false, lock_ = false, aired_ = false, map_open_ = false;
+    float map_zoom_ = 2, map_cx_ = 0, map_cz_ = 0, map_drag_x_ = 0, map_drag_z_ = 0;  // the map's view; where a drag began
+    bool map_dragging_ = false;
+    int map_hints_ = 0;
     uint16_t relief_[EXX * EXZ] = {};  // the map's cells, shaded when it opens
     int region_ = 0, last_region_ = 0;
     float knock_wait_ = 0, flipped_for_ = 0, explore_wait_ = 0, low_fuel_warned_ = 0, gate_wait_ = 0, deep_wait_ = 0, save_wait_ = 0;
@@ -859,6 +868,10 @@ private:
     int boards_ = 2, kits_ = 1;           // traction boards (back in the truck at a base) and repair kits (bought at camps)
     float boards_t_ = 0, stuck_t_ = 0;    // the boards under the wheels (s left); how long it has been stuck
     float off_pedal_t_ = 0;               // how long since the pedal was last down
+    float strike_ext_[4] = {0.4f, 0.4f, 0.4f, 0.4f}, strike_wait_[4] = {};  // each wheel's travel a step ago; until it can strike again
+    int hit_tip_ = 0;                     // "hit hard" said (twice a session at most)
+    float power_base_ = 0;                // the engine's power as fitted (damage takes some of it)
+    static constexpr float STRIKE = 4.4f; // a wheel's travel closing faster than this (m/s): a strike
     float air_t_ = 0;  // how long all four wheels have been off the ground
     Weather weather_, weather_goal_;
     float weather_wait_ = 60;
@@ -887,8 +900,9 @@ private:
     }
     // the vistas: the far land's reach (m), grown while the frames have time to spare (with a clock), and
     // the frame time it follows (a running average, ms)
-    static constexpr float FAR_MAX = 112, FAR_VIEW = 224, FAR_MIN = 64, FAR_SLOW_MS = 26, FAR_OFF_MS = 31;
+    static constexpr float FAR_MAX = 112, FAR_VIEW = 224, FAR_MIN = 64, FAR_SLOW_MS = 26;
     float far_ = clock_us ? FAR_MIN : FAR_MAX, render_avg_ = 0, dt_avg_ = 1.f / 30;
+    float fog_far_ = 0;  // the far reach as the haze follows it (smoothed)
     float vista_cam_ = 0, rest_t_ = 0, high_ = 0, drop_ = 0, high_wait_ = 0, summit_view_ = 0;  // the view camera: how far in, how long still, how high above the land round it
     float view_yaw_ = 0, view_pan_ = 0;  // the way the land falls away most (as the view began), and its slow pan
     float view_rim_ = 0;                 // how far out toward the edge the camera floats (a mesa's broad top: out to its rim)
@@ -1040,7 +1054,7 @@ private:
         static const float LOW[4] = {1.8f, 1.8f, 2.1f, 2.5f}, LOWV[4] = {0.42f, 0.42f, 0.36f, 0.3f};
         const TruckInfo &T = TRUCKS[vehicle_];
         s.power = POWER[tiers_[P_ENGINE]] * T.power, s.drive = DRIVE[tiers_[P_ENGINE]] * T.drive, s.top_speed = TOP[tiers_[P_ENGINE]] * T.top;
-        top_base_ = s.top_speed;
+        top_base_ = s.top_speed, power_base_ = s.power;
         s.mass = T.mass, s.steer_max = T.steer;
         s.steer_rate = 1.4f, s.steer_return = 2.4f;  // a crawler's steering: in gently, back quickly
         s.diff_bias = T.bias;                         // (its open diffs: a little of the better wheel's grip gets through)
@@ -1320,17 +1334,33 @@ private:
         const float clear = (1 - 0.3f * weather_.rain - 0.45f * weather_.dust - 0.3f * weather_.snow) * mixf(1, lights, dark);
         l.fog0 = mixf(a.fog0, b.fog0, B.k) * 0.8f * (1 - 0.4f * weather_.rain - 0.5f * weather_.dust - 0.35f * weather_.snow) * mixf(1, lights, dark);
         l.fog1 = std::min(Scenery::DRAW - 2, mixf(a.fog1, b.fog1, B.k) * 0.82f) * clear;
-        if (far_ > Scenery::DRAW + 8) {  // the haze thins out to the outer ring's edge (the land past the far land)
-            const float vista = smoothstep(Scenery::DRAW + 8, FAR_MAX, far_);
+        const float ff = clock_us ? fog_far_ : far_;
+        if (ff > Scenery::DRAW + 8) {  // the haze thins out to the outer ring's edge (the land past the far land)
+            const float vista = smoothstep(Scenery::DRAW + 8, FAR_MAX, ff);
             l.fog0 = mixf(l.fog0, l.fog0 * 1.4f, vista);
-            l.fog1 = std::max(l.fog1, std::min(Scenery::OUTER_MAX, far_ + Scenery::OUTER_EXTRA) * clear);
+            l.fog1 = std::max(l.fog1, std::min(Scenery::OUTER_MAX, ff + Scenery::OUTER_EXTRA) * clear);
         }
         SkyStyle &s = v->sky;
         s.zenith = mixc(mixc(c3(mixp(a.zenith, b.zenith)), c3(0x8C96A2), overcast * 0.7f), c3(0x0A1024), night);
         s.haze = c3(haze);
         s.far_hills = mixc(c3(mixp(a.far_hills, b.far_hills)), c3(0x283252), night * 0.85f);
         s.near_hills = mixc(c3(mixp(a.near_hills, b.near_hills)), c3(0x1E2640), night * 0.85f);
-        s.cloud = mixc(mixc(c3(mixp(a.cloud, b.cloud)), c3(0xB8BEC6), overcast * 0.5f), c3(0x3A4462), night);
+        // golden hour: the sky round a low sun warms, the clouds catch it; the night: stars and the moon
+        const float dusk_k = smoothstep(0.36f, 0.03f, e) * smoothstep(-0.18f, -0.01f, e) * (1 - 0.8f * overcast);
+        s.dusk_k = dusk_k;
+        s.dusk_glow = mixc(C3{255, 150, 78}, C3{250, 96, 70}, smoothstep(0.12f, -0.06f, e));  // (redder as it sets)
+        s.cloud = mixc(mixc(mixc(c3(mixp(a.cloud, b.cloud)), c3(0xB8BEC6), overcast * 0.5f), C3{255, 168, 122}, dusk_k * 0.6f), c3(0x3A4462), night);
+        s.stars = smoothstep(0.55f, 0.95f, night) * (1 - overcast);
+        s.moon = smoothstep(0.35f, 0.8f, night) * (1 - 0.7f * overcast);
+        s.moon_dir = l.sun;  // (the moonlight comes from it)
+        // the truck's lamps after dusk: a cone ahead (further with the light bar), lighting what is in it
+        const float lamps = smoothstep(0.25f, 0.55f, night);
+        if (lamps > 0 && !demo_) {
+            l.lamp_k = lamps * (0.85f + 0.1f * float(tiers_[P_LIGHTS]));
+            l.lamp_p = truck_.at({0, 0.95f, 2.25f});
+            l.lamp_d = norm(truck_.bz - truck_.by * 0.14f);
+            l.lamp_reach = 24 + 7 * float(tiers_[P_LIGHTS]);
+        }
         if (crest_ > 0.01f && vista_cam_ < 0.5f) {  // (over a crest: the haze a little thinner)
             l.fog1 *= 1 + 0.2f * crest_;
             l.fog0 = mixf(l.fog0, std::max(l.fog0, 0.4f * l.fog1), 0.6f * crest_);
@@ -1404,9 +1434,10 @@ private:
         if (stalled) {
             thr = 0;
         }
-        // the cargo's weight (70 kg a crate); limping below 30%: half the top speed
+        // the cargo's weight (70 kg a crate); a battered truck: less power below 60%, half the top speed below 30%
         truck_.spec.mass = base_mass_ + (job_.kind == J_DELIVER ? 70.f * float(job_.crates) : 0.f);
         truck_.spec.top_speed = top_base_ * (condition_ < 0.3f ? 0.5f : 1) * (aired_ ? 0.9f : 1);
+        truck_.spec.power = power_base_ * (0.6f + 0.4f * std::min(1.f, condition_ / 0.6f));
         c.throttle = thr;
         c.brake = brk;
         c.low_range = low_, c.diff_lock = lock_, c.aired = aired_;
@@ -1675,10 +1706,32 @@ private:
         gate_wait_ = std::max(0.f, gate_wait_ - dt);
         deep_wait_ = std::max(0.f, deep_wait_ - dt);
         save_wait_ = std::max(0.f, save_wait_ - dt);
+        // wheels struck hard: a rock or a hole taken fast slams a wheel's travel shut, and the truck takes it
+        // (on rock, more); a gentle crawl over the same rock does nothing
+        for (int k = 0; k < 4; ++k) {
+            const VehicleWheel &wh = truck_.wheel[k];
+            const float closing = (strike_ext_[k] - wh.ext) / std::max(dt, 1e-3f);
+            strike_ext_[k] = wh.ext, strike_wait_[k] = std::max(0.f, strike_wait_[k] - dt);
+            if (wh.contact && closing > STRIKE && strike_wait_[k] <= 0 && !demo_ && length(truck_.v) > 2.f) {  // (moving: not set down)
+                const float dmg = std::min(0.07f, (closing - STRIKE) * 0.016f * (wh.rock ? 1.7f : 1.f) * armour());
+                condition_ = std::max(0.f, condition_ - dmg);
+                strike_wait_[k] = 0.3f;
+                if (dmg > 0.012f) {
+                    events_ |= EV_HIT;  // (a knock you hear and feel)
+                }
+                if (dmg > 0.03f && wear_.n_spots < VehicleFx::MAX_SPOTS) {  // a scrape low on that side
+                    wear_.spots[wear_.n_spots++] = {uint8_t(k & 1), fx_.rng.range(-1.6f, 1.4f), fx_.rng.range(0.2f, 0.35f), 0.05f + dmg * 0.6f, fx_.rng.range(0, TAU), 0x4A4642};
+                }
+                if (dmg > 0.025f && hit_tip_ < 2 && knock_wait_ <= 0) {
+                    toast(condition_ < 0.5f ? "That hurt: the truck is at %d%%. Slower over rock, or a repair kit" : "Hit hard: %d%%", int(condition_ * 100 + 0.5f));
+                    ++hit_tip_, knock_wait_ = 20;
+                }
+            }
+        }
         // knocks and rolls
-        if (truck_.impact > 4.2f && !in_hit_) {  // a knock: charged once, as it lands (a bump on the way does nothing)
+        if (truck_.impact > 3.2f && !in_hit_ && length(truck_.v) > 2.2f) {  // a knock (the body against the ground, moving): charged once, as it lands
             in_hit_ = true;
-            const float dmg = std::min(0.12f, (truck_.impact - 4.2f) * 0.022f * armour());
+            const float dmg = std::min(0.15f, (truck_.impact - 3.2f) * 0.032f * armour());
             condition_ = std::max(0.f, condition_ - dmg);
             events_ |= EV_HIT;
             if (dmg > 0.03f && wear_.n_spots < VehicleFx::MAX_SPOTS) {  // a scrape on the paint
@@ -3977,14 +4030,55 @@ private:
             }
         }
         map_open_ = true;
+        map_zoom_ = 2, map_cx_ = truck_.p.x, map_cz_ = truck_.p.z;  // (opened zoomed in on the truck)
+        map_clamp();
+        if (map_hints_ < 2) {
+            ++map_hints_;
+            toast("%s to zoom, drag to move the map, tap a place for its name", pad_ ? "Stick up and down" : tilt_ ? "Tilt forward and back" : "Up and down");
+        }
+    }
+
+    // The map's view: zoomed in (1: the whole world under the HUD, 5: a stretch of trail) about a point.
+    float map_scale() const
+    {
+        return WORLD_Z / 190 / map_zoom_;  // metres a pixel
+    }
+    void map_to_px(float x, float z, float *sx, float *sy) const
+    {
+        *sx = W / 2.f + (x - map_cx_) / map_scale();
+        *sy = H * 0.56f - (z - map_cz_) / map_scale();
+    }
+    void map_clamp()  // (the view kept on the world)
+    {
+        const float sc = map_scale(), hx = W / 2.f * sc, below = (H * 0.44f - 14) * sc, above = (H * 0.56f - 14) * sc;  // (a margin round it)
+        map_cx_ = hx >= HALF_W ? 0.f : clampf(map_cx_, -HALF_W + hx, HALF_W - hx);
+        map_cz_ = below + above >= WORLD_Z ? WORLD_Z / 2 : clampf(map_cz_, below, WORLD_Z - above);
+    }
+    // Zoom and pan while the map is up: forward (tilt, pedal, stick) zooms in, back zooms out; a drag pans it
+    // (the land follows the finger), and steering pans it across.
+    void map_move(float dt, const Input &in)
+    {
+        map_zoom_ = clampf(map_zoom_ * expf(in.y * dt * 1.6f), 1.f, 5.f);
+        if (in.look) {
+            if (!map_dragging_) {
+                map_dragging_ = true, map_drag_x_ = map_cx_, map_drag_z_ = map_cz_;
+            }
+            // (look_x, look_y: the drag since it began, -1..1 across half the screen, y up)
+            map_cx_ = map_drag_x_ - in.look_x * float(W) * 0.5f * map_scale(), map_cz_ = map_drag_z_ - in.look_y * float(H) * 0.5f * map_scale();
+        } else {
+            map_dragging_ = false;
+            map_cx_ += in.x * dt * 120 * map_scale();
+        }
+        map_clamp();
     }
 
     // A tap on the map: the place, trail or job under it, named (true), or nothing there (false).
     bool map_tap(int tx, int ty)
     {
-        constexpr float SCALE = WORLD_Z / 190;
         auto at = [&](V3 p, float * d) {
-            const float sx = W / 2.f + p.x / SCALE - float(tx), sy = H - 4.f - p.z / SCALE - float(ty);
+            float sx, sy;
+            map_to_px(p.x, p.z, &sx, &sy);
+            sx -= float(tx), sy -= float(ty);
             *d = sx * sx + sy * sy;
             return *d < 9 * 9;
         };
@@ -4042,11 +4136,9 @@ private:
 
     void draw_map(uint16_t *fb) const
     {
-        constexpr float SCALE = WORLD_Z / 190;  // metres a pixel: the whole world, under the score and meters
-        const float ox = W / 2.f, oy = H - 4.f;
+        const float SCALE = map_scale();  // metres a pixel (as zoomed)
         auto to_px = [&](float x, float z, float * sx, float * sy) {
-            *sx = ox + x / SCALE;
-            *sy = oy - z / SCALE;
+            map_to_px(x, z, sx, sy);
         };
         for (int i = 0; i < W * H; ++i) {
             fb[i] = rgb(8, 10, 14);

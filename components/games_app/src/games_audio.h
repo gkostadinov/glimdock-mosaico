@@ -30,6 +30,7 @@ enum Sound : uint8_t {
 struct AudioState {
     bool engine = false;
     float revs = 0, load = 0, whine = 0, slip = 0;
+    uint8_t engine_kind = 0;  // its voice: 0 a straight six, 1 a four, 2 a V8, 3 a turbo four, 4 a diesel
     bool bed = false;
     float wind = 0, rain = 0, birds = 0, crickets = 0;
     float crunch = 0;    // the tyres rolling (by speed)
@@ -65,8 +66,9 @@ public:
 private:
     static const Effect EFFECTS[SND_COUNT];
     struct Gains {  // each layer's gains for this chunk (worked out in control(), used per sample)
-        uint32_t e_step, w_step;
+        uint32_t e_step, w_step, e_res_step, t_step;
         int32_t e_amp, grit, wind, rain, birds, crickets, crunch, wade, click, creak, music;
+        int32_t e_decay, e_pulse, e_breath, e_clatter, e_turbo;  // the engine's voice this chunk
     };
     Gains g_{};
     struct Voice {
@@ -87,9 +89,10 @@ private:
     uint32_t rnd_ = 0x9E3779B9u;
     Voice voice_[2];
     int queued_ = -1;
-    // the engine
-    uint32_t e_phase_ = 0, w_phase_ = 0;
-    int32_t e_low_ = 0, revs_ = 0, whine_ = 0, e_gain_ = 0;
+    // the engine: firing pulses (each rings the exhaust's resonance), breath, a diesel's clatter, a turbo's whistle
+    uint32_t e_phase_ = 0, w_phase_ = 0, e_res_phase_ = 0, t_phase_ = 0;
+    int32_t e_low_ = 0, revs_ = 0, whine_ = 0, e_gain_ = 0, e_env_ = 0, e_clat_ = 0, e_breath_lp_ = 0, e_hp_ = 0, boost_ = 0;
+    uint32_t e_fires_ = 0;
     // the bed
     int32_t b_lp1_ = 0, b_lp2_ = 0, b_gain_ = 0, wind_ = 0, rain_ = 0, birds_ = 0, crickets_ = 0, gust_ = 128, gust_to_ = 128, gust_wait_ = 0;
     int chirps_ = 0, note_len_ = 0, note_t_ = 0, gap_ = 0;

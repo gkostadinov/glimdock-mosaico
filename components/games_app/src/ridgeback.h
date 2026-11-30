@@ -220,6 +220,10 @@ public:
         return true;
     }
     mutable int far_budget = 0;  // blocks that may still be worked out this frame (the draw sets it)
+    bool far_known(int i, int j) const  // (whether it is worked out: no work)
+    {
+        return far_done_[size_t((j / FAR_B) * FAR_BX + i / FAR_B)] != 0;
+    }
     // The land's height every 16 m (worked out with the world), for the skyline's far ridges: bilinear.
     static constexpr float COARSE = 16;
     static constexpr int COARSE_NX = int(2 * HALF_W / COARSE) + 1, COARSE_NZ = int(WORLD_Z / COARSE) + 1;
@@ -448,7 +452,7 @@ public:
     {
         sky_.us[0] = sky_.us[1] = 0;
     }
-    static constexpr float DRAW = 38, NEAR = 14;  // how far the land goes; full detail within NEAR
+    static constexpr float DRAW = 38, NEAR = 17;  // how far the land goes; full detail within NEAR
     static constexpr float OUTER_EXTRA = 200, OUTER_MAX = 330;  // the outer ring's reach past the far land, and at most
 
 private:

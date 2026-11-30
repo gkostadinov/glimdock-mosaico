@@ -17,6 +17,13 @@ struct SkyStyle {
     C3 glow{200, 106, 72};
     float birds = 0;       // a flock (0..1: shown above 0.3)
     float cloud_scale = 1;
+    // A low sun's glow on the sky round it (golden hour): its colour, how strong (0..1); the sky toward the sun
+    // warms near the horizon, the sun's disc swells.
+    C3 dusk_glow{255, 138, 82};
+    float dusk_k = 0;
+    // The night sky: stars (0..1, a band of the faint ones across it) and the moon (0..1) the way moon_dir points.
+    float stars = 0, moon = 0;
+    V3 moon_dir{0, 1, 0};
 };
 
 class Sky {
@@ -48,7 +55,9 @@ private:
     } clouds_[16];
     int n_clouds_ = 0;
     float pf_[W / 2 + 1], pn_[W / 2 + 1];
-    uint16_t lut_[128 + 32 + 32 + 128];  // this frame's colours: the sky, the near and far ridges, the sky half a step up (dither)
+    float warm_[W / 2 + 1];  // per block column: how much of the low sun's glow (0..1)
+    uint16_t lut_[128 + 32 + 32 + 128 + 3 * 128];  // this frame's colours: the sky, the near and far ridges, the sky half a step up (dither), the sky in a third, two thirds and all of the sun's glow
+    void draw_night(uint16_t *fb, const Camera &cam, const SkyStyle &st, float time) const;
 };
 
 }  // namespace games

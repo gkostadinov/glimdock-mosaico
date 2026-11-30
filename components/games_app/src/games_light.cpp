@@ -31,6 +31,13 @@ C3 Light::lit(uint32_t base, V3 n, V3 at, V3 eye, float gloss, float emissive) c
         const float rim = ipow(1 - fabsf(dot(n, v)), 3) * 0.35f * gloss;
         col = col + sun_col * s + amb_col * (rim * 0.5f);
     }
+    if (lamp_k > 0) {  // the lamp: lit by it as by a light of its own, facing it more
+        const float k = lamp_at(at);
+        if (k > 0.01f) {
+            const V3 to = norm(lamp_p - at);
+            col = col + modulate(b, lamp_col) * (1.5f * k * (0.25f + 0.75f * std::max(0.f, dot(n, to))));
+        }
+    }
     if (emissive > 0) {
         col = mixc(col, b, emissive);
     }

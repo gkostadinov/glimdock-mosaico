@@ -108,6 +108,7 @@ struct Hud {
     // app hums on the speaker while the game is played (-1: none); with a
     // winch motor's whine and the grit of spinning tyres, 0..1.
     float engine = -1, engine_load = 0, engine_whine = 0, engine_slip = 0;
+    uint8_t engine_kind = 0;  // its voice (games_audio.h's AudioState::engine_kind): which engine the truck has
     // The world's sound bed while the game is played, 0..1 each: wind (with its
     // gusts), rain, birds (day, woods), crickets (night).
     float ambient_wind = 0, ambient_rain = 0, ambient_birds = 0, ambient_crickets = 0;

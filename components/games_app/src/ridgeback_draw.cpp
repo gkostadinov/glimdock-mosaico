@@ -735,8 +735,9 @@ void Scenery::draw_cell(uint16_t *fb, const Camera &cam, World &w, const View &v
     lit_cell(w, v, cam, i, j);
     const uint16_t haze = to565(c3(l.haze));
     const int fog = int(l.fog(dist) * 32 + 0.5f);
-    auto tri = [&](int k) {
-        cam.poly_world(fb, tris[k], 3, fog > 0 ? mix565(c.lit[k], haze, fog) : c.lit[k]);
+    auto tri = [&](int k) {  // (the truck's lamps on it, then the haze)
+        const uint16_t lc = l.lamp_k > 0 ? l.lamp565(c.lit[k], (tris[k][0] + tris[k][1] + tris[k][2]) * (1.f / 3)) : c.lit[k];
+        cam.poly_world(fb, tris[k], 3, fog > 0 ? mix565(lc, haze, fog) : lc);
     };
     if (!c.wet) {
         tri(0);
@@ -875,13 +876,27 @@ void Scenery::draw_big(uint16_t *fb, const Camera &cam, World &w, const View &v,
             const float cx = float(a % 3 + b % 3 + 1) / 3, cz = float(a / 3 + b / 3 + 1) / 3;  // where it lies, in lattice steps
             const int ci = std::min(1, int(cx)), cj = std::min(1, int(cz));
             const uint16_t *lit = lit_cell(w, v, cam, i + ci, j + cj);
-            cam.poly_world(fb, t, 3, shade(lit[(cx - float(ci)) > (cz - float(cj)) ? 0 : 1]));
+            const uint16_t lc = lit[(cx - float(ci)) > (cz - float(cj)) ? 0 : 1];
+            cam.poly_world(fb, t, 3, shade(l.lamp_k > 0 ? l.lamp565(lc, (t[0] + t[1] + t[2]) * (1.f / 3)) : lc));
         }
     } else {
         const V3 p00 = w.hf.vertex(i, j), p10 = w.hf.vertex(i + 2, j), p01 = w.hf.vertex(i, j + 2), p11 = w.hf.vertex(i + 2, j + 2);
         const V3 ta[3] = {p00, p10, p11}, tb[3] = {p00, p11, p01};
-        cam.poly_world(fb, ta, 3, shade(lit_cell(w, v, cam, i + 1, j)[0]));
-        cam.poly_world(fb, tb, 3, shade(lit_cell(w, v, cam, i, j + 1)[1]));
+        // each half the average of the small cells' halves it covers: when it splits into them, near the camera,
+        // its colour does not jump (one small cell's colour for the whole block made the land change as it drove)
+        const uint16_t *c00 = lit_cell(w, v, cam, i, j), *c10 = lit_cell(w, v, cam, i + 1, j), *c01 = lit_cell(w, v, cam, i, j + 1),
+                        *c11 = lit_cell(w, v, cam, i + 1, j + 1);
+        auto avg4 = [](uint16_t a, uint16_t b, uint16_t c, uint16_t d) {
+            const int r = ((a >> 11) + (b >> 11) + (c >> 11) + (d >> 11) + 2) >> 2, g = (((a >> 5) & 63) + ((b >> 5) & 63) + ((c >> 5) & 63) + ((d >> 5) & 63) + 2) >> 2;
+            const int bl = ((a & 31) + (b & 31) + (c & 31) + (d & 31) + 2) >> 2;
+            return uint16_t(r << 11 | g << 5 | bl);
+        };
+        uint16_t ca = avg4(c00[0], c10[0], c10[1], c11[0]), cb = avg4(c00[1], c01[0], c01[1], c11[1]);
+        if (l.lamp_k > 0) {  // (the truck's lamps on it)
+            ca = l.lamp565(ca, (p00 + p10 + p11) * (1.f / 3)), cb = l.lamp565(cb, (p00 + p11 + p01) * (1.f / 3));
+        }
+        cam.poly_world(fb, ta, 3, shade(ca));
+        cam.poly_world(fb, tb, 3, shade(cb));
     }
     if (dist < 32) {  // tracks, mud and ripples in the four cells it holds
         for (int k = 0; k < 4; ++k) {
@@ -1192,27 +1207,69 @@ void Scenery::draw_far(uint16_t *fb, const Camera &cam, World &w, const View &v,
     // 16 m blocks (four of the 8 m cells): one quad past COARSE, their four cells nearer in (a seam at the
     // change is thin, in the haze). Far first.
     const Light &l = v.light;
-    constexpr float F = World::FAR_CELL, COARSE = 70;
+    constexpr float F = World::FAR_CELL, COARSE = 120;  // (past the driving reach: no cells turning to blocks as it drives)
     const C3 haze = c3(l.haze);
     const int bi0 = std::max(0, int((cam.pos.x - r1 + HALF_W) / (2 * F))), bi1 = std::min((World::FAR_NX - 1) / 2, int((cam.pos.x + r1 + HALF_W) / (2 * F)));
     const int bj0 = std::max(0, int((cam.pos.z - r1) / (2 * F))), bj1 = std::min((World::FAR_NZ - 1) / 2, int((cam.pos.z + r1) / (2 * F)));
+    // the blocks not yet worked out, nearest first, as many as ~2.5 ms of this frame allows (one at least): new land
+    // close by is never a hole that fills in later; the rest drawn from the coarse heights meanwhile
+    {
+        int todo[24], nt = 0;
+        float td[24];
+        const int B = World::FAR_B;
+        for (int bj = int((cam.pos.z - r1) / (B * F)); bj <= int((cam.pos.z + r1) / (B * F)); ++bj) {
+            for (int bi = int((cam.pos.x - r1 + HALF_W) / (B * F)); bi <= int((cam.pos.x + r1 + HALF_W) / (B * F)); ++bi) {
+                const int i = bi * B, j = bj * B;
+                if (bi < 0 || bj < 0 || i >= World::FAR_NX || j >= World::FAR_NZ || w.far_known(i, j)) {
+                    continue;
+                }
+                const float cx = (float(i) + B * 0.5f) * F - HALF_W, cz = (float(j) + B * 0.5f) * F;
+                const float d = sqrtf((cx - cam.pos.x) * (cx - cam.pos.x) + (cz - cam.pos.z) * (cz - cam.pos.z));
+                if (d > r1 + B * F * 0.71f) {
+                    continue;
+                }
+                int k = nt < 24 ? nt++ : 23;
+                if (k == 23 && nt == 24 && td[23] < d) {
+                    continue;
+                }
+                for (; k > 0 && td[k - 1] > d; --k) {
+                    todo[k] = todo[k - 1], td[k] = td[k - 1];
+                }
+                todo[k] = bj * 10000 + bi, td[k] = d;
+            }
+        }
+        const int64_t t0 = clock_us ? clock_us() : 0;
+        for (int k = 0; k < nt; ++k) {
+            if (k > 0 && (!clock_us || clock_us() - t0 > 2500)) {
+                break;
+            }
+            w.far_budget = 1;
+            w.far_ready((todo[k] % 10000) * B, (todo[k] / 10000) * B);
+        }
+        w.far_budget = 0;
+    }
     int n = 0;
-    auto take = [&](int i, int j, int size) {  // a cell (size 1) or a block (2) at cell (i, j), if in view
+    auto take = [&](int i, int j, int kind) {  // a cell (1), a block (2) or a block not worked out yet (3) at cell (i, j), if in view
+        const int size = kind == 3 ? 2 : kind;
         const float cx = (float(i) + 0.5f * float(size)) * F - HALF_W, cz = (float(j) + 0.5f * float(size)) * F;
         const float dd = sqrtf((cx - cam.pos.x) * (cx - cam.pos.x) + (cz - cam.pos.z) * (cz - cam.pos.z));
         if (dd > r1 + F * 0.7f * float(size) || dd < r0 - F * 0.7f * float(size) || n >= MAX_FAR) {
             return;
         }
-        const float hy = (w.far_h(i, j) + w.far_h(i + size, j + size)) * 0.5f;
+        const float hy = kind == 3 ? w.coarse_h((float(i) + 1) * F - HALF_W, (float(j) + 1) * F) : (w.far_h(i, j) + w.far_h(i + size, j + size)) * 0.5f;
         float d;
         if (in_view(cam, {cx, hy, cz}, F * 0.8f * float(size) + 3, r1 + F * float(size), &d)) {
-            far_[n++] = {d, int16_t(i), int16_t(j | (size == 2 ? 0x4000 : 0))};
+            far_[n++] = {d, int16_t(i), int16_t(j | (kind == 2 ? 0x4000 : kind == 3 ? 0x2000 : 0))};
         }
     };
     for (int bj = bj0; bj <= bj1; ++bj) {
         for (int bi = bi0; bi <= bi1; ++bi) {
             const int i = bi * 2, j = bj * 2;
-            if (i + 1 >= World::FAR_NX || j + 1 >= World::FAR_NZ || !w.far_ready(i, j)) {
+            if (i + 1 >= World::FAR_NX || j + 1 >= World::FAR_NZ) {
+                continue;
+            }
+            if (!w.far_known(i, j)) {  // (not worked out yet: the coarse heights, this once)
+                take(i, j, 3);
                 continue;
             }
             const float cx = (float(i) + 1) * F - HALF_W, cz = (float(j) + 1) * F;
@@ -1227,6 +1284,17 @@ void Scenery::draw_far(uint16_t *fb, const Camera &cam, World &w, const View &v,
         return a.d > b.d;
     });
     for (int k = 0; k < n; ++k) {
+        if (far_[k].j & 0x2000) {  // a block not worked out yet: from the coarse heights, in the region's ground colours
+            const int i = far_[k].i, j = far_[k].j & 0x1FFF;
+            const float x0 = float(i) * F - HALF_W, z0 = float(j) * F, S = 2 * F;
+            const float h00 = w.coarse_h(x0, z0), h10 = w.coarse_h(x0 + S, z0), h01 = w.coarse_h(x0, z0 + S), h11 = w.coarse_h(x0 + S, z0 + S);
+            const V3 q[4] = {{x0, h00, z0}, {x0 + S, h10, z0}, {x0 + S, h11, z0 + S}, {x0, h01, z0 + S}};
+            const V3 nrm = norm(V3{(h00 + h01 - h10 - h11) * 0.5f, S, (h00 + h10 - h01 - h11) * 0.5f});
+            const Palette &p = palette(region_at(z0 + S / 2));
+            const uint32_t base = mixhex(p.ground[0], p.ground[1], hash2(i, j, 91) * 0.8f);
+            cam.poly_world(fb, q, 4, to565(mixc(modulate(c3(base), l.light_at(nrm)), haze, l.fog(far_[k].d))));
+            continue;
+        }
         const int size = far_[k].j & 0x4000 ? 2 : 1, i = far_[k].i, j = far_[k].j & 0x3FFF;
         const float x0 = float(i) * F - HALF_W, z0 = float(j) * F, S = F * float(size);
         const float h00 = w.far_h(i, j), h10 = w.far_h(i + size, j), h01 = w.far_h(i, j + size), h11 = w.far_h(i + size, j + size);

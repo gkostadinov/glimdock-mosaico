@@ -58,6 +58,39 @@ struct Light {
     float sun_k = 0.6f, amb_k = 0.55f;
     uint32_t haze = 0xE6DAC2;  // the fog's colour
     float fog0 = 16, fog1 = 54;
+    // A lamp (a truck's headlights at night): a cone from lamp_p along lamp_d (unit), lamp_reach metres, strength
+    // lamp_k (0: off). Faces in it are lit by it as by a light of their own: lit() adds it.
+    V3 lamp_p{}, lamp_d{0, 0, 1};
+    float lamp_k = 0, lamp_reach = 30;
+    C3 lamp_col{255, 238, 205};
+    // How much of the lamp reaches a point (0..1): in its cone, falling off with distance.
+    float lamp_at(V3 at) const
+    {
+        if (lamp_k <= 0) {
+            return 0;
+        }
+        const V3 d = at - lamp_p;
+        const float dist2 = d.x * d.x + d.y * d.y + d.z * d.z;
+        if (dist2 > lamp_reach * lamp_reach || dist2 < 0.25f) {
+            return 0;
+        }
+        const float dist = sqrtf(dist2), c = (d.x * lamp_d.x + d.y * lamp_d.y + d.z * lamp_d.z) / dist;
+        if (c < 0.74f) {
+            return 0;
+        }
+        const float r = dist / lamp_reach;
+        return lamp_k * smoothstep(0.74f, 0.92f, c) * (1 - r * r) / (1 + 6 * r * r);
+    }
+    // A colour already lit (565) with the lamp's light on it: brighter, warmer (the ground, whose own light is kept).
+    uint16_t lamp565(uint16_t c, V3 at) const
+    {
+        const float k = lamp_at(at);
+        if (k <= 0.01f) {
+            return c;
+        }
+        const C3 x{float((c >> 11) << 3), float(((c >> 5) & 63) << 2), float((c & 31) << 3)};
+        return to565(x * (1 + 2.6f * k) + lamp_col * (0.22f * k));
+    }
 
     float fog(float distance) const
     {
