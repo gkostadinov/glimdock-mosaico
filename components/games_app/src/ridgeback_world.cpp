@@ -387,8 +387,9 @@ void World::build(uint32_t seed)
         }
         // trails: a tree joining the region's places and gates (Prim), and two loops
         std::vector<V3> nodes;
-        for (int s = first; s < n_sites_; ++s) {
-            nodes.push_back(sites_[s].p);
+        for (int s = first; s < n_sites_; ++s) {  // (each place's trail ends in front of it, where a truck parks, not through its buildings)
+            const float yaw = site_yaw(s);
+            nodes.push_back(sites_[s].p + V3{sinf(yaw), 0, cosf(yaw)} * 13.f);
         }
         if (reg > 0) {
             nodes.push_back({gate_x_[reg - 1], 0, z0 + 2});
@@ -1240,6 +1241,13 @@ uint32_t World::ground_colour(float x, float z, V3 n, float y, float hv, Mat m) 
         break;
     case SOFT:
         col = pick(pa.soft, pb.soft);
+        {  // the deepest of it (a bog to the axles) darker and wetter, puddles in it; deep snow drifts bluer
+            const float deep = smoothstep(0.78f, 0.9f, softness(x, z));
+            const float snow = (B.a == SNOW ? 1 - B.k : 0) + (B.b == SNOW ? B.k : 0);
+            if (deep > 0) {
+                col = snow > 0.5f ? mixhex(col, 0xB4C4DA, 0.45f * deep) : mixhex(col, hv > 0.72f ? 0x4A5A62 : 0x2C2219, (hv > 0.72f ? 0.55f : 0.42f) * deep);
+            }
+        }
         break;
     case BANK:
         col = pick(pa.bank, pb.bank);

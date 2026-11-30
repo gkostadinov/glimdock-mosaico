@@ -77,6 +77,7 @@ struct VehicleWheel {
     V3 cp{0, 0, 0}, n{0, 1, 0};
     float load = 0, slip = 0;
     float sink = 0, slip_prev = 0;  // how deep it has dug in, m (soft ground: deeper while it spins, out as it rolls); last step's slip
+    float free_spin = 0;            // 0..1: the light wheel of an open axle, spinning away the drive the other can't use
     V3 anchor{0, 0, 0};             // where it stands while held still (static friction), and whether it is
     bool held = false;
     uint8_t surface = 0;

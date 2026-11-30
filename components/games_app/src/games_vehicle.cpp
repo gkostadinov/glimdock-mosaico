@@ -153,9 +153,14 @@ void Vehicle::step(float dt, VehicleWorld &world)
             const float vmax = (sgn > 0 ? s.top_speed : s.reverse_speed) * gear;
             float d = fabsf(ctl.throttle) * std::min(s.drive * (ctl.low_range ? s.low_pull : 1), s.power / std::max(fabsf(vlon), 1.f));
             d *= clampf(1 - vdir / vmax, 0, 1) * 0.6f + 0.4f * (vdir < vmax ? 1.f : 0.f);
-            if (!ctl.diff_lock) {  // an open differential: the axle's weaker wheel limits both
+            wh.free_spin = 0;
+            if (!ctl.diff_lock) {  // an open differential: the axle's weaker wheel limits both (and spins)
                 const int o = k ^ 1;
-                d = std::min(d, std::max(0.f, std::min(cap[k], cap[o])) * 0.9f);
+                const float lim = std::max(0.f, std::min(cap[k], cap[o])) * 0.9f;
+                if (d > lim && cap[k] <= cap[o]) {
+                    wh.free_spin = clampf((d - lim) / std::max(d, 1.f) * 1.5f, 0, 1);
+                }
+                d = std::min(d, lim);
             }
             flon += d * sgn;
         }
@@ -187,7 +192,7 @@ void Vehicle::step(float dt, VehicleWorld &world)
         // ground's, not the tyre's, so past the grip's limit below
         const float bog_max = 7000 * std::max(0.f, wh.sink - 0.2f), bog = -clampf(vlon * 20000, -bog_max, bog_max);
         const float dem = sqrtf(flat * flat + flon * flon);
-        wh.slip = cap[k] > 0 ? dem / cap[k] : 0;
+        wh.slip = std::max(cap[k] > 0 ? dem / cap[k] : 0, ctl.throttle != 0 && wh.free_spin > 0 ? 1 + wh.free_spin : 0.f);  // (the light wheel spinning: slipping)
         if (dem > cap[k] && dem > 0) {
             const float kinetic = 1 - 0.15f * clampf((dem / cap[k] - 1) * 2, 0, 1);  // sliding grips a little less than rolling: a slide stays loose
             flat *= cap[k] * kinetic / dem;
@@ -244,7 +249,7 @@ void Vehicle::step(float dt, VehicleWorld &world)
     by = cross(bz, bx);
     for (VehicleWheel &wh : wheel) {  // a wheel turns with the ground, and spins up when it loses its grip under power
         const float roll = dot(v, bz);
-        const float spin_up = wh.contact && ctl.throttle != 0 && wh.slip > 1 ? ctl.throttle * std::min(1.f, wh.slip - 1) * 9 : 0;
+        const float spin_up = wh.contact && ctl.throttle != 0 && wh.slip > 1 ? ctl.throttle * std::min(1.f, wh.slip - 1) * (9 + 9 * wh.free_spin) : 0;
         wh.spin += (wh.contact ? roll + spin_up : roll * 0.9f + ctl.throttle * 4) * dt / s.radius;
     }
 }

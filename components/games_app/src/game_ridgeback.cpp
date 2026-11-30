@@ -244,8 +244,12 @@ public:
             summits = r.get<uint16_t>();
         }
         uint8_t stash[NTRUCKS][NPARTS];
-        for (int t = 0; t < NTRUCKS; ++t) {  // (before 6, parts fitted every truck: each keeps what it had)
-            memcpy(stash[t], tiers, NPARTS);
+        for (int t = 0; t < NTRUCKS; ++t) {  // (before 6, parts fitted every truck: each keeps what it had; the newer trucks stock)
+            if (t < 3) {
+                memcpy(stash[t], tiers, NPARTS);
+            } else {
+                memset(stash[t], 0, NPARTS);
+            }
         }
         uint8_t species = 0;
         if (version >= 6) {
@@ -769,6 +773,9 @@ private:
     bool rolled_ = false, in_hit_ = false, in_thud_ = false;
     uint16_t summits_ = 0;  // the summits reached (by landform)
     bool pin_on_ = false;   // a place pinned on the map: the compass and the beam point at it till it is reached
+    int hint_ = 0;           // the first session's tips given so far
+    int confirm_menu_ = -1, confirm_row_ = -1;  // a dear purchase waiting for its second tap, and when the first was
+    float confirm_at_ = -100, wall_ = 0;  // (wall_: seconds since start, menus and maps included)
     V3 pin_{0, 0, 0};
     Animal animals_[MAX_ANIMALS];
     uint8_t species_ = 0, photos_ = 0;  // the kinds of animal seen in this land, and photographed (by Species)
@@ -1491,7 +1498,9 @@ private:
         for (const VehicleWheel &wh : truck_.wheel) {
             spinning += wh.contact && fabsf(truck_.ctl.throttle) > 0.3f ? clampf(wh.slip - 1, 0, 1) : 0;
         }
-        stuck_t_ = fabsf(truck_.speed()) < 0.7f && fabsf(truck_.ctl.throttle) > 0.3f && spinning > 0.8f ? stuck_t_ + dt : std::max(0.f, stuck_t_ - dt * 0.5f);
+        // (or the pedal down and going nowhere at all: bellied in mud, the light wheel of an open axle idling)
+        stuck_t_ = fabsf(truck_.ctl.throttle) > 0.3f && (fabsf(truck_.speed()) < 0.3f || (fabsf(truck_.speed()) < 0.7f && spinning > 0.8f)) ? stuck_t_ + dt
+                   : std::max(0.f, stuck_t_ - dt * 0.5f);
         if (stuck_t_ > 2.5f && stuck_t_ - dt <= 2.5f && boards_ > 0 && boards_t_ <= 0) {
             toast("Stuck? %s to lay traction boards (%d left)", act(false), boards_);
         }
@@ -1636,6 +1645,18 @@ private:
         challenges(dt);
         meteorites(dt);
         wildlife(dt);
+        if (!demo_ && !bot_ && jobs_done_ < 3 && hint_ < 4) {  // a new driver's tips, a minute or so apart
+            static const float AT[4] = {25, 70, 125, 190};
+            static const char *const TIP[4] = {
+                "Tip: the blue flags on hilltops are summits. Open the map and tap one to pin it",
+                "Tip: the ??? on the map are places worth finding. Each pays, and goes in the logbook",
+                "Tip: jobs from a camp's board open old cabins and, with your reputation, the passes",
+                "Tip: stuck? Low range, lockers and letting air out first; then the winch, or boards",
+            };
+            if (time_ > AT[hint_]) {
+                toast("%s", TIP[hint_++]);
+            }
+        }
         if (pin_on_ && flat_dist(pin_, truck_.p) < 15) {
             pin_on_ = false;
             toast("Here: the pin is off the map");
@@ -1856,11 +1877,12 @@ private:
     // A kind seen (or photographed) for the first time in this land: the logbook, a reward.
     void log_species(const Animal &a, bool photo)
     {
+        const bool first_seen = !(species_ >> a.kind & 1);  // (a photo of one never seen: both rewards)
         species_ = uint8_t(species_ | 1 << a.kind);
         if (photo) {
             photos_ = uint8_t(photos_ | 1 << a.kind);
         }
-        const int pay = int((photo ? 120 : 90) * REGION_PAY[region_at(a.p.z)]);
+        const int pay = int(((photo ? 120 : 90) + (photo && first_seen ? 90 : 0)) * REGION_PAY[region_at(a.p.z)]);
         earn(pay);
         rep_ += 3;
         int seen = 0;
@@ -2279,16 +2301,16 @@ private:
         switch (j.kind) {
         case J_DELIVER:
             if (world_.site(j.to).kind == CABIN && !(restored_ >> j.to & 1)) {
-                snprintf(out, size_t(cap), "Supplies to %s (%d of %d)", to, supplies_[j.to] + 1, CABIN_LOADS);
+                snprintf(out, size_t(cap), "Supplies %d/%d: %s", supplies_[j.to] + 1, CABIN_LOADS, to);  // (short: a row shows ~30 letters)
             } else {
-                snprintf(out, size_t(cap), "%s %d crate%s to %s", j.fragile ? "Fragile:" : "Deliver", j.crates, j.crates > 1 ? "s" : "", to);
+                snprintf(out, size_t(cap), "%s%d crate%s: %s", j.fragile ? "Fragile " : "", j.crates, j.crates > 1 ? "s" : "", to);
             }
             break;
         case J_SCOUT:
             snprintf(out, size_t(cap), "Scout %s", to);
             break;
         case J_RECOVER:
-            snprintf(out, size_t(cap), "Winch out a truck stuck near %s", to);
+            snprintf(out, size_t(cap), "Stuck truck: %s", to);
             break;
         default:
             snprintf(out, size_t(cap), "No job");
@@ -2920,6 +2942,10 @@ private:
             }
             if (c >= 0 && c < 5) {
                 const int p = (k == M_GARAGE ? 0 : 5) + c, t = tiers_[p];
+                if (t < 3 && marks_ >= PARTS[p].price[t + 1] && !confirmed(k, c, PARTS[p].price[t + 1], PARTS[p].what[t + 1])) {
+                    open_menu(k);
+                    return;
+                }
                 if (t < 3 && marks_ >= PARTS[p].price[t + 1]) {
                     marks_ -= PARTS[p].price[t + 1];
                     ++tiers_[p];
@@ -2970,6 +2996,10 @@ private:
             open_menu(c == 0 ? M_GARAGE : c == 1 ? M_GARAGE2 : c == 2 ? M_PAINT : c == 3 ? M_TRUCKS : M_HUB);
             return;
         case M_TRUCKS:
+            if (c >= 0 && c < NTRUCKS && !(vehicles_ >> c & 1) && marks_ >= TRUCKS[c].price && !confirmed(k, c, TRUCKS[c].price, TRUCKS[c].name)) {
+                open_menu(M_TRUCKS);
+                return;
+            }
             if (c >= 0 && c < NTRUCKS && !(vehicles_ >> c & 1) && marks_ >= TRUCKS[c].price) {  // bought: in the garage, ready
                 marks_ -= TRUCKS[c].price;
                 vehicles_ = uint8_t(vehicles_ | 1 << c);
@@ -3099,6 +3129,19 @@ private:
         }
     }
 
+    // A dear thing (1000 Marks or more) is bought on a second tap of its row within a few seconds: the first says
+    // what it costs. True: go ahead.
+    bool confirmed(int menu, int row, int price, const char *what)
+    {
+        if (price < 1000 || (confirm_menu_ == menu && confirm_row_ == row && wall_ - confirm_at_ < 5)) {
+            confirm_menu_ = -1;
+            return true;
+        }
+        confirm_menu_ = menu, confirm_row_ = row, confirm_at_ = wall_;
+        toast("%s for %d Marks: tap it again to buy", what, price);
+        return false;
+    }
+
     // A message: shown now, or after the ones before it (each for a moment).
     void toast(const char *fmt, ...) __attribute__((format(printf, 2, 3)))
     {
@@ -3123,6 +3166,7 @@ private:
     }
     void toasts(float dt)
     {
+        wall_ += dt;
         if ((toast_left_ -= dt * (1 + 0.25f * float(n_queued_))) <= 0 && n_queued_ > 0) {  // a queue moves a little faster: none waits long
             show_toast(queued_[0]);
             for (int i = 1; i < n_queued_; ++i) {
