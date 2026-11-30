@@ -642,6 +642,9 @@ void World::make_challenges(Rng &r)
                             } else if (water(x, z, &lv) && lv > h) {
                                 water_hit = 1;
                             }
+                            if (level == 1 && softness(x, z) > 0.8f) {  // (an easy trail: never through a bog)
+                                ok = false;
+                            }
                         }
                         // (no trunk on the line between flags)
                         for (int t = 1; t <= 6 && ok; ++t) {
@@ -659,6 +662,9 @@ void World::make_challenges(Rng &r)
                         if (level == 1) {
                             const float sx = -(q.z - p.z) / L, sz = (q.x - p.x) / L;
                             cross = fabsf(height_fn(mx + sx * 1.5f, mz + sz * 1.5f) - height_fn(mx - sx * 1.5f, mz - sz * 1.5f)) / 3;
+                            if (cross > 0.4f && rockiness(mx, mz) > 0.6f) {
+                                continue;  // (nor over rock tilted across its way)
+                            }
                         }
                         float score = (hurry ? 8.f : 1.6f) * (gd - length(V3{goal.x - q.x, 0, goal.z - q.z})) / L;  // getting there
                         score += (rockiness(mx, mz) > 0.68f ? (level == 1 && cross > 0.2f ? -2.f : 2.f) : 0) * hard;
@@ -750,9 +756,22 @@ void World::make_landforms()
                 } else {  // a broad snowy peak
                     f.h = lr.range(24, 29), f.r = lr.range(104, 116), f.len = f.r;
                 }
+                if (k == 0) {  // the region's landmark: half as high again and more, seen from all over (a mesa's ramp would run too long)
+                    f.h *= kind == 1 ? 1.35f : 1.8f;
+                    if (kind == 0) {
+                        f.r = std::max(f.r, 1.9f * f.h), f.len = reg == PINE ? std::max(f.len, 1.3f * f.r) : std::max(f.len, f.r);
+                    } else if (kind == 2) {
+                        f.r *= 1.2f, f.len = f.r;
+                    }
+                }
                 const float shrink = tries < 60 ? 1.f : tries < 110 ? 0.82f : 0.68f;  // no room: a smaller one
                 f.r *= shrink, f.len *= shrink, f.h *= kind == 1 ? 0.5f + 0.5f * shrink : shrink;  // (a hill or a peak keeps its slope)
                 f.x = lr.range(-HALF_W + 120, HALF_W - 120), f.z = z0 + lr.range(75, BAND - 75);
+                if (k == 0) {  // (a landmark well inside its region: clear of the ridges and gates between)
+                    const float reach = (kind == 2 ? 0.85f : 0.7f) * std::max(f.r, f.len) + 20;
+                    f.z = std::clamp(f.z, z0 + std::min(reach, BAND / 2), z0 + BAND - std::min(reach, BAND / 2));
+                    f.x = std::clamp(f.x, -HALF_W + std::min(reach + 60, HALF_W), HALF_W - std::min(reach + 60, HALF_W));
+                }
                 // how far it rises off the plain: a place stands beyond that (on its own level ground)
                 const float extent = kind == 0 ? 0.95f * std::max(f.r, f.len) : kind == 1 ? 1.15f * std::max(f.r, f.len) : 0.85f * f.r;
                 bool clear = fabsf(f.z - river_z(reg, f.x)) > 0.55f * std::max(f.r, f.len) + 26;
@@ -789,7 +808,7 @@ void World::make_landforms()
                         }
                     }
                     f.ca = cosf(best_ang), f.sa = sinf(best_ang);
-                    clear = best_steep < 0.22f;
+                    clear = best_steep < 0.14f;  // (the ramp's own climb goes on top of the ground's: it must be gentle)
                     for (int o = 0; o < n_landforms_ && clear; ++o) {  // (and nothing standing on its ramp)
                         clear = !ramp_blocked(f, landforms_[o]);
                     }
@@ -932,6 +951,13 @@ void World::make_landforms()
                         if (fabsf(q.x) > HALF_W - 70 || q.z < z0 || q.z > z1 || water(q.x, q.z, &lv)) {
                             continue;
                         }
+                        bool by_place = false;  // (round a place, not through its buildings)
+                        for (int s2 = 0; s2 < n_sites_ && !by_place; ++s2) {
+                            by_place = sq(sites_[s2].p.x - q.x) + sq(sites_[s2].p.z - q.z) < 11 * 11;
+                        }
+                        if (by_place) {
+                            continue;
+                        }
                         const float grade = (bed(q.x, q.z) - h0) / 10;
                         const float score = fabsf(grade - 0.21f) + (grade > 0.3f ? 4.f : 0.f) + (dr < 0 ? 0.08f : 0.f);
                         if (score < best_score) {
@@ -970,7 +996,15 @@ void World::make_landforms()
         for (int k = 0; k < network; ++k) {
             const float d = sq(trail_[k].x - start.x) + sq(trail_[k].z - start.z);
             if (d < nd && region_at(trail_[k].z) == f.region) {
-                nd = d, near = k;
+                bool clear = true;  // (the way from it must not pass through a place's buildings)
+                for (int s = 0; s < n_sites_ && clear; ++s) {
+                    const V3 a = trail_[k], b = start, sp = sites_[s].p;
+                    const float dx = b.x - a.x, dz = b.z - a.z, t = clampf(((sp.x - a.x) * dx + (sp.z - a.z) * dz) / (dx * dx + dz * dz + 1e-6f), 0, 1);
+                    clear = sq(a.x + dx * t - sp.x) + sq(a.z + dz * t - sp.z) > 22 * 22;  // (its wiggle too; nor from a place's own front)
+                }
+                if (clear) {
+                    nd = d, near = k;
+                }
             }
         }
         if (near >= 0 && nd < 320.f * 320.f) {

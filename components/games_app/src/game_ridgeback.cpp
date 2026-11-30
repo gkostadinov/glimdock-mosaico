@@ -55,7 +55,7 @@ constexpr uint32_t SAVE_MAGIC = 0x52444742;  // "RDGB"
 constexpr uint16_t SAVE_VERSION = 8;  // 2: trails, crates, tools, vehicles; 3: cabins; 4: jacks, roll, fuel; 5: summits; 6: parts per truck; 7: five trucks; 8: world gen
 // How the lands are laid out (World::build's rules): a save from other rules keeps its progress, but not where the
 // truck was left or the pin (the ground there may be a hill now): it starts at its camp.
-constexpr uint16_t WORLD_GEN = 14;
+constexpr uint16_t WORLD_GEN = 15;
 constexpr int CABIN_LOADS = 3;        // loads of supplies that put a cabin back in use
 constexpr int DEBT_MAX = 600;         // the most the camps will put on the slate
 constexpr int COMPASS_Y = 78;  // the compass's row (a tap on it turns the view back behind the truck)
@@ -614,7 +614,7 @@ public:
             const V3 at = marks_at_[k] + V3{0, world_.ground(marks_at_[k].x, marks_at_[k].z) - marks_at_[k].y + 6, 0};
             if (cam_.screen(at, &sp, &dist) && dist > 20 && sp.x > 4 && sp.x < W - 8 && sp.y > 28 && sp.y < H - 30) {
                 const float bob = 1.5f * sinf(time_ * 2 + float(k));
-                const uint16_t pole = rgb(240, 236, 220), flag = marks_kind_[k] == 1 ? rgb(70, 140, 255) : marks_kind_[k] == 2 ? rgb(90, 210, 110) : rgb(255, 176, 64);
+                const uint16_t pole = rgb(240, 236, 220), flag = marks_kind_[k] == 1 ? rgb(70, 140, 255) : marks_kind_[k] == 2 ? rgb(255, 244, 214) : rgb(255, 176, 64);
                 line(fb, sp.x, sp.y + 10, sp.x, sp.y - 6 + bob, pole);
                 for (int r = 0; r < 4; ++r) {
                     line(fb, sp.x + 1, sp.y - 6 + bob + float(r), sp.x + 6 - float(r) * 1.5f, sp.y - 6 + bob + float(r), flag);
@@ -893,6 +893,7 @@ private:
     float view_yaw_ = 0, view_pan_ = 0;  // the way the land falls away most (as the view began), and its slow pan
     float view_rim_ = 0;                 // how far out toward the edge the camera floats (a mesa's broad top: out to its rim)
     float view_tower_ = 0;               // 1: the view is from a fire lookout's cab
+    float crest_ = 0, crest_t_ = 0, crest_wait_ = 0;  // a crest's camera (0..1), how long it lasts, until another may come
     float insight_wait_ = 0;             // until the view says what is in sight
     V3 marks_at_[4];                     // what it named, marked in the frame while the view lasts
     uint8_t marks_kind_[4] = {};         // (0 a place to find, 1 a summit, 2 a camp: the pennant's colour)
@@ -905,6 +906,7 @@ private:
     int spin_tips_ = 0;      // the open-axle advice given (three at most a session)
     int coach_tips_ = 0;     // "try low range, let the air down" given (three at most a session)
     uint32_t steps_ = 0, toast_frame_ = 0;  // steps taken; the step the last message was shown in
+    float toast_full_ = 0;                  // how long the message showing was given (a card replays it only if barely read)
     uint8_t hints_[NSPECIES] = {};  // "an animal ahead" said, by kind (this session)
     float hint_wait_ = 0;           // until the next may be said
     char view_title_[32] = "", view_sub_[48] = "";  // what the view is of (a summit's name, an overlook's)
@@ -1032,7 +1034,9 @@ private:
         // (tyres: grip that tells on a climb; suspension: travel and softer anti-roll bars, so a wheel stays down and an open
         // axle's light wheel keeps some load)
         static const float RADIUS[4] = {0.5f, 0.52f, 0.55f, 0.58f}, GRIP[4] = {1, 1.12f, 1.24f, 1.36f};
-        static const float EXT[4] = {0.5f, 0.64f, 0.76f, 0.88f}, SPRING[4] = {19000, 16500, 15000, 14000}, ARB[4] = {8000, 5500, 4000, 3000};
+        // (the bars soften less than the travel grows: a lifted truck that still stands on a side slope)
+        // (more travel is more droop: the wheels reach down into holes; the body sits only a little higher)
+        static const float EXT[4] = {0.5f, 0.62f, 0.72f, 0.8f}, SPRING[4] = {19000, 17500, 16500, 15500}, ARB[4] = {8000, 7200, 6600, 6000};
         static const float LOW[4] = {1.8f, 1.8f, 2.1f, 2.5f}, LOWV[4] = {0.42f, 0.42f, 0.36f, 0.3f};
         const TruckInfo &T = TRUCKS[vehicle_];
         s.power = POWER[tiers_[P_ENGINE]] * T.power, s.drive = DRIVE[tiers_[P_ENGINE]] * T.drive, s.top_speed = TOP[tiers_[P_ENGINE]] * T.top;
@@ -1043,7 +1047,7 @@ private:
         base_mass_ = T.mass;
         s.inertia = V3{2780, 2970, 760} * (T.mass / 1650 * T.inertia);
         s.radius = RADIUS[tiers_[P_TYRES]] * TRUCKS[vehicle_].tyre;
-        s.ext_max = EXT[tiers_[P_SUSPENSION]], s.free_len = s.ext_max + 0.04f, s.spring = SPRING[tiers_[P_SUSPENSION]], s.arb = ARB[tiers_[P_SUSPENSION]];
+        s.ext_max = EXT[tiers_[P_SUSPENSION]], s.free_len = 0.54f + 0.35f * (s.ext_max - 0.5f), s.spring = SPRING[tiers_[P_SUSPENSION]], s.arb = ARB[tiers_[P_SUSPENSION]];
         s.low_pull = LOW[tiers_[P_LOCKERS]], s.low_speed = LOWV[tiers_[P_LOCKERS]];
         truck_.winch_force = WFORCE[tiers_[P_WINCH]] * T.winch;
         grip_base_ = GRIP[tiers_[P_TYRES]];
@@ -1327,6 +1331,10 @@ private:
         s.far_hills = mixc(c3(mixp(a.far_hills, b.far_hills)), c3(0x283252), night * 0.85f);
         s.near_hills = mixc(c3(mixp(a.near_hills, b.near_hills)), c3(0x1E2640), night * 0.85f);
         s.cloud = mixc(mixc(c3(mixp(a.cloud, b.cloud)), c3(0xB8BEC6), overcast * 0.5f), c3(0x3A4462), night);
+        if (crest_ > 0.01f && vista_cam_ < 0.5f) {  // (over a crest: the haze a little thinner)
+            l.fog1 *= 1 + 0.2f * crest_;
+            l.fog0 = mixf(l.fog0, std::max(l.fog0, 0.4f * l.fog1), 0.6f * crest_);
+        }
         if (vista_cam_ > 0.01f) {  // the view: the haze thinner, the far ridges deeper (layers, not one pale band)
             l.fog1 *= 1 + 0.3f * vista_cam_;
             l.fog0 = mixf(l.fog0, std::max(l.fog0, 0.5f * l.fog1), vista_cam_);  // (clear to the middle distance: haze on the horizon only)
@@ -1553,7 +1561,17 @@ private:
                 around += h, lowest = std::min(lowest, std::min(h, world_.coarse_h(truck_.p.x + sinf(a) * 130, truck_.p.z + cosf(a) * 130)));
             }
             high_ = truck_.p.y - around / 8, drop_ = truck_.p.y - lowest;
+            // a crest: driving on, high up, and the land falls away ahead (a valley opening): the camera draws back
+            const V3 fwd = norm(V3{truck_.bz.x, 0, truck_.bz.z} + V3{1e-4f, 0, 0});
+            const float ahead = std::min(world_.coarse_h(truck_.p.x + fwd.x * 45, truck_.p.z + fwd.z * 45),
+                                         world_.coarse_h(truck_.p.x + fwd.x * 80, truck_.p.z + fwd.z * 80));
+            if (truck_.speed() > 2 && high_ > 4 && truck_.p.y - ahead > 9 && crest_wait_ <= 0 && vista_cam_ < 0.1f) {
+                crest_t_ = 4.f, crest_wait_ = 30;
+                moment_t_ = std::max(moment_t_, 7.f);  // (the music's moment: a valley opening)
+            }
         }
+        crest_t_ = std::max(0.f, crest_t_ - dt), crest_wait_ = std::max(0.f, crest_wait_ - dt);
+        crest_ += ((crest_t_ > 1 ? 1.f : 0.f) - crest_) * std::min(1.f, dt * (crest_t_ > 1 ? 1.6f : 0.9f));
         int on_summit = -1, on_site = -1;  // at a summit's top or an overlook
         for (int i = 0; i < world_.landform_count() && on_summit < 0; ++i) {
             on_summit = flat_dist(world_.summit(i), truck_.p) < 22 ? i : -1;
@@ -1633,8 +1651,9 @@ private:
         const float chase_yaw = atan2f(dir.x, dir.z), out_yaw = view_yaw_ + 0.3f * sinf(view_pan_ * 0.11f);
         const float yaw = chase_yaw + angle_diff(chase_yaw, out_yaw) * v;
         const V3 vd{sinf(yaw), 0, cosf(yaw)}, side{vd.z, 0, -vd.x};
-        const float back = 6.4f - 1.4f * std::max(0.f, look_pitch_) - 1.3f * crawl_ + 3.f * v,
-              up = 2.7f + 2.6f * look_pitch_ + 0.9f * crawl_ + (5.f + 7.f * view_tower_) * v;  // (from a tower: up at its cab)
+        const float c = smoothstep(0, 1, crest_) * (1 - v);  // (a crest: back and up, looking out; not in a view)
+        const float back = 6.4f - 1.4f * std::max(0.f, look_pitch_) - 1.3f * crawl_ + 3.f * v + 3.5f * c,
+              up = 2.7f + 2.6f * look_pitch_ + 0.9f * crawl_ + (5.f + 7.f * view_tower_) * v + 2.4f * c;  // (from a tower: up at its cab)
         V3 want = truck_.p + vd * (view_rim_ * v) - vd * back + side * (6.f * v) + V3{0, std::max(0.9f, up), 0};
         want.y = std::max(want.y, world_.ground(want.x, want.z) + 1.5f);
         if (!eye_set_) {
@@ -1645,7 +1664,7 @@ private:
         const V3 near = truck_.p + vd * (2.4f + 0.8f * crawl_ - 1.6f * std::max(0.f, look_pitch_)) + V3{0, 0.8f - 0.4f * crawl_, 0};
         const float aim = yaw - 0.22f * v;  // (a little toward the truck: it sits in the frame's left third)
         const V3 far = eye_ + V3{sinf(aim), 0, cosf(aim)} * 80 + V3{0, -80 * 0.23f, 0};  // (the view: out over the fall, 13 degrees down)
-        cam_.look_at(eye_, near + (far - near) * v);
+        cam_.look_at(eye_, near + (far - near) * std::max(v, 0.35f * c));
     }
 
     // ---- what happens as it drives -----------------------------------------------------------------
@@ -1706,6 +1725,9 @@ private:
                 toast("Stuck? %s to lay traction boards (%d left)", act(false), boards_);
                 spin_tip_t_ = 60;
             }
+        }
+        if (stuck_t_ > 12 && stuck_t_ - dt <= 12) {  // still stuck after all that: the bigger tools
+            toast("Still stuck: aim at a tree or a rock and tap Winch (or drive a stake), or lay boards");
         }
         spin_tip_t_ = std::max(0.f, spin_tip_t_ - dt);
         boards_t_ = std::max(0.f, boards_t_ - dt);
@@ -2812,7 +2834,7 @@ private:
 
     void open_menu(MenuKind k)
     {
-        if (!menu_.open && k != M_NONE && toast_left_ > 1.f && toast_[0] && n_queued_ < 4) {
+        if (!menu_.open && k != M_NONE && toast_left_ > 1.f && toast_full_ - toast_left_ < 1.2f && toast_[0] && n_queued_ < 4) {
             // a message still showing as a card comes up: it waits for the card to go, and is shown again (the card is read first)
             for (int i = n_queued_; i > 0; --i) {
                 snprintf(queued_[i], sizeof(queued_[0]), "%s", queued_[i - 1]);
@@ -3503,7 +3525,7 @@ private:
         toast_frame_ = steps_;
         snprintf(toast_, sizeof(toast_), "%s", text);
         ++toast_seq_;
-        toast_left_ = 2.f + 0.035f * float(strlen(text));  // (as long as it takes to read: 2.5 s to 5 s)
+        toast_left_ = toast_full_ = 2.f + 0.035f * float(strlen(text));  // (as long as it takes to read: 2.5 s to 5 s)
     }
     void toasts(float dt)
     {

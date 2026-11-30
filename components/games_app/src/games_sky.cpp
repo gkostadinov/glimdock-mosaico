@@ -47,7 +47,9 @@ void Sky::draw(uint16_t *fb, const Camera &cam, const Light &light, const SkySty
         nearc[i] = to565(c);
         c = mixc(st.far_hills, st.haze, 0.18f + 0.42f * smoothstep(0, 0.09f, df));
         if (st.snow_caps > 0) {
-            c = mixc(c, C3{244, 247, 250}, st.snow_caps * smoothstep(0.05f, 0.02f, df));
+            const float lum = (st.haze.r + st.haze.g + st.haze.b) / 765;  // (snow in the dark: grey-blue, not lit white)
+            const C3 snow = mixc(st.far_hills * 1.5f, C3{244, 247, 250}, clampf(lum * 1.5f, 0.2f, 1));
+            c = mixc(c, snow, st.snow_caps * smoothstep(0.05f, 0.02f, df));
         }
         farc[i] = to565(c);
     }
