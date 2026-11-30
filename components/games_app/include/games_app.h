@@ -29,6 +29,7 @@ typedef enum {
     GAMES_SOUND_POWER,
     GAMES_SOUND_WARN,
     GAMES_SOUND_START,
+    GAMES_SOUND_SPLASH,
 } games_sound_t;
 
 typedef struct {
@@ -50,6 +51,10 @@ typedef struct {
     // 0..1, about every frame while it runs (it fades out by itself soon after
     // the last call); only while the app's sound is on. May be null.
     void (*engine)(float revs, float load, float whine, float slip);
+    // The world's sound bed (wind, rain, birds, crickets, 0..1), about every
+    // frame while a game is played; it fades out soon after the last call. May
+    // be null.
+    void (*ambient)(float wind, float rain, float birds, float crickets);
     // The Interaction sub-board, when fitted (any task): look for it while
     // on, its two buttons, and a colour flash on its lights.
     void (*board_link)(bool on);

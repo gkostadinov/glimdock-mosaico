@@ -354,7 +354,9 @@ public:
             }
             const bool tapped = input.tap_x >= 0;
             const float mx = float(input.tap_x - MINI_CX), my = float(input.tap_y - MINI_CY);
-            if (map_open_ && (input.action || tapped)) {  // any tap closes the map
+            if (map_open_ && tapped && map_tap(input.tap_x, input.tap_y)) {
+                // a place on the map: its name said, the map stays
+            } else if (map_open_ && (input.action || tapped)) {  // any other tap closes the map
                 map_open_ = false;
             } else if (tapped && !menu_.open && mx * mx + my * my < float((MINI_R + 6) * (MINI_R + 6))) {
                 open_map();  // a tap on the minimap: the whole map
@@ -552,6 +554,15 @@ public:
             slip += wh.contact && truck_.ctl.throttle != 0 ? clampf(wh.slip - 1, 0, 1) : 0;
         }
         out->engine_slip = slip / 4;
+        // the sound bed: wind (stronger on the heights, in dust and snow), rain, birds by day in the woods, crickets at night
+        if (!demo_ && !map_open_) {
+            const int reg = region_at(truck_.p.z);
+            const float night = dusk(), height = clampf((truck_.p.y - 6) / 30, 0, 1);
+            out->ambient_wind = clampf(0.25f + 0.35f * height + 0.6f * weather_.dust + 0.45f * weather_.snow + 0.3f * weather_.rain, 0, 1);
+            out->ambient_rain = weather_.rain;
+            out->ambient_birds = (reg == PINE || reg == AUTUMN) && night < 0.3f && weather_.rain < 0.3f ? 0.7f : 0.f;
+            out->ambient_crickets = night > 0.6f && reg != SNOW && weather_.rain < 0.3f ? 0.6f : 0.f;
+        }
     }
 
     const Menu *menu() const override
@@ -662,7 +673,8 @@ private:
     float meteor_wait_ = 20, streak_ = -1;
     V3 streak_from_{0, 1, 0}, streak_to_{0, 1, 0};
     int hooked_ = -1;  // the meteorite on the winch
-    float revs_ = 0.14f, spin_prev_ = 0, base_mass_ = 1650;  // the engine's revs (0..1) and the wheels' turn last step
+    float revs_ = 0.14f, spin_prev_ = 0, base_mass_ = 1650;
+    bool was_wading_ = false;  // the engine's revs (0..1) and the wheels' turn last step
     uint64_t restored_ = 0;              // the cabins put back in use (by site)
     V3 stranded_{0, 0, 0};               // a recovery job's truck in the mud, and how it lies
     float stranded_yaw_ = 0, stranded_pull_ = 0;
@@ -1286,6 +1298,15 @@ private:
         if (flipped_for_ > 1.2f && flipped_for_ - dt <= 1.2f) {
             toast("Rolled! Tap to right the truck");
         }
+        // into water at a pace: a splash
+        bool wading = false;
+        for (const VehicleWheel &wh : truck_.wheel) {
+            wading = wading || (wh.contact && wh.water);
+        }
+        if (wading && !was_wading_ && fabsf(truck_.speed()) > 2.5f) {
+            events_ |= EV_SPLASH;
+        }
+        was_wading_ = wading;
         // too deep for the snorkel
         float level;
         if (world_.water(truck_.p.x, truck_.p.z, &level)) {
@@ -2959,6 +2980,50 @@ private:
             }
         }
         map_open_ = true;
+    }
+
+    // A tap on the map: the place, trail or job under it, named (true), or nothing there (false).
+    bool map_tap(int tx, int ty)
+    {
+        constexpr float SCALE = WORLD_Z / 190;
+        auto at = [&](V3 p, float *d) {
+            const float sx = W / 2.f + p.x / SCALE - float(tx), sy = H - 4.f - p.z / SCALE - float(ty);
+            *d = sx * sx + sy * sy;
+            return *d < 9 * 9;
+        };
+        static const char *const KIND[NKINDS] = {"camp", "cairn", "fire lookout", "cabin", "wreck", "arch", "falls", "old giant", "hot spring", "overlook"};
+        int best = -1;
+        float bd = 1e9f, d;
+        for (int s = 0; s < world_.site_count(); ++s) {
+            const Site &site = world_.site(s);
+            const bool shown = (found_ >> s & 1) || explored(site.p.x, site.p.z) || is_base(s);
+            if (shown && at(site.p, &d) && d < bd) {
+                bd = d, best = s;
+            }
+        }
+        for (int c = 0; c < world_.challenge_count(); ++c) {
+            if ((ch_found_ >> c & 1) && at(world_.challenge(c).flag[0], &d) && d < bd) {
+                bd = d, best = 1000 + c;
+            }
+        }
+        if (best < 0) {
+            return false;
+        }
+        if (best >= 1000) {
+            const Challenge &c = world_.challenge(best - 1000);
+            toast("%s: a %s trail, %d m away%s", challenge_name(best - 1000), c.level == 1 ? "easy" : c.level == 2 ? "hard" : "brutal",
+                  int(flat_dist(c.flag[0], truck_.p)), ch_done_ >> (best - 1000) & 1 ? ", done" : "");
+        } else {
+            const Site &site = world_.site(best);
+            const int dist = int(flat_dist(site.p, truck_.p));
+            if (found_ >> best & 1 || site.kind == CAMP) {
+                toast("%s, a %s%s: %d m", site_name(site.name), site.kind == CABIN && (restored_ >> best & 1) ? "cabin, open" : KIND[site.kind],
+                      site.kind == CABIN && !(restored_ >> best & 1) ? " (needs supplies)" : "", dist);
+            } else {
+                toast("A place not yet visited: %d m", dist);
+            }
+        }
+        return true;
     }
 
     void draw_map(uint16_t *fb) const

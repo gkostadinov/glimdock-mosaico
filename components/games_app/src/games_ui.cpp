@@ -1321,7 +1321,8 @@ void tick(lv_timer_t *)
         } const order[] = {
             {games::EV_OVER, GAMES_SOUND_OVER, true, 0xFF2000},  {games::EV_HIT, GAMES_SOUND_HIT, true, 0xFF0000},
             {games::EV_LEVEL, GAMES_SOUND_LEVEL, false, 0xFFFFFF}, {games::EV_POWER, GAMES_SOUND_POWER, false, a.hi},
-            {games::EV_PICKUP, GAMES_SOUND_PICKUP, false, a.glow}, {games::EV_WARN, GAMES_SOUND_WARN, false, 0xFF8000},
+            {games::EV_PICKUP, GAMES_SOUND_PICKUP, false, a.glow}, {games::EV_SPLASH, GAMES_SOUND_SPLASH, false, 0x60A0FF},
+            {games::EV_WARN, GAMES_SOUND_WARN, false, 0xFF8000},
         };
         for (const auto &o : order) {
             if (!(events & o.bit)) {
@@ -1342,6 +1343,10 @@ void tick(lv_timer_t *)
     // a running engine (Hud::engine): a hum that follows its revs, in play with the sound on
     if (hud.engine >= 0 && G.sound && G.hooks.engine && G.mode == Mode::Play && !G.menu_up) {
         G.hooks.engine(hud.engine, hud.engine_load, hud.engine_whine, hud.engine_slip);
+    }
+    if (G.sound && G.hooks.ambient && G.mode == Mode::Play && !G.menu_up &&
+        hud.ambient_wind + hud.ambient_rain + hud.ambient_birds + hud.ambient_crickets > 0) {
+        G.hooks.ambient(hud.ambient_wind, hud.ambient_rain, hud.ambient_birds, hud.ambient_crickets);
     }
     if (over) {
         const int score = std::max(0, hud.score);

@@ -97,6 +97,9 @@ bool glimdock_app_play_game_sound(int sound);
 // about every frame while the engine runs; the hum stops by itself about
 // 0.3 s after the last call.
 void glimdock_app_game_engine(float revs, float load, float whine, float slip);
+// A game's sound bed (wind, rain, birds, crickets; 0..1), mixed under its
+// effects and hum. Call it about every frame; it fades out by itself.
+void glimdock_app_game_ambient(float wind, float rain, float birds, float crickets);
 
 #ifdef __cplusplus
 }

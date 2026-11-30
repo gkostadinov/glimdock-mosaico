@@ -24,6 +24,7 @@ enum : uint32_t {
     EV_POWER = 1u << 4,   // the game's action (a flare), a refill
     EV_WARN = 1u << 5,    // running low (oil, time, height)
     EV_SAVE = 1u << 6,    // progress worth keeping now: the app saves the game's blob (save())
+    EV_SPLASH = 1u << 7,  // into water
 };
 
 // Steering in -1..1 (x right, y forward or up the screen) from a finger or a
@@ -100,6 +101,9 @@ struct Hud {
     // app hums on the speaker while the game is played (-1: none); with a
     // winch motor's whine and the grit of spinning tyres, 0..1.
     float engine = -1, engine_load = 0, engine_whine = 0, engine_slip = 0;
+    // The world's sound bed while the game is played, 0..1 each: wind (with its
+    // gusts), rain, birds (day, woods), crickets (night).
+    float ambient_wind = 0, ambient_rain = 0, ambient_birds = 0, ambient_crickets = 0;
 };
 
 class Game {
