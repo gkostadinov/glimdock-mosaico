@@ -3289,7 +3289,7 @@ private:
                 } else if (have) {
                     snprintf(note, sizeof(note), "ready");
                 } else {
-                    char what[32];
+                    char what[64];  // (wide: the note takes 19 of it)
                     snprintf(what, sizeof(what), "%d/%d trails, %d.%dk", std::min(popcount(ch_done_), TRUCKS[t].trails), TRUCKS[t].trails, TRUCKS[t].price / 1000,
                              TRUCKS[t].price % 1000 / 100);  // (how far to it: trails run of those it takes, or its price)
                     snprintf(note, sizeof(note), "%.19s", what);
