@@ -1413,7 +1413,7 @@ private:
         summit_view_ = std::max(0.f, summit_view_ - dt);
         vista_cam_ += ((view ? 1.f : 0.f) - vista_cam_) * std::min(1.f, dt * (view ? 0.8f : 3.f));
         const float back = 6.4f - 1.4f * std::max(0.f, look_pitch_) - 1.3f * crawl_ + 6.f * vista_cam_,
-                    up = 2.7f + 2.6f * look_pitch_ + 0.9f * crawl_ + 4.5f * vista_cam_;
+              up = 2.7f + 2.6f * look_pitch_ + 0.9f * crawl_ + 4.5f * vista_cam_;
         V3 want = truck_.p - dir * back + V3{0, std::max(0.9f, up), 0};
         want.y = std::max(want.y, world_.ground(want.x, want.z) + 1.5f);
         if (!eye_set_) {

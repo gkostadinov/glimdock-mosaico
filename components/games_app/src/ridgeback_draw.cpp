@@ -1248,7 +1248,8 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
 {
     const Light &l = v.light;
     g_sky_blend = blend_at(cam.pos.z);
-    {  // the ridge lines: the regions' outline (when the regions round the camera change) ...
+    {
+        // the ridge lines: the regions' outline (when the regions round the camera change) ...
         const Blend &B = g_sky_blend;
         const int k = int(B.k * 50 + 0.5f);
         if (B.a != ridge_a_ || B.b != ridge_b_ || k != ridge_k_) {
