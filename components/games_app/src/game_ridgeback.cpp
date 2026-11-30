@@ -73,15 +73,18 @@ struct TruckInfo {
     float mass, power, drive, top, steer, inertia;
     int crates;  // carried without the rack
     uint8_t body;
-    float tyre;  // its tyres' size, times the garage's
+    float tyre;   // its tyres' size, times the garage's
+    float winch;  // its winch's pull, times the garage's
 };
 const TruckInfo TRUCKS[NTRUCKS] = {
-    {"Ridgeback", "The pickup: a bit of everything", 0, 0, 1650, 1, 1, 1, 0.6f, 1, 1, PICKUP, 1},
-    {"Burro", "Short and nimble: the best climber, carries little", 2, 8000, 1350, 0.9f, 1.f, 0.95f, 0.7f, 0.75f, 1, BURRO, 1},
-    {"Bison", "A big wagon: strong and steady, three crates under its canopy", 5, 18000, 2050, 1.25f, 1.25f, 0.9f, 0.52f, 1.35f, 3, BISON, 1},
-    {"Jackal", "A light pickup on tall tyres: quick, and a climber", 7, 24000, 1480, 1.08f, 1.02f, 1.08f, 0.66f, 0.9f, 1, PICKUP, 1.12f},
-    {"Ox", "An old workhorse geared like a crawler: slow, and it pulls anything", 9, 32000, 2300, 1.4f, 1.5f, 0.78f, 0.5f, 1.5f, 3, BISON, 1.08f},
+    {"Ridgeback", "The pickup: a bit of everything", 0, 0, 1650, 1, 1, 1, 0.6f, 1, 1, PICKUP, 1, 1},
+    {"Burro", "Short and nimble: the best climber, carries little", 2, 8000, 1350, 0.9f, 1.f, 0.95f, 0.7f, 0.75f, 1, BURRO, 1, 0.9f},
+    {"Bison", "A big wagon: strong and steady, three crates under its canopy", 5, 18000, 2050, 1.25f, 1.25f, 0.9f, 0.52f, 1.35f, 3, BISON, 1, 1.15f},
+    {"Jackal", "A light pickup on tall tyres: quick, and a climber", 7, 24000, 1480, 1.08f, 1.02f, 1.08f, 0.66f, 0.9f, 1, PICKUP, 1.12f, 1},
+    {"Ox", "An old workhorse geared like a crawler, its winch half again as strong", 9, 32000, 2300, 1.4f, 1.5f, 0.78f, 0.5f, 1.5f, 3, BISON, 1.08f, 1.5f},
 };
+
+const char *const SPECIES_SHORT[NSPECIES] = {"Red deer", "Fox", "Wild boar", "Jackrabbit", "Coyote", "Mountain goat", "Snow hare"};
 
 enum JobKind : uint8_t { J_NONE, J_DELIVER, J_SCOUT, J_OLD_TRIAL, J_RECOVER };  // (a trial in an old save is dropped)
 struct Job {
@@ -90,7 +93,7 @@ struct Job {
     int pay = 0, rep = 0;
     float par = 0, time = 0, value = 1;  // trial: par and the clock; deliver: what the cargo is still worth
 };
-enum MenuKind { M_NONE, M_CAMP, M_JOBS, M_GARAGE, M_GARAGE2, M_PAINT, M_LOG, M_FIELD, M_CONFIRM, M_TRAVEL, M_PAINT2, M_FOUND, M_LOGR, M_HUB, M_TRUCKS };
+enum MenuKind { M_NONE, M_CAMP, M_JOBS, M_GARAGE, M_GARAGE2, M_PAINT, M_LOG, M_FIELD, M_CONFIRM, M_TRAVEL, M_PAINT2, M_FOUND, M_LOGR, M_HUB, M_TRUCKS, M_ALBUM };
 
 float sq(float x)
 {
@@ -959,7 +962,7 @@ private:
         s.radius = RADIUS[tiers_[P_TYRES]] * TRUCKS[vehicle_].tyre;
         s.ext_max = EXT[tiers_[P_SUSPENSION]], s.free_len = s.ext_max + 0.04f, s.spring = SPRING[tiers_[P_SUSPENSION]], s.arb = ARB[tiers_[P_SUSPENSION]];
         s.low_pull = LOW[tiers_[P_LOCKERS]], s.low_speed = LOWV[tiers_[P_LOCKERS]];
-        truck_.winch_force = WFORCE[tiers_[P_WINCH]];
+        truck_.winch_force = WFORCE[tiers_[P_WINCH]] * T.winch;
         grip_base_ = GRIP[tiers_[P_TYRES]];
         if (tiers_[P_LOCKERS] == 0) {
             lock_ = false;
@@ -2786,8 +2789,8 @@ private:
             for (int c = 0; c < world_.challenge_count(); ++c) {
                 trails += int(ch_done_ >> c & 1);
             }
-            snprintf(menu_.body, sizeof(menu_.body), "%d of %d trails  ·  %d of %d summits  ·  animals %d seen, %d in the album of %d  ·  %d jobs  ·  %.1f km  ·  %d rep",
-                     trails, world_.challenge_count(), popcount(summits_), world_.landform_count(), popcount(species_), popcount(photos_), int(NSPECIES), jobs_done_,
+            snprintf(menu_.body, sizeof(menu_.body), "%d of %d trails  ·  %d of %d summits  ·  %d of %d crates  ·  %d meteorites  ·  %d jobs  ·  %.1f km  ·  %d rep",
+                     trails, world_.challenge_count(), popcount(summits_), world_.landform_count(), popcount(crates_), World::CRATES, meteors_got_, jobs_done_,
                      double(distance_ / 1000), rep_);
             for (int r = 0; r < NREGIONS; ++r) {
                 int have = 0, all = 0;
@@ -2805,9 +2808,31 @@ private:
                 }
                 row(r, r < world_.open_regions, note, "%s", region_name(r));
             }
-            snprintf(note, sizeof(note), "%d of %d", popcount(crates_), World::CRATES);
-            row(4, false, note, "Crates found  ·  %d meteorites", meteors_got_);
+            snprintf(note, sizeof(note), "%d of %d", popcount(photos_), int(NSPECIES));
+            row(4, true, note, "Album: the animals");
             row(5, true, "", "Start a new expedition");
+            snprintf(menu_.close, sizeof(menu_.close), "Back");
+            break;
+        }
+        case M_ALBUM: {  // the animals by name, two a row: seen, photographed, or not yet
+            snprintf(menu_.title, sizeof(menu_.title), "Album");
+            snprintf(menu_.body, sizeof(menu_.body), "%d of %d seen, %d photographed. Centre one in the view and tap for its photo. Tap a row: where they live",
+                     popcount(species_), int(NSPECIES), popcount(photos_));
+            for (int r = 0; r < (NSPECIES + 1) / 2; ++r) {
+                const int a = 2 * r, b = 2 * r + 1;
+                auto state = [&](int k) {
+                    return photos_ >> k & 1 ? "photo" : species_ >> k & 1 ? "seen" : "-";
+                };
+                auto name = [&](int k) {
+                    return species_ >> k & 1 ? SPECIES_SHORT[k] : "???";
+                };
+                if (b < NSPECIES) {
+                    snprintf(note, sizeof(note), "%s · %s", state(a), state(b));
+                    row(r, true, note, "%s  ·  %s", name(a), name(b));
+                } else {
+                    row(r, true, state(a), "%s", name(a));
+                }
+            }
             snprintf(menu_.close, sizeof(menu_.close), "Back");
             break;
         }
@@ -2943,7 +2968,7 @@ private:
         if (c == -2) {  // closed: back a level
             open_menu(k == M_JOBS || k == M_HUB || k == M_LOG || k == M_TRAVEL ? M_CAMP
                       : k == M_GARAGE || k == M_GARAGE2 || k == M_PAINT || k == M_PAINT2 || k == M_TRUCKS ? M_HUB
-                      : k == M_CONFIRM || k == M_LOGR                     ? M_LOG
+                      : k == M_CONFIRM || k == M_LOGR || k == M_ALBUM     ? M_LOG
                       : M_NONE);
             return;
         }
@@ -3042,12 +3067,27 @@ private:
                 open_menu(M_CONFIRM);
                 return;
             }
+            if (c == 4) {
+                open_menu(M_ALBUM);
+                return;
+            }
             if (c >= 0 && c < NREGIONS && c < world_.open_regions) {
                 log_region_ = c;
                 open_menu(M_LOGR);
                 return;
             }
             open_menu(M_LOG);
+            return;
+        case M_ALBUM:
+            if (c >= 0 && c < (NSPECIES + 1) / 2) {  // where a row's animals live (the one not yet photographed first)
+                const int k = 2 * c + 1 < NSPECIES && (photos_ >> (2 * c) & 1) ? 2 * c + 1 : 2 * c;
+                static const int8_t HOME[NSPECIES][2] = {{PINE, AUTUMN}, {PINE, AUTUMN}, {AUTUMN, -1}, {DESERT, -1}, {DESERT, -1}, {SNOW, -1}, {SNOW, -1}};
+                const bool nights = k == FOX || k == COYOTE || k == HARE;
+                char where[48];
+                snprintf(where, sizeof(where), "%s%s%s", region_name(HOME[k][0]), HOME[k][1] >= 0 ? " and " : "", HOME[k][1] >= 0 ? region_name(HOME[k][1]) : "");
+                toast("%s lives in %s%s", species_ >> k & 1 ? SPECIES_SHORT[k] : "Something not yet seen", where, nights ? ", out by day and night" : ", out by day");
+            }
+            open_menu(M_ALBUM);
             return;
         case M_HUB:
             open_menu(c == 0 ? M_GARAGE : c == 1 ? M_GARAGE2 : c == 2 ? M_PAINT : c == 3 ? M_TRUCKS : M_HUB);
