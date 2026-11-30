@@ -12,7 +12,7 @@ namespace games {
 namespace rb {
 
 namespace {
-enum { K_CELL, K_BIG, K_ROCK, K_TREE, K_SITE, K_GATE, K_BEACON, K_FX, K_MOTE, K_TRUCK, K_FAN, K_FLAG, K_METEOR, K_CRATE, K_STRANDED };
+enum { K_CELL, K_BIG, K_ROCK, K_TREE, K_SITE, K_GATE, K_BEACON, K_FX, K_MOTE, K_TRUCK, K_FAN, K_FLAG, K_METEOR, K_CRATE, K_STRANDED, K_SUMMIT };
 int stat_slot(int kind)  // DrawStats::us: fans count as big cells, flags, meteorites and crates as sites
 {
     return kind == K_FAN ? K_BIG : kind >= K_FLAG ? K_SITE : kind;
@@ -618,6 +618,23 @@ void Scenery::draw_flag(uint16_t *fb, const Camera &cam, World &w, const View &v
     }
 }
 
+// A summit: a cairn of three stones and a pole with a pennant (blue till reached, then green).
+void Scenery::draw_summit(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist)
+{
+    const V3 b = w.summit(i);
+    const uint32_t stone = w.landform(i).region == DESERT ? 0xB06A48 : 0x8C887E;
+    ball(b + V3{0, 0.25f, 0}, 0.95f, 0.55f, stone, uint32_t(i * 31 + 1), true);
+    ball(b + V3{0.1f, 0.85f, 0.05f}, 0.62f, 0.42f, mixhex(stone, 0xFFFFFF, 0.08f), uint32_t(i * 31 + 2), true);
+    ball(b + V3{-0.05f, 1.3f, 0}, 0.38f, 0.3f, stone, uint32_t(i * 31 + 3), true);
+    prism(b + V3{0, 1.4f, 0}, 0.05f, 3.4f, 4, 0xD8D0C0);
+    solid(fb, cam, v.light, 0, 0, dist);
+    const float wave = sinf(v.time * 4 + float(i)) * 0.1f;
+    const V3 top = b + V3{0, 4.8f, 0}, side = norm(cross(V3{0, 1, 0}, cam.fwd));
+    const V3 tri[3] = {top, top + side * 1.1f + V3{0, -0.3f + wave, 0}, top + V3{0, -0.75f, 0}};
+    const uint32_t col = (v.summits_done >> i & 1) ? 0x58C060 : 0x4A8CFF;
+    cam.poly_world(fb, tri, 3, v.light.px(col, norm(cam.pos - top), top, cam.pos, 0, 0.3f));
+}
+
 // ---- the land ------------------------------------------------------------------------------------
 const uint16_t *Scenery::lit_cell(World &w, const View &v, const Camera &cam, int i, int j)
 {
@@ -1102,40 +1119,54 @@ void Scenery::draw_stranded(uint16_t *fb, const Camera &cam, World &w, const Vie
 // fogged by its distance (the near land draws over its inner edge). Costs a quad a cell: about 150 in view.
 void Scenery::draw_far(uint16_t *fb, const Camera &cam, World &w, const View &v, float r0, float r1)
 {
+    // 16 m blocks (four of the 8 m cells): one quad past COARSE, their four cells nearer in (a seam at the
+    // change is thin, in the haze). Far first.
     const Light &l = v.light;
-    constexpr float F = World::FAR_CELL;
+    constexpr float F = World::FAR_CELL, COARSE = 70;
     const C3 haze = c3(l.haze);
-    const int i0 = std::max(0, int((cam.pos.x - r1 + HALF_W) / F)), i1 = std::min(World::FAR_NX - 1, int((cam.pos.x + r1 + HALF_W) / F));
-    const int j0 = std::max(0, int((cam.pos.z - r1) / F)), j1 = std::min(World::FAR_NZ - 1, int((cam.pos.z + r1) / F));
+    const int bi0 = std::max(0, int((cam.pos.x - r1 + HALF_W) / (2 * F))), bi1 = std::min((World::FAR_NX - 1) / 2, int((cam.pos.x + r1 + HALF_W) / (2 * F)));
+    const int bj0 = std::max(0, int((cam.pos.z - r1) / (2 * F))), bj1 = std::min((World::FAR_NZ - 1) / 2, int((cam.pos.z + r1) / (2 * F)));
     int n = 0;
-    for (int j = j0; j <= j1; ++j) {
-        const float cz = (float(j) + 0.5f) * F, dz = cz - cam.pos.z;
-        for (int i = i0; i <= i1 && n < MAX_FAR; ++i) {
-            const float cx = (float(i) + 0.5f) * F - HALF_W, dx = cx - cam.pos.x;
-            const float dd = sqrtf(dx * dx + dz * dz);
-            if (dd > r1 + F * 0.7f || dd < r0 - F * 0.7f) {
+    auto take = [&](int i, int j, int size) {  // a cell (size 1) or a block (2) at cell (i, j), if in view
+        const float cx = (float(i) + 0.5f * float(size)) * F - HALF_W, cz = (float(j) + 0.5f * float(size)) * F;
+        const float dd = sqrtf((cx - cam.pos.x) * (cx - cam.pos.x) + (cz - cam.pos.z) * (cz - cam.pos.z));
+        if (dd > r1 + F * 0.7f * float(size) || dd < r0 - F * 0.7f * float(size) || n >= MAX_FAR) {
+            return;
+        }
+        const float hy = (w.far_h(i, j) + w.far_h(i + size, j + size)) * 0.5f;
+        float d;
+        if (in_view(cam, {cx, hy, cz}, F * 0.8f * float(size) + 3, r1 + F * float(size), &d)) {
+            far_[n++] = {d, int16_t(i), int16_t(j | (size == 2 ? 0x4000 : 0))};
+        }
+    };
+    for (int bj = bj0; bj <= bj1; ++bj) {
+        for (int bi = bi0; bi <= bi1; ++bi) {
+            const int i = bi * 2, j = bj * 2;
+            if (i + 1 >= World::FAR_NX || j + 1 >= World::FAR_NZ || !w.far_ready(i, j)) {
                 continue;
             }
-            if (!w.far_ready(i, j)) {
-                continue;
-            }
-            const float hy = (w.far_h(i, j) + w.far_h(i + 1, j + 1)) * 0.5f;
-            float d;
-            if (in_view(cam, {cx, hy, cz}, F * 0.8f + 3, r1 + F, &d)) {
-                far_[n++] = {d, int16_t(i), int16_t(j)};
+            const float cx = (float(i) + 1) * F - HALF_W, cz = (float(j) + 1) * F;
+            if (sqrtf((cx - cam.pos.x) * (cx - cam.pos.x) + (cz - cam.pos.z) * (cz - cam.pos.z)) > COARSE + 2 * F) {
+                take(i, j, 2);
+            } else {
+                take(i, j, 1), take(i + 1, j, 1), take(i, j + 1, 1), take(i + 1, j + 1, 1);
             }
         }
     }
-    std::sort(far_, far_ + n, [](const FarItem & a, const FarItem & b) {
+    std::sort(far_, far_ + n, [](const FarItem &a, const FarItem &b) {
         return a.d > b.d;
     });
     for (int k = 0; k < n; ++k) {
-        const int i = far_[k].i, j = far_[k].j;
-        const float x0 = float(i) * F - HALF_W, z0 = float(j) * F;
-        const float h00 = w.far_h(i, j), h10 = w.far_h(i + 1, j), h01 = w.far_h(i, j + 1), h11 = w.far_h(i + 1, j + 1);
-        const V3 q[4] = {{x0, h00, z0}, {x0 + F, h10, z0}, {x0 + F, h11, z0 + F}, {x0, h01, z0 + F}};
-        const V3 nrm = norm(V3{(h00 + h01 - h10 - h11) * 0.5f, F, (h00 + h10 - h01 - h11) * 0.5f});
-        const C3 lit = modulate(c3(w.far_col(i, j)), l.light_at(nrm));
+        const int size = far_[k].j & 0x4000 ? 2 : 1, i = far_[k].i, j = far_[k].j & 0x3FFF;
+        const float x0 = float(i) * F - HALF_W, z0 = float(j) * F, S = F * float(size);
+        const float h00 = w.far_h(i, j), h10 = w.far_h(i + size, j), h01 = w.far_h(i, j + size), h11 = w.far_h(i + size, j + size);
+        const V3 q[4] = {{x0, h00, z0}, {x0 + S, h10, z0}, {x0 + S, h11, z0 + S}, {x0, h01, z0 + S}};
+        const V3 nrm = norm(V3{(h00 + h01 - h10 - h11) * 0.5f, S, (h00 + h10 - h01 - h11) * 0.5f});
+        uint32_t base = w.far_col(i, j);
+        if (size == 2) {  // the block's four colours, mixed
+            base = mixhex(mixhex(base, w.far_col(i + 1, j), 0.5f), mixhex(w.far_col(i, j + 1), w.far_col(i + 1, j + 1), 0.5f), 0.5f);
+        }
+        const C3 lit = modulate(c3(base), l.light_at(nrm));
         cam.poly_world(fb, q, 4, to565(mixc(lit, haze, l.fog(far_[k].d))));
     }
 }
@@ -1257,6 +1288,22 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             cam.tint_world(fb, pole, 4, rgb(235, 225, 205), k);
             const V3 pennant[3] = {top, top + side * 2.2f + V3{0, -0.6f, 0}, top + V3{0, -1.3f, 0}};
             cam.tint_world(fb, pennant, 3, rgb(255, 120, 40), k + 4);
+        }
+        for (int i = 0; i < w.landform_count(); ++i) {  // summits: a pole on the top, to head for
+            const V3 b = w.summit(i);
+            const float dxz = length(V3{b.x - cam.pos.x, 0, b.z - cam.pos.z});
+            float d;
+            if (w.landform(i).region >= w.open_regions || !band(dxz) || dxz > 400 || !in_view(cam, b + V3{0, 4, 0}, 6, 410, &d) ||
+                    hidden(b + V3{0, 7, 0}, dxz)) {
+                continue;
+            }
+            const int k = int(18 * (1 - (dxz - reach) / (400 - reach))) + 5;
+            const float wd = std::max(0.25f, 0.004f * dxz);
+            const V3 top = b + V3{0, 7.5f, 0}, side = norm(cross(V3{0, 1, 0}, cam.fwd));
+            const V3 pole[4] = {b - side * wd, b + side * wd, top + side * wd, top - side * wd};
+            cam.tint_world(fb, pole, 4, rgb(240, 236, 228), k);
+            const V3 pennant[3] = {top, top + side * (2.6f + 0.01f * dxz) + V3{0, -0.7f, 0}, top + V3{0, -1.5f - 0.004f * dxz, 0}};
+            cam.tint_world(fb, pennant, 3, (v.summits_done >> i & 1) ? rgb(90, 200, 100) : rgb(80, 150, 255), k + 6);
         }
         for (int i = 0; v.meteors && i < MAX_METEORS; ++i) {  // a column a few pixels wide, a brighter core, a glow where it stands
             const Meteorite &m = v.meteors[i];
@@ -1453,6 +1500,12 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             scene_.add(d, K_CRATE, i, 1);
         }
     }
+    for (int i = 0; i < w.landform_count(); ++i) {  // the summits' cairns
+        float d;
+        if (w.landform(i).region < w.open_regions && in_view(cam, w.summit(i) + V3{0, 2, 0}, 3, reach, &d)) {
+            scene_.add(d, K_SUMMIT, i);
+        }
+    }
     for (int t = 0; t < w.challenge_count(); ++t) {  // trailheads, and the next flags of the trail under way
         const Challenge &ch = w.challenge(t);
         const int first = v.trail == t ? std::max(1, v.trail_next) : 0, last = v.trail == t ? std::min(ch.n - 1, v.trail_next + 3) : 0;
@@ -1557,6 +1610,9 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             break;
         case K_FLAG:
             draw_flag(fb, cam, w, v, it.a, it.b, it.depth);
+            break;
+        case K_SUMMIT:
+            draw_summit(fb, cam, w, v, it.a, it.depth);
             break;
         case K_METEOR:
             draw_meteor(fb, cam, w, v, it.a, it.depth);

@@ -144,6 +144,25 @@ public:
     {
         return challenges_[i];
     }
+    // Big landforms, three a region from the seed: forested ridges, rolling hills, mesas with a ramp up, broad
+    // peaks; each one's top is a summit to reach (and the view from it).
+    struct Landform {
+        float x, z, h, r, len, ca, sa;  // centre, height, half width and half length (m), its long axis (cos, sin)
+        float top;                      // the ground at its top (m)
+        uint8_t kind, region;           // 0 a ridge or hill, 1 a mesa (a ramp up its +long end), 2 a peak
+    };
+    static constexpr int MAX_LANDFORMS = 3 * NREGIONS;
+    int landform_count() const
+    {
+        return n_landforms_;
+    }
+    const Landform &landform(int i) const
+    {
+        return landforms_[i];
+    }
+    V3 summit(int i) const;              // its top
+    const char *summit_name(int i) const;
+    float landform_h(float x, float z) const;  // what the landforms add to the ground there
     // Crates hidden off the trails, four a region (paint, spares, Marks inside).
     static constexpr int CRATES = 4 * NREGIONS;
     V3 crate(int i) const
@@ -214,7 +233,10 @@ private:
     void far_block(int bi, int bj) const;
     uint32_t ground_colour(float x, float z, V3 n, float y, float hv, Mat m) const;  // the land's own colour there (as a cell has it)
     uint32_t seed_ = 1;
-    uint32_t salt_ = 0;  // the land's own noise (its ground, mud, rock fields and woods); the first land's is 0
+    uint32_t salt_ = 0;
+    Landform landforms_[MAX_LANDFORMS];
+    int n_landforms_ = 0;
+    void make_landforms();  // the land's own noise (its ground, mud, rock fields and woods); the first land's is 0
     Site sites_[MAX_SITES];
     int n_sites_ = 0;
     V3 trail_[MAX_TRAIL];
@@ -357,6 +379,7 @@ struct View {
     float stranded_yaw = 0;
     int trail = -1, trail_next = 0;  // the challenge trail under way and its next flag
     float far = 0;  // how far the far land goes (the vistas, m; 0: none, the haze hides the near land's edge)
+    uint16_t summits_done = 0;  // the summits reached (by landform)
     const Meteorite *meteors = nullptr;  // MAX_METEORS of them
     uint32_t crates_found = 0;           // (by crate: World::CRATES)
     float streak = -1;                   // a falling star: 0..1 across the sky (-1: none)
@@ -437,6 +460,7 @@ private:
     void draw_flag(uint16_t *fb, const Camera &cam, World &w, const View &v, int trail, int flag, float dist);
     void draw_meteor(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist);
     void draw_crate(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist);
+    void draw_summit(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist);  // its cairn and flag
     // The far land from r0 to r1 (m), far first, over the sky and under the near land.
     void draw_far(uint16_t *fb, const Camera &cam, World &w, const View &v, float r0, float r1);
     struct FarItem {

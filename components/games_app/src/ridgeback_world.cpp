@@ -424,6 +424,7 @@ void World::build(uint32_t seed)
         }
     }
     index_trails();
+    make_landforms();
     hf.init(CELL, [](void *ctx, float x, float z) {
         return static_cast<const World *>(ctx)->height_fn(x, z);
     }, this);
@@ -434,6 +435,9 @@ void World::build(uint32_t seed)
     }
     for (int s = 0; s < n_sites_; ++s) {
         sites_[s].p.y = height_fn(sites_[s].p.x, sites_[s].p.z);
+    }
+    for (int i = 0; i < n_landforms_; ++i) {
+        landforms_[i].top = height_fn(landforms_[i].x, landforms_[i].z);
     }
     // The rivers' levels: 2.25 m below the hills at the bed, but always a
     // little below the ground on either bank (to 26 m out, where the water
@@ -642,6 +646,140 @@ void World::make_challenges(Rng &r)
     }
 }
 
+// ---- the big landforms ---------------------------------------------------------------------------
+// Three a region, from their own random stream: placed clear of the camps and places (they stand on level
+// ground), the river and the ridges between regions; mesas and peaks clear of the trails too (a ridge or
+// a hill may carry one over it).
+void World::make_landforms()
+{
+    Rng lr(seed_ ^ 0x1A4DF0u);
+    n_landforms_ = 0;
+    static const uint8_t KIND[NREGIONS][3] = {{0, 0, 0}, {0, 0, 0}, {1, 1, 1}, {2, 2, 0}};
+    for (int reg = 0; reg < NREGIONS; ++reg) {
+        const float z0 = float(reg) * BAND;
+        for (int k = 0; k < 3; ++k) {
+            const uint8_t kind = KIND[reg][k];
+            Landform best{};
+            bool ok = false;
+            for (int tries = 0; tries < 160 && !ok; ++tries) {
+                Landform f{};
+                f.kind = kind, f.region = uint8_t(reg);
+                const float ang = lr.range(0, TAU);
+                f.ca = cosf(ang), f.sa = sinf(ang);
+                if (kind == 0) {  // a long forested ridge in the pines, rounder hills among the birches
+                    f.h = lr.range(24, 34), f.r = std::max(lr.range(46, 60), 1.9f * f.h), f.len = reg == PINE ? lr.range(85, 120) : std::max(f.r, lr.range(55, 72));
+                } else if (kind == 1) {  // a mesa: cliffs all round but its ramp
+                    f.h = lr.range(24, 32), f.r = lr.range(38, 52), f.len = lr.range(50, 70);
+                } else {  // a broad snowy peak
+                    f.h = lr.range(32, 38), f.r = lr.range(100, 112), f.len = f.r;
+                }
+                const float shrink = tries < 60 ? 1.f : tries < 110 ? 0.82f : 0.68f;  // no room: a smaller one
+                f.r *= shrink, f.len *= shrink, f.h *= kind == 1 ? 0.5f + 0.5f * shrink : shrink;  // (a hill or a peak keeps its slope)
+                f.x = lr.range(-HALF_W + 120, HALF_W - 120), f.z = z0 + lr.range(75, BAND - 75);
+                // how far it rises off the plain: a place stands beyond that (on its own level ground)
+                const float extent = kind == 0 ? 0.95f * std::max(f.r, f.len) : kind == 1 ? 1.15f * std::max(f.r, f.len) : 0.85f * f.r;
+                bool clear = fabsf(f.z - river_z(reg, f.x)) > 0.55f * std::max(f.r, f.len) + 26;
+                for (int s = 0; s < n_sites_ && clear; ++s) {  // (a camp with room to park and set off)
+                    clear = sq(sites_[s].p.x - f.x) + sq(sites_[s].p.z - f.z) > sq(extent + (sites_[s].kind == CAMP ? 34.f : 16.f));
+                }
+                for (int o = 0; o < n_landforms_ && clear; ++o) {
+                    const Landform &g = landforms_[o];
+                    clear = sq(g.x - f.x) + sq(g.z - f.z) > sq(std::max(g.r, g.len) + std::max(f.r, f.len) + 20);
+                }
+                if (clear && kind != 0) {  // no trail under a cliff or up a peak
+                    for (int a = 0; a < 8 && clear; ++a) {
+                        const float u = float(a) * TAU / 8;
+                        clear = trail_distance(f.x + cosf(u) * f.r * 0.8f, f.z + sinf(u) * f.r * 0.8f) > 14 && trail_distance(f.x, f.z) > f.r;
+                    }
+                }
+                if (clear && kind == 1) {  // a mesa's ramp: the way up over the gentlest ground (none steeper than ~20 degrees)
+                    float best_steep = 1e9f, best_ang = 0;
+                    for (int a = 0; a < 8; ++a) {
+                        const float ang2 = float(a) * TAU / 8, ca = cosf(ang2), sa = sinf(ang2);
+                        const float ramp = std::max(2.6f * f.len, 5.2f * f.h) + 8;
+                        float steep = 0, prev = height_fn(f.x + ca * ramp, f.z + sa * ramp);
+                        for (float u = ramp - 8; u > f.len * 0.8f; u -= 8) {
+                            const float h = height_fn(f.x + ca * u, f.z + sa * u);
+                            steep = std::max(steep, fabsf(h - prev) / 8);
+                            prev = h;
+                        }
+                        float lv;
+                        if (water(f.x + ca * f.len * 1.6f, f.z + sa * f.len * 1.6f, &lv)) {
+                            steep += 1;
+                        }
+                        if (steep < best_steep) {
+                            best_steep = steep, best_ang = ang2;
+                        }
+                    }
+                    f.ca = cosf(best_ang), f.sa = sinf(best_ang);
+                    clear = best_steep < 0.22f;
+                }
+                if (clear) {
+                    best = f, ok = true;
+                }
+            }
+            if (ok && n_landforms_ < MAX_LANDFORMS) {
+                landforms_[n_landforms_++] = best;
+            }
+        }
+    }
+}
+
+float World::landform_h(float x, float z) const
+{
+    float add = 0;
+    for (int i = 0; i < n_landforms_; ++i) {
+        const Landform &f = landforms_[i];
+        const float dx = x - f.x, dz = z - f.z, far = f.kind == 1 ? std::max(2.6f * f.len, 5.2f * f.h) + 4 : std::max(f.r, f.len) * 2.4f;
+        if (dx * dx + dz * dz > far * far) {
+            continue;
+        }
+        const float u = dx * f.ca + dz * f.sa, v = -dx * f.sa + dz * f.ca;  // along and across
+        if (f.kind == 0) {  // a smooth ridge or hill
+            const float q = (u / f.len) * (u / f.len) + (v / f.r) * (v / f.r);
+            add += f.h * expf(-1.6f * q);
+        } else if (f.kind == 1) {  // a mesa: a flat top, steep sides, and a ramp up its +u end
+            const float q = sqrtf((u / f.len) * (u / f.len) + (v / f.r) * (v / f.r));
+            float m = smoothstep(1.f, 0.82f, q);
+            if (u > 0 && fabsf(v) < f.r * 0.45f) {
+                const float L = std::max(2.6f * f.len, 5.2f * f.h);  // long enough for ~24 degrees at its steepest
+                const float qr = sqrtf((u / L) * (u / L) + (v / (f.r * 0.45f)) * (v / (f.r * 0.45f)) * 0.35f);
+                m = std::max(m, smoothstep(1.f, 0.36f, qr));
+            }
+            add += f.h * m + (m > 0.98f ? 0.6f * vnoise(x / 9, z / 9, 37 + salt_) : 0);
+        } else {  // a peak: a broad bell, a rounded top
+            const float q2 = (u * u + v * v) / (f.r * f.r);
+            if (q2 < 1) {
+                const float t = 1 - q2;
+                add += f.h * t * t + 2.f * t * vnoise(x / 14, z / 14, 47 + salt_);
+            }
+        }
+    }
+    return add;
+}
+
+V3 World::summit(int i) const
+{
+    const Landform &f = landforms_[std::clamp(i, 0, std::max(0, n_landforms_ - 1))];
+    return {f.x, f.top, f.z};
+}
+
+const char *World::summit_name(int i) const
+{
+    static const char *const NAMES[NREGIONS][6] = {
+        {"Bald Knob", "Lookout Ridge", "Eagle Crest", "Spruce Top", "Blue Ridge", "Raven Hill"},
+        {"Harvest Hill", "Copper Knoll", "Fiddler's Hill", "Windmill Rise", "Rook Hill", "Lantern Hill"},
+        {"Table Mesa", "Anvil Butte", "Red Altar", "Sunset Table", "Coyote Mesa", "The Pulpit"},
+        {"Whitecap", "Frost Dome", "Cloud Shoulder", "The Snow Bell", "Icy Crown", "Old Grey"},
+    };
+    const Landform &f = landforms_[std::clamp(i, 0, std::max(0, n_landforms_ - 1))];
+    int nth = 0;  // which of its region's
+    for (int k = 0; k < i; ++k) {
+        nth += landforms_[k].region == f.region;
+    }
+    return NAMES[f.region][(nth + (salt_ % 4)) % 6];
+}
+
 // ---- land --------------------------------------------------------------------------------------
 float World::trail_distance(float x, float z, V3 *way, float *off) const
 {
@@ -686,16 +824,17 @@ const Tree *World::tree(int bi, int bj)
 
 float World::height_fn(float x, float z) const
 {
-    float h = hills(x, z, true, salt_);
+    const float big = landform_h(x, z);
+    float h = hills(x, z, true, salt_) + big;
     const float d = trail_distance(x, z);
     const float bench = 1 - smoothstep(2.4f, 8.5f, d);
-    if (bench > 0) {  // a trail: its roughness eased, its cross slope less
-        h = mixf(h, hills(x, z, false, salt_) + 0.3f * vnoise(x / 4.2f, z / 4.2f, 13 + salt_), bench * 0.8f);
+    if (bench > 0) {  // a trail: its roughness eased, its cross slope less (over a hill, not through it)
+        h = mixf(h, hills(x, z, false, salt_) + big + 0.3f * vnoise(x / 4.2f, z / 4.2f, 13 + salt_), bench * 0.8f);
     }
     const Blend B = blend_at(z);
     const float desert = (B.a == DESERT ? 1 - B.k : 0) + (B.b == DESERT ? B.k : 0);
     if (desert > 0) {  // flat-topped mesas, away from trails
-        h += desert * 7.5f * smoothstep(0.55f, 0.6f, vnoise(x / 52, z / 52, 35 + salt_)) * smoothstep(16, 30, d);
+        h += desert * 7.5f * smoothstep(0.55f, 0.6f, vnoise(x / 52, z / 52, 35 + salt_)) * smoothstep(16, 30, d) * (1 - smoothstep(0.5f, 3, big));  // (not on a big one)
     }
     const int reg = region_at(z);
     // the river's valley: a ford where a trail crosses, deeper away from them

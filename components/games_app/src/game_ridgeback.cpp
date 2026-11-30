@@ -51,7 +51,7 @@ constexpr int EXX = 46, EXZ = 72;  // the explored map: 20 m cells
 constexpr float EXC = 20;
 constexpr int EXPLORED_BYTES = (EXX * EXZ + 7) / 8;
 constexpr uint32_t SAVE_MAGIC = 0x52444742;  // "RDGB"
-constexpr uint16_t SAVE_VERSION = 4;  // 2: challenge trails, crates, tools, vehicles; 3: cabins; 4: jacks, a roll, exact fuel (all still load)
+constexpr uint16_t SAVE_VERSION = 5;  // 2: challenge trails, crates, tools, vehicles; 3: cabins; 4: jacks, a roll, exact fuel; 5: summits (all still load)
 constexpr int CABIN_LOADS = 3;        // loads of supplies that put a cabin back in use
 constexpr int DEBT_MAX = 600;         // the most the camps will put on the slate
 constexpr int COMPASS_Y = 78;  // the compass's row (a tap on it turns the view back behind the truck)
@@ -233,6 +233,10 @@ public:
         if (version >= 4) {
             jacks = r.get<uint8_t>(), rolled = r.get<uint8_t>();
         }
+        uint16_t summits = 0;
+        if (version >= 5) {
+            summits = r.get<uint16_t>();
+        }
         if (!r.ok) {
             return false;
         }
@@ -271,6 +275,7 @@ public:
         condition_ = clampf(cond, 0, 1), tod_ = fmodf(std::max(0.f, tod), 1);
         spawn_at_camp(camp_);
         jacks_ = std::min<int>(jacks, 2);
+        summits_ = summits;
         float level;
         float spot_level = 0;
         const bool drowned = have_spot && world_.water(spot_x, spot_z, &spot_level) && spot_level - world_.ground(spot_x, spot_z) > wade();
@@ -356,6 +361,7 @@ public:
         w.bytes(supplies_, MAX_SITES);
         w.put(uint8_t(jacks_));
         w.put(uint8_t(rolled_ || truck_.by.y < 0.25f));  // (a steep moment is not a roll)
+        w.put(summits_);
         return w.n <= cap ? w.n : 0;
     }
 
@@ -478,6 +484,7 @@ public:
         v.trail = ch_, v.trail_next = ch_next_, v.trails_done = ch_done_;
         v.meteors = meteors_;
         v.crates_found = crates_;
+        v.summits_done = summits_;
         v.streak = streak_, v.streak_from = streak_from_, v.streak_to = streak_to_;
         v.mask = mask_;
         v.timing = (++frame_ & 7) == 0;  // the scene timed by kind every eighth frame
@@ -554,11 +561,14 @@ public:
             // (the drawing's own time, and the frames' pace: a frame that misses the panel's beat halves it)
             render_avg_ += (float(clock_us() - render_t0) * 1e-3f - render_avg_) * 0.1f;
             far_wait_ = std::max(0, far_wait_ - 1);
-            if (render_avg_ > FAR_SLOW_MS || dt_avg_ > 1.f / 27.5f) {
-                far_ = far_ < Scenery::DRAW + 20 ? 0.f : far_ - 2;
-                far_wait_ = 90;  // then three seconds before it may grow again
+            // (it steps back to FAR_MIN while frames are slow; off only where they are slow even so, as in Glimdock)
+            if (render_avg_ > FAR_OFF_MS) {
+                far_ = 0, far_wait_ = 150;
+            } else if (render_avg_ > FAR_SLOW_MS || dt_avg_ > 1.f / 27.5f) {
+                far_ = std::max(FAR_MIN, far_ - 2);
+                far_wait_ = 45;  // then a second and a half before it may grow again
             } else if (far_wait_ == 0 && render_avg_ < FAR_SLOW_MS - 3 && dt_avg_ < 1.f / 29.f) {
-                far_ = std::min(FAR_MAX, far_ + 0.25f);
+                far_ = std::min(FAR_MAX, std::max(far_, FAR_MIN) + 1);
             }
             // and the spray, dust and grit thin out (to 60%) while frames run long even without it
             const float keep = render_avg_ > FAR_SLOW_MS + 5 ? 0.6f : render_avg_ < FAR_SLOW_MS + 1 ? 1.f : fx_.density;
@@ -708,6 +718,7 @@ private:
     int region_ = 0, last_region_ = 0;
     float knock_wait_ = 0, flipped_for_ = 0, explore_wait_ = 0, low_fuel_warned_ = 0, gate_wait_ = 0, deep_wait_ = 0, save_wait_ = 0;
     bool rolled_ = false, in_hit_ = false, in_thud_ = false;
+    uint16_t summits_ = 0;  // the summits reached (by landform)
     float air_t_ = 0;  // how long all four wheels have been off the ground
     Weather weather_, weather_goal_;
     float weather_wait_ = 60;
@@ -736,8 +747,8 @@ private:
     }
     // the vistas: the far land's reach (m), grown while the frames have time to spare (with a clock), and
     // the frame time it follows (a running average, ms)
-    static constexpr float FAR_MAX = 112, FAR_SLOW_MS = 26;
-    float far_ = clock_us ? 0.f : FAR_MAX, render_avg_ = 0, dt_avg_ = 1.f / 30;
+    static constexpr float FAR_MAX = 112, FAR_MIN = 64, FAR_SLOW_MS = 26, FAR_OFF_MS = 31;
+    float far_ = clock_us ? FAR_MIN : FAR_MAX, render_avg_ = 0, dt_avg_ = 1.f / 30;
     int far_wait_ = 0;
     float ch_lost_wait_ = 0;
     int anchors_ = 2, vehicle_ = 0, vehicles_ = 1, meteors_got_ = 0, opened_ = 1, owed_ = 0;
@@ -781,7 +792,7 @@ private:
         memset(explored_, 0, sizeof(explored_));
         distance_ = 0;
         job_ = Job{};
-        ch_found_ = ch_done_ = crates_ = 0, ch_ = -1, ch_next_ = 0, anchors_ = 2, vehicle_ = 0, vehicles_ = 1, meteors_got_ = 0, opened_ = 1, owed_ = 0;
+        ch_found_ = ch_done_ = crates_ = summits_ = 0, ch_ = -1, ch_next_ = 0, anchors_ = 2, vehicle_ = 0, vehicles_ = 1, meteors_got_ = 0, opened_ = 1, owed_ = 0;
         restored_ = 0;
         memset(supplies_, 0, sizeof(supplies_));
         jacks_ = 2, pedals_used_ = false, sign_hint_ = -1;
@@ -816,7 +827,7 @@ private:
         found_ = 0;
         memset(explored_, 0, sizeof(explored_));
         job_ = Job{};
-        ch_found_ = ch_done_ = crates_ = 0, ch_ = -1, ch_next_ = 0, opened_ = 1, rep_ = 0;
+        ch_found_ = ch_done_ = crates_ = summits_ = 0, ch_ = -1, ch_next_ = 0, opened_ = 1, rep_ = 0;
         restored_ = 0;
         memset(supplies_, 0, sizeof(supplies_));
         for (Meteorite &m : meteors_) {
@@ -1127,10 +1138,10 @@ private:
         const float clear = (1 - 0.3f * weather_.rain - 0.45f * weather_.dust - 0.3f * weather_.snow) * mixf(1, lights, night);
         l.fog0 = mixf(a.fog0, b.fog0, B.k) * 0.8f * (1 - 0.4f * weather_.rain - 0.5f * weather_.dust - 0.35f * weather_.snow) * mixf(1, lights, night);
         l.fog1 = std::min(Scenery::DRAW - 2, mixf(a.fog1, b.fog1, B.k) * 0.82f) * clear;
-        const float vista = smoothstep(Scenery::DRAW + 8, FAR_MAX, far_);
-        if (vista > 0) {
+        if (far_ > Scenery::DRAW + 8) {  // the haze thins out to the far land's edge
+            const float vista = smoothstep(Scenery::DRAW + 8, FAR_MAX, far_);
             l.fog0 = mixf(l.fog0, l.fog0 * 1.4f, vista);
-            l.fog1 = mixf(l.fog1, far_ * 1.05f * clear, vista);
+            l.fog1 = std::max(l.fog1, far_ * 1.05f * clear);
         }
         SkyStyle &s = v->sky;
         s.zenith = mixc(mixc(c3(mixp(a.zenith, b.zenith)), c3(0x8C96A2), overcast * 0.7f), c3(0x0A1024), night);
@@ -1515,6 +1526,18 @@ private:
         }
         challenges(dt);
         meteorites(dt);
+        for (int i = 0; i < world_.landform_count(); ++i) {  // a summit reached: the view, the map below, a reward
+            const V3 top = world_.summit(i);
+            if (!(summits_ >> i & 1) && world_.landform(i).region < world_.open_regions && flat_dist(top, truck_.p) < 14 && truck_.p.y > top.y - 4) {
+                summits_ = uint16_t(summits_ | 1 << i);
+                const int pay = int(90 * REGION_PAY[world_.landform(i).region]);
+                earn(pay);
+                rep_ += 8;
+                reveal(top, 320);
+                toast("%s: the summit! +%d Marks, the land below mapped", world_.summit_name(i), pay);
+                events_ |= EV_LEVEL | EV_FANFARE | EV_SAVE;
+            }
+        }
         for (int i = 0; i < World::CRATES; ++i) {  // a crate found: a colour inside (the first four), else Marks
             if (!(crates_ >> i & 1) && world_.crate(i).z < BAND * float(world_.open_regions) && flat_dist(world_.crate(i), truck_.p) < 3.6f) {
                 crates_ = uint16_t(crates_ | 1 << i);
@@ -2375,8 +2398,8 @@ private:
             for (int c = 0; c < world_.challenge_count(); ++c) {
                 trails += int(ch_done_ >> c & 1);
             }
-            snprintf(menu_.body, sizeof(menu_.body), "%d of %d trails  ·  %d jobs  ·  %.1f km  ·  %d Marks earned  ·  %d rep", trails, world_.challenge_count(),
-                     jobs_done_, double(distance_ / 1000), lifetime_, rep_);
+            snprintf(menu_.body, sizeof(menu_.body), "%d of %d trails  ·  %d of %d summits  ·  %d jobs  ·  %.1f km  ·  %d Marks earned  ·  %d rep", trails,
+                     world_.challenge_count(), popcount(summits_), world_.landform_count(), jobs_done_, double(distance_ / 1000), lifetime_, rep_);
             for (int r = 0; r < NREGIONS; ++r) {
                 int have = 0, all = 0;
                 for (int s = 0; s < world_.site_count(); ++s) {
@@ -3272,6 +3295,19 @@ private:
             float sx, sy;
             to_px(world_.site(s).p.x, world_.site(s).p.z, &sx, &sy);
             mark(fb, sx, sy, s, true);
+        }
+        for (int i = 0; i < world_.landform_count(); ++i) {  // summits: a little peak, blue till reached, then green
+            if (world_.landform(i).region >= world_.open_regions) {
+                continue;
+            }
+            float sx, sy;
+            to_px(world_.summit(i).x, world_.summit(i).z, &sx, &sy);
+            const uint16_t col = summits_ >> i & 1 ? rgb(110, 210, 110) : rgb(110, 170, 255);
+            for (int e = 0; e < 4; ++e) {
+                for (int q = -e; q <= e; ++q) {
+                    px(fb, int(sx) + q, int(sy) - 3 + e, col);
+                }
+            }
         }
         for (int c = 0; c < world_.challenge_count(); ++c) {  // trailheads found: an orange flag, green once done
             if (!(ch_found_ >> c & 1)) {
