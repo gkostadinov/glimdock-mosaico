@@ -439,21 +439,27 @@ void World::build(uint32_t seed)
         }
     }
     make_challenges(r);
+    Rng cr(seed ^ 0xC2A7Eu);  // (the second two of each region's crates from their own stream: the first land's first eight stay put)
     for (int i = 0; i < CRATES; ++i) {  // crates: off the trails, by rocks or in the woods, away from camps and places
-        const int reg = i / 2;
+        const int reg = i < 2 * NREGIONS ? i / 2 : (i - 2 * NREGIONS) / 2;
+        Rng &rr = i < 2 * NREGIONS ? r : cr;
         V3 best{0, 0, float(reg) * BAND + 180};
         float score = -1e9f;
         for (int tries = 0; tries < 40; ++tries) {
-            const V3 p{r.range(-HALF_W + 90, HALF_W - 90), 0, float(reg) * BAND + r.range(40, BAND - 50)};
+            const V3 p{rr.range(-HALF_W + 90, HALF_W - 90), 0, float(reg) * BAND + rr.range(40, BAND - 50)};
             float near_site = 1e9f;
             for (int s = 0; s < n_sites_; ++s) {
                 near_site = std::min(near_site, length(V3{sites_[s].p.x - p.x, 0, sites_[s].p.z - p.z}));
             }
             float level;
-            if (near_site < 45 || trail_distance(p.x, p.z) < 18 || water(p.x, p.z, &level) || (i & 1 && length(V3{crates_[i - 1].x - p.x, 0, crates_[i - 1].z - p.z}) < 150)) {
+            bool crowded = false;  // apart from the region's other crates
+            for (int k = 0; k < i; ++k) {
+                crowded = crowded || (region_at(crates_[k].z) == reg && length(V3{crates_[k].x - p.x, 0, crates_[k].z - p.z}) < (i < 2 * NREGIONS ? 150.f : 110.f));
+            }
+            if (near_site < 45 || trail_distance(p.x, p.z) < 18 || water(p.x, p.z, &level) || crowded) {
                 continue;
             }
-            const float sc = rockiness(p.x, p.z) + vnoise(p.x / 40, p.z / 40, 31 + salt_) + r.f() * 0.3f;  // a rock field or a wood
+            const float sc = rockiness(p.x, p.z) + vnoise(p.x / 40, p.z / 40, 31 + salt_) + rr.f() * 0.3f;  // a rock field or a wood
             if (sc > score) {
                 score = sc, best = p;
             }

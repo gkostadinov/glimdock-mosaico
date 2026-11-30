@@ -37,7 +37,7 @@ const PartInfo PARTS[NPARTS] = {
     {"Armour", 4, {0, 300, 850, 2000}, {"None", "Skid plate", "Sliders", "Full armour"}},
     {"Rack", 4, {0, 250, 700, 1600}, {"1 crate", "Rack, 2 crates", "3 crates", "4 crates"}},
 };
-const int REP_GATE[NREGIONS] = {0, 60, 200, 450};  // reputation that opens each region
+const int REP_GATE[NREGIONS] = {0, 120, 400, 900};  // reputation that opens each region (with a deed in the one before: region_done)
 const float REGION_PAY[NREGIONS] = {1, 1.4f, 1.9f, 2.6f};
 const int LIVERY_PRICE = 150;
 const char *const SURFACE_NAMES[NMATS][NREGIONS] = {
@@ -67,14 +67,14 @@ const V3 HULL[] = {
 // The trucks: what they are like, and how many challenge trails unlock each.
 struct TruckInfo {
     const char *name, *what;
-    int trails;
+    int trails, price;  // challenge trails that unlock it, or Marks that buy it
     float mass, power, drive, top, steer, inertia;
     int crates;  // carried without the rack
 };
 const TruckInfo TRUCKS[NBODIES] = {
-    {"Ridgeback", "The pickup: a bit of everything", 0, 1650, 1, 1, 1, 0.6f, 1, 1},
-    {"Burro", "Short and nimble: the best climber, carries little", 2, 1350, 0.9f, 1.f, 0.95f, 0.7f, 0.75f, 1},
-    {"Bison", "A big wagon: strong and steady, three crates under its canopy", 5, 2050, 1.25f, 1.25f, 0.9f, 0.52f, 1.35f, 3},
+    {"Ridgeback", "The pickup: a bit of everything", 0, 0, 1650, 1, 1, 1, 0.6f, 1, 1},
+    {"Burro", "Short and nimble: the best climber, carries little", 2, 2500, 1350, 0.9f, 1.f, 0.95f, 0.7f, 0.75f, 1},
+    {"Bison", "A big wagon: strong and steady, three crates under its canopy", 5, 6500, 2050, 1.25f, 1.25f, 0.9f, 0.52f, 1.35f, 3},
 };
 
 enum JobKind : uint8_t { J_NONE, J_DELIVER, J_SCOUT, J_OLD_TRIAL, J_RECOVER };  // (a trial in an old save is dropped)
@@ -236,7 +236,7 @@ public:
         if (!r.ok) {
             return false;
         }
-        ch_found_ = uint16_t(ch_found & 0xFFF), ch_done_ = uint16_t(ch_done & 0xFFF), crates_ = uint16_t(crates & 0xFF), anchors_ = std::min<int>(anchors, 9), meteors_got_ = meteors_got;
+        ch_found_ = uint16_t(ch_found & 0xFFF), ch_done_ = uint16_t(ch_done & 0xFFF), crates_ = uint16_t(crates), anchors_ = std::min<int>(anchors, 9), meteors_got_ = meteors_got;
         vehicles_ = uint8_t((vehicles | 1) & ((1 << NBODIES) - 1));
         vehicle_ = vehicle < NBODIES && (vehicles_ >> vehicle & 1) ? vehicle : 0;
         if (seed != world_.seed()) {
@@ -359,6 +359,7 @@ public:
 
     void step(float dt, const Input &input) override
     {
+        dt_avg_ += (std::min(dt, 0.2f) - dt_avg_) * 0.05f;  // the frames' pace (for the vistas)
         dt = std::min(dt, 0.1f);
         toasts(dt);
         // the player's buttons and menu, first
@@ -546,12 +547,15 @@ public:
             draw_tilt(fb);
         }
         prof_.mark(1);
-        if (clock_us) {  // the vistas as far as the frame time allows (none where frames are already slow)
+        if (clock_us) {  // the vistas as far as the frames allow: none where they are already slow
+            // (the drawing's own time, and the frames' pace: a frame that misses the panel's beat halves it)
             render_avg_ += (float(clock_us() - render_t0) * 1e-3f - render_avg_) * 0.1f;
-            if (render_avg_ > FAR_SLOW_MS) {
-                far_ = far_ < Scenery::DRAW + 20 ? 0.f : far_ - 3;
-            } else if (render_avg_ < FAR_SLOW_MS - 3.5f) {
-                far_ = std::min(FAR_MAX, far_ + 0.5f);
+            far_wait_ = std::max(0, far_wait_ - 1);
+            if (render_avg_ > FAR_SLOW_MS || dt_avg_ > 1.f / 27.5f) {
+                far_ = far_ < Scenery::DRAW + 20 ? 0.f : far_ - 2;
+                far_wait_ = 90;  // then three seconds before it may grow again
+            } else if (far_wait_ == 0 && render_avg_ < FAR_SLOW_MS - 3 && dt_avg_ < 1.f / 29.f) {
+                far_ = std::min(FAR_MAX, far_ + 0.25f);
             }
         }
     }
@@ -592,6 +596,27 @@ public:
             out->ambient_rain = weather_.rain;
             out->ambient_birds = (reg == PINE || reg == AUTUMN) && night < 0.3f && weather_.rain < 0.3f ? 0.7f : 0.f;
             out->ambient_crickets = night > 0.6f && reg != SNOW && weather_.rain < 0.3f ? 0.6f : 0.f;
+            // round the truck: the tyres on what they roll on (the most wheels' ground), water, the winch
+            int kinds[8] = {}, best = 0, on = 0;
+            for (const VehicleWheel &wh : truck_.wheel) {
+                if (wh.contact && !wh.water) {
+                    static const uint8_t GROUND[7] = {1, 2, 3, 4, 5, 6, 7};  // SurfaceKind: hard, dust, mud, sand, powder, ice, turf
+                    const int k = GROUND[std::min<int>(world_.surface_look(wh.surface).kind, 6)];
+                    best = ++kinds[k] > kinds[best] ? k : best;
+                    ++on;
+                }
+            }
+            const float roll = clampf(fabsf(truck_.speed()) / 9, 0, 1), spin = out->engine_slip;
+            out->crunch = clampf((roll * 0.85f + spin * 0.6f) * float(on) / 4, 0, 1);
+            out->ground = uint8_t(on ? best : 0);
+            float level;
+            const float depth = world_.water(truck_.p.x, truck_.p.z, &level) ? level - world_.ground(truck_.p.x, truck_.p.z) : 0;
+            out->wade = depth > 0.05f ? clampf(depth / 0.8f, 0.2f, 1) * clampf(fabsf(truck_.speed()) / 3, 0.25f, 1) : 0;
+            out->reel = truck_.winch_on && truck_.reeling ? clampf(1 - 0.6f * truck_.tension / std::max(1.f, truck_.winch_force), 0.2f, 1) : 0;
+            out->strain = truck_.winch_on ? clampf(truck_.tension / std::max(1.f, truck_.winch_force), 0, 1) : 0;
+            const int base = nearest_base(truck_.p);
+            out->music = uint8_t(night > 0.6f ? 3 : base >= 0 && flat_dist(world_.site(base).p, truck_.p) < 30 ? 2 : 1);
+            out->key = uint8_t(reg);
         }
     }
 
@@ -676,7 +701,8 @@ private:
     uint16_t relief_[EXX * EXZ] = {};  // the map's cells, shaded when it opens
     int region_ = 0, last_region_ = 0;
     float knock_wait_ = 0, flipped_for_ = 0, explore_wait_ = 0, low_fuel_warned_ = 0, gate_wait_ = 0, deep_wait_ = 0, save_wait_ = 0;
-    bool rolled_ = false, in_hit_ = false;
+    bool rolled_ = false, in_hit_ = false, in_thud_ = false;
+    float air_t_ = 0;  // how long all four wheels have been off the ground
     Weather weather_, weather_goal_;
     float weather_wait_ = 60;
     MoteKind mote_ = MOTE_LEAF;
@@ -699,8 +725,9 @@ private:
     bool tilt_ = true;          // steering by tilt (a tap anywhere acts), else two thumbs (only the top band acts)
     // the vistas: the far land's reach (m), grown while the frames have time to spare (with a clock), and
     // the frame time it follows (a running average, ms)
-    static constexpr float FAR_MAX = 112, FAR_SLOW_MS = 28;
-    float far_ = clock_us ? 0.f : FAR_MAX, render_avg_ = 0;
+    static constexpr float FAR_MAX = 112, FAR_SLOW_MS = 26;
+    float far_ = clock_us ? 0.f : FAR_MAX, render_avg_ = 0, dt_avg_ = 1.f / 30;
+    int far_wait_ = 0;
     float ch_lost_wait_ = 0;
     int anchors_ = 2, vehicle_ = 0, vehicles_ = 1, meteors_got_ = 0, opened_ = 1, owed_ = 0;
     // meteorites: falling at night, glowing where they land, winched out for Marks
@@ -885,15 +912,30 @@ private:
     {
         return std::min(vehicle_ == BURRO ? 2 : 4, TRUCKS[vehicle_].crates + tiers_[P_RACK]);
     }
-    // Regions open: by reputation, and never closing again once open.
+    // Regions open: by reputation, and a deed done in the region before (a cabin open again, or one of its
+    // challenge trails run); never closing again once open.
     int open_regions()
     {
         int n = 1;
-        while (n < NREGIONS && rep_ >= REP_GATE[n]) {
+        while (n < NREGIONS && rep_ >= REP_GATE[n] && region_done(n - 1)) {
             ++n;
         }
         opened_ = std::max(opened_, n);
         return opened_;
+    }
+    bool region_done(int r) const
+    {
+        for (int s = 0; s < world_.site_count(); ++s) {
+            if (world_.site(s).region == r && world_.site(s).kind == CABIN && (restored_ >> s & 1)) {
+                return true;
+            }
+        }
+        for (int t = 0; t < world_.challenge_count(); ++t) {
+            if (world_.challenge(t).region == r && (ch_done_ >> t & 1)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // Where a camp's spot to park is: in front of its workshop, facing out.
@@ -1249,10 +1291,13 @@ private:
                 truck_.v.z *= -0.3f;
             }
             if (gate_wait_ <= 0 && !demo_) {
-                if (fabsf(truck_.p.x - world_.gate(world_.open_regions - 1).x) < 30) {
-                    toast("The pass to %s opens at %d reputation", region_name(world_.open_regions), REP_GATE[world_.open_regions]);
+                const int r = world_.open_regions;
+                if (fabsf(truck_.p.x - world_.gate(r - 1).x) >= 30) {
+                    toast("The ridge is closed off here: the pass is at the gate");
+                } else if (rep_ < REP_GATE[r]) {
+                    toast("The pass to %s opens at %d reputation", region_name(r), REP_GATE[r]);
                 } else {
-                    toast("The ridge is closed off here: the pass to %s opens at %d rep", region_name(world_.open_regions), REP_GATE[world_.open_regions]);
+                    toast("Pass to %s: open a cabin or run a trail here first", region_name(r));
                 }
                 gate_wait_ = 6;
             }
@@ -1323,6 +1368,14 @@ private:
         } else if (truck_.impact < 2.f) {
             in_hit_ = false;
         }
+        const bool aired = truck_.airborne();
+        if ((!aired && air_t_ > 0.35f) || (truck_.impact > 1.6f && !in_hit_ && !in_thud_)) {  // a landing: a thud
+            events_ |= EV_THUD;
+            in_thud_ = true;
+        } else if (truck_.impact < 1.f) {
+            in_thud_ = false;
+        }
+        air_t_ = aired ? air_t_ + dt : 0.f;
         if (condition_ < 0.3f && fx_.rng.f() < dt * 5) {  // limping: smoke from under the bonnet
             fx_.emit(FX_SMOKE, truck_.at({fx_.rng.range(-0.3f, 0.3f), 0.62f, 1.4f}), truck_.v * 0.6f + V3{0, 0.8f, 0}, 0.12f, 1.4f, 0x58585A, 0.7f, 0.5f);
         }
@@ -1456,10 +1509,20 @@ private:
                 for (int k = SHOP_LIVERIES; k < NLIVERIES; ++k) {
                     got += int(owned_ >> k & 1);
                 }
+                int cheapest = -1;  // the part whose next tier costs least (a crate of spares fits it)
+                for (int p = 0; p < NPARTS; ++p) {
+                    if (tiers_[p] + 1 < PARTS[p].tiers && (cheapest < 0 || PARTS[p].price[tiers_[p] + 1] < PARTS[cheapest].price[tiers_[cheapest] + 1])) {
+                        cheapest = p;
+                    }
+                }
                 if (got < NLIVERIES - SHOP_LIVERIES) {
                     const int lv = SHOP_LIVERIES + got;
                     owned_ |= 1 << lv;
                     toast("A crate! Inside: %s paint (in the paint shop)", livery(lv).name);
+                } else if (popcount(crates_) % 3 == 0 && cheapest >= 0) {
+                    ++tiers_[cheapest];
+                    apply_parts();
+                    toast("A crate of spares: %s fitted", PARTS[cheapest].what[tiers_[cheapest]]);
                 } else {
                     const int pay = int(120 * REGION_PAY[region_at(world_.crate(i).z)]);
                     earn(pay);
@@ -1734,9 +1797,15 @@ private:
         }
     }
 
+    // Fuel by the litre where the camp is: dearer the farther out (it comes up the passes by truck).
+    float fuel_price() const
+    {
+        static const float PRICE[NREGIONS] = {1.5f, 2.f, 2.6f, 3.2f};
+        return PRICE[std::clamp<int>(world_.site(camp_).region, 0, NREGIONS - 1)];
+    }
     int service_cost() const
     {
-        return int((tank() - fuel_) * 1.5f + 0.5f) + (cans_max() - cans_) * 15 + int((1 - condition_) * 250 + 0.5f);
+        return int((tank() - fuel_) * fuel_price() + 0.5f) + (cans_max() - cans_) * 15 + int((1 - condition_) * 250 + 0.5f);
     }
 
     // Fuel, cans and repairs, as far as the Marks go (the camp helps a broke driver out).
@@ -1751,8 +1820,8 @@ private:
             owed_ = std::min(DEBT_MAX, owed_ + int((0.25f - condition_) * 250 + 0.5f));
             condition_ = 0.25f;
         }
-        const int fuel_cost = std::min(marks_, int((tank() - fuel_) * 1.5f + 0.5f) + (cans_max() - cans_) * 15);
-        fuel_ = std::min(tank(), fuel_ + float(fuel_cost) / 1.5f);
+        const int fuel_cost = std::min(marks_, int((tank() - fuel_) * fuel_price() + 0.5f) + (cans_max() - cans_) * 15);
+        fuel_ = std::min(tank(), fuel_ + float(fuel_cost) / fuel_price());
         if (fuel_ >= tank() - 0.5f) {
             fuel_ = tank(), cans_ = cans_max();
         }
@@ -2096,7 +2165,7 @@ private:
         truck_.anchor = anchor;
         truck_.cable = length(anchor - truck_.at(truck_.winch_mount));
         truck_.winch_on = truck_.reeling = true;
-        events_ |= EV_POWER;
+        events_ |= EV_CLUNK;
     }
 
     // Tap: hook and reel in; tap: hold (it takes up slack, and lets cable out as
@@ -2105,12 +2174,14 @@ private:
     {
         if (truck_.winch_on && truck_.reeling && !pulling()) {
             truck_.reeling = false;
+            events_ |= EV_CLUNK;
             toast("Holding: drive away to let cable out");
             return;
         }
         if (truck_.winch_on) {
             truck_.winch_on = truck_.reeling = false;
             hooked_ = -1, stranded_hooked_ = false;
+            events_ |= EV_CLUNK;
             toast("Winch released");
             return;
         }
@@ -2129,7 +2200,6 @@ private:
         stranded_hooked_ = job_.kind == J_RECOVER && length(anchor - (stranded_ + V3{0, 0.9f, 0})) < 0.5f;
         if (stranded_hooked_) {
             toast("Hooked it: hold still while the winch drags it out");
-            events_ |= EV_POWER;
             return;
         }
         for (int i = 0; i < MAX_METEORS; ++i) {
@@ -2138,7 +2208,6 @@ private:
             }
         }
         toast("%s", hooked_ >= 0 ? "Hooked the meteorite: hold still while it winches out" : "Winching: drive gently with it");
-        events_ |= EV_POWER;
     }
 
     // ---- menus -------------------------------------------------------------------------------------
@@ -2296,8 +2365,10 @@ private:
                 }
                 if (r < open_regions()) {
                     snprintf(note, sizeof(note), "%d of %d", have, all);
-                } else {
+                } else if (rep_ < REP_GATE[r]) {
                     snprintf(note, sizeof(note), "%d rep", REP_GATE[r]);
+                } else {
+                    snprintf(note, sizeof(note), "a deed in %s", r > 0 ? region_name(r - 1) : "");
                 }
                 row(r, r < world_.open_regions, note, "%s", region_name(r));
             }
@@ -2394,9 +2465,9 @@ private:
                 } else if (have) {
                     snprintf(note, sizeof(note), "ready");
                 } else {
-                    snprintf(note, sizeof(note), "%d trails", TRUCKS[t].trails);
+                    snprintf(note, sizeof(note), "%d trails or %d.%dk", TRUCKS[t].trails, TRUCKS[t].price / 1000, TRUCKS[t].price % 1000 / 100);
                 }
-                row(t, have && t != vehicle_, note, "%s", TRUCKS[t].name);
+                row(t, (have && t != vehicle_) || (!have && marks_ >= TRUCKS[t].price), note, "%s%s", TRUCKS[t].name, have ? "" : ": buy it");
             }
             snprintf(menu_.close, sizeof(menu_.close), "Back");
             break;
@@ -2541,6 +2612,14 @@ private:
             open_menu(c == 0 ? M_GARAGE : c == 1 ? M_GARAGE2 : c == 2 ? M_PAINT : c == 3 ? M_TRUCKS : M_HUB);
             return;
         case M_TRUCKS:
+            if (c >= 0 && c < NBODIES && !(vehicles_ >> c & 1) && marks_ >= TRUCKS[c].price) {  // bought: in the garage, ready
+                marks_ -= TRUCKS[c].price;
+                vehicles_ = uint8_t(vehicles_ | 1 << c);
+                toast("Bought the %s: it waits in the garage", TRUCKS[c].name);
+                events_ |= EV_LEVEL | EV_SAVE;
+                open_menu(M_TRUCKS);
+                return;
+            }
             if (c >= 0 && c < NBODIES && c != vehicle_ && (vehicles_ >> c & 1) && job_.kind != J_DELIVER) {
                 vehicle_ = c;
                 apply_parts();

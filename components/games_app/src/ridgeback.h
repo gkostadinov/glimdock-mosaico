@@ -144,8 +144,8 @@ public:
     {
         return challenges_[i];
     }
-    // Crates hidden off the trails, two a region (cosmetics inside).
-    static constexpr int CRATES = 2 * NREGIONS;
+    // Crates hidden off the trails, four a region (paint, spares, Marks inside).
+    static constexpr int CRATES = 4 * NREGIONS;
     V3 crate(int i) const
     {
         return crates_[i];

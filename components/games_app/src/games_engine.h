@@ -25,6 +25,8 @@ enum : uint32_t {
     EV_WARN = 1u << 5,    // running low (oil, time, height)
     EV_SAVE = 1u << 6,    // progress worth keeping now: the app saves the game's blob (save())
     EV_SPLASH = 1u << 7,  // into water
+    EV_CLUNK = 1u << 8,   // metal on metal: a hook on, a winch let go, a stake driven
+    EV_THUD = 1u << 9,    // a hard landing
 };
 
 // Steering in -1..1 (x right, y forward or up the screen) from a finger or a
@@ -105,6 +107,11 @@ struct Hud {
     // The world's sound bed while the game is played, 0..1 each: wind (with its
     // gusts), rain, birds (day, woods), crickets (night).
     float ambient_wind = 0, ambient_rain = 0, ambient_birds = 0, ambient_crickets = 0;
+    // Round the truck, 0..1: its tyres rolling (crunch) and on what (ground: games_audio.h's AudioState),
+    // water at the wheels, a winch reeling and its cable's strain; the music's mood (0 none, 1 the open land,
+    // 2 a camp, 3 night) and key (whose tunes, 0..3).
+    float crunch = 0, wade = 0, reel = 0, strain = 0;
+    uint8_t ground = 0, music = 0, key = 0;
 };
 
 class Game {
