@@ -17,9 +17,11 @@
     up to each; reach a summit's cairn and the land below goes on the map, and
     the camera draws back for the view.
   - **Wildlife:** deer, foxes, boar, jackrabbits, coyotes, goats and hares that
-    bolt as you come; each kind seen goes in the logbook.
-  - **Challenge trails** marked by flags unlock two more trucks, which you can
+    bolt as you come; each kind seen (or photographed) goes in the logbook.
+  - **Challenge trails** marked by flags unlock four more trucks, which you can
     also buy.
+  - **Pins:** tap a place, trail or summit on the map, and the compass and a
+    beam lead there.
   - **Meteorites** fall at night and glow from afar.
   - **Crates** hold paint, spares and Marks.
   - **The passes** open with reputation and a deed in the region before: a
