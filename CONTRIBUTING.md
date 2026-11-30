@@ -83,7 +83,7 @@ What the measurements taught so far:
   outline; a wheel builder) and `games_vehicle.h` (a 4x4 on springs, dampers
   and anti-roll bars, rim-sampled wheels, grip by load and surface, lockers,
   low range, a winch; and what its tyres throw up and the body wears). Ridge
-  Rally's dust uses `games_fx.h`; Ridgeback uses them all.
+  Rally's dust uses `games_fx.h`.
 - **A game's own buttons, messages, menus and progress** (`games_engine.h`):
   `Hud::button` shows up to four buttons along the bottom (taps come back as
   `Input::button`), `Hud::toast` a message for a moment, `Game::menu()` a card
@@ -97,13 +97,12 @@ What the measurements taught so far:
   and the voxel terrain draw column by column into a transposed frame, so
   their writes run along memory, and the voxel map keeps height and colour
   side by side. The 10-second `games:` log line gives each game's drawing time
-  by section; nine run at about 30 fps. Ridgeback, an open 3D world with a
-  detailed truck, runs at about 23: code runs from PSRAM on this board, so each
-  polygon and each library call costs far more than on a computer. Its log line
-  breaks the scene down by kind (land, trees, truck, sky...); what made the
-  difference was fewer calls, not fewer pixels: integer powers for `powf`,
-  colour tables for the sky, lit colours cached per land cell, LOD cells and
-  trees, one sine per wheel, decals sharing their face's light.
+  by section; they run at about 30 fps. Code runs from PSRAM on this board, so
+  each polygon and each library call costs far more than on a computer: what
+  makes the difference is fewer calls, not fewer pixels (integer powers for
+  `powf`, colour tables for the sky, cached lit colours). Ridgeback, the
+  off-road game that grew up here, has moved to its own repository
+  ([gkostadinov/ridgeback](https://github.com/gkostadinov/ridgeback)), engine and all.
 
 ## Checks
 
@@ -145,7 +144,7 @@ The shell registers RPCs on service `0x4744` (18244), callable with
 | 54 · 67 | seconds (starts) / none (result) | Time spent in every LVGL timer callback, by address (symbolise with `addr2line`). |
 | 54 · 70 | none | Internal and DMA memory (free, largest block, lowest, blocks) and every task whose stack is in internal RAM, with its unused bytes. |
 | 24 | none | Camera facing and why (front or rear: the swivel and turn checks, the button, or face ID, which sets front when it recognises someone). |
-| 30 | app (`00` launcher … `07` Gallery, `08` Webcam, `09` Interaction, `0A` Calculator, `0B` VPN, `0C` Games, `0D` Notes), then a Tools tab (`00` torch, `01` level, `02` compass; the old `03`–`05` open Calculator, Interaction and Webcam), a Glimdock page (`00` Systems, `01` Clock, … `0A` Agents) or a game's title screen (`00` Ember Crypt … `05` Ridge Rally, `06` Tiltway, `07` Grid Siege, `08` Echo Court, `09` Ridgeback, `FF` the picker) | Opens an app. |
+| 30 | app (`00` launcher … `07` Gallery, `08` Webcam, `09` Interaction, `0A` Calculator, `0B` VPN, `0C` Games, `0D` Notes), then a Tools tab (`00` torch, `01` level, `02` compass; the old `03`–`05` open Calculator, Interaction and Webcam), a Glimdock page (`00` Systems, `01` Clock, … `0A` Agents) or a game's title screen (`00` Ember Crypt … `05` Ridge Rally, `06` Tiltway, `07` Grid Siege, `08` Echo Court, `FF` the picker) | Opens an app. |
 | 40 | op `00` status; `01` begin (u32 size), `02` chunk, `03` commit, `04` abort; `05` status from an offset (u32) | The board configuration that `tools/mosaico-config.py` reads and writes. The status is longer than one reply: read it with `05` a page at a time until an empty page. |
 | 41, 42 | text / `01`, `00` | Swifty says something / listens. |
 | 43 | seconds, `01` (encode with no computer watching), rotation ÷ 90 + 1, `02` (YUV420) | A timed USB webcam session that ends by itself. |

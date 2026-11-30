@@ -13,7 +13,6 @@ std::unique_ptr<Game> make_rally();
 std::unique_ptr<Game> make_tiltway();
 std::unique_ptr<Game> make_siege();
 std::unique_ptr<Game> make_echo();
-std::unique_ptr<Game> make_ridgeback();
 
 std::unique_ptr<Game> make_game(int index)
 {
@@ -34,8 +33,6 @@ std::unique_ptr<Game> make_game(int index)
         return make_tiltway();
     case 7:
         return make_siege();
-    case 9:
-        return make_ridgeback();
     default:
         return make_echo();
     }

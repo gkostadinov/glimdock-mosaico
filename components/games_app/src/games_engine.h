@@ -11,9 +11,8 @@
 namespace games {
 
 constexpr int W = 240, H = 240;  // the game's frame
-// 0 Ember Crypt, 1 Starbore, 2 Skyglide, 3 Jellystorm, 4 Lunar Flip, 5 Ridge Rally, 6 Tiltway, 7 Grid Siege, 8 Echo Court,
-// 9 Ridgeback
-constexpr int GAME_COUNT = 10;
+// 0 Ember Crypt, 1 Starbore, 2 Skyglide, 3 Jellystorm, 4 Lunar Flip, 5 Ridge Rally, 6 Tiltway, 7 Grid Siege, 8 Echo Court
+constexpr int GAME_COUNT = 9;
 
 // What happened during a step, for sounds and haptics (take_events()).
 enum : uint32_t {
@@ -104,7 +103,7 @@ struct Hud {
     HudButton button[HUD_BUTTONS];  // the game's own buttons (Input::button)
     char toast[96] = "";            // a short message shown for a moment when toast_seq changes (two lines at most)
     uint32_t toast_seq = 0;
-    // A running engine (Ridgeback's truck): its revs and load, 0..1, which the
+    // A running engine (a driving game's truck): its revs and load, 0..1, which the
     // app hums on the speaker while the game is played (-1: none); with a
     // winch motor's whine and the grit of spinning tyres, 0..1.
     float engine = -1, engine_load = 0, engine_whine = 0, engine_slip = 0;
@@ -117,7 +116,7 @@ struct Hud {
     // 2 a camp, 3 night, 4 a moment: a summit's view, a cabin reopened) and key (whose tunes, 0..3).
     float crunch = 0, wade = 0, reel = 0, strain = 0;
     uint8_t ground = 0, music = 0, key = 0;
-    // A view the game wants seen bare (Ridgeback's summits), 0..1: past 0.5 the app hides its words, meters and
+    // A view the game wants seen bare (a vista), 0..1: past 0.5 the app hides its words, meters and
     // buttons (a tap anywhere is then the game's tap), and shows title large across the lower frame with
     // subtitle under it, when given.
     float cinematic = 0;
@@ -137,8 +136,7 @@ public:
     // Why the game ended, for the game-over card.
     virtual const char *ending() const = 0;
     // A developer's shortcut (an RPC on the board, a key on the desktop): op and arg are the game's own; true
-    // when it did something. Ridgeback: op 1 parks the truck by summit arg (of those in open regions), stopped, to
-    // see its view; op 2 reports what the view waits on, as a message.
+    // when it did something.
     virtual bool debug(int op, int arg)
     {
         (void)op, (void)arg;

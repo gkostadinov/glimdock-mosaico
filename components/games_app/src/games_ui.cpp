@@ -118,13 +118,6 @@ const Info INFO[games::GAME_COUNT] = {
         "Tilt to place the paddle: away for up  ·  move or twist as you hit to curve it  ·  tap to serve",
         {0xB0F8FF, 0x7A3CFF, 0x5AF0FF, 0x0C0A30, 0x22185A, 0x0A0826}
     },
-    {
-        "Ridgeback", "Four wild regions in a 4x4: crest the hills, find what's out there, winch on through.",
-        "Left thumb steers, right thumb drives (down brakes, backs up)  ·  drag along the top to turn the view, tap it for the menu",
-        "Tilt to steer, back to drive (or the module's pedals)  ·  drag to turn the view (it stays)  ·  tap for the menu, the minimap for the map",
-        "Tilt to steer, away to drive (or the module's pedals)  ·  drag to turn the view (it stays)  ·  tap for the menu, the minimap for the map",
-        {0xF2E2A8, 0x5E8E2E, 0xE8B048, 0x14200A, 0x26381A, 0x0E180A}
-    },
 };
 constexpr int THUMB = 104, FRAME_MS = 33, SAVE_CAP = 2048, LOG_CAP = 384;
 constexpr float LOOK_REACH = 150;  // px of drag to look right round the vehicle

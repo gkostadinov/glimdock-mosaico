@@ -12,8 +12,7 @@ add_executable(games-sim games_sim.cpp
     "${SRC}/games_picker.cpp" "${SRC}/games_common.cpp" "${SRC}/games_3d.cpp" "${SRC}/game_crypt.cpp" "${SRC}/game_starbore.cpp"
     "${SRC}/game_skyglide.cpp" "${SRC}/game_jellystorm.cpp" "${SRC}/game_pinball.cpp" "${SRC}/game_rally.cpp"
     "${SRC}/game_tiltway.cpp" "${SRC}/game_siege.cpp" "${SRC}/game_echo.cpp" "${SRC}/games_light.cpp" "${SRC}/games_fx.cpp"
-    "${SRC}/games_sky.cpp" "${SRC}/games_terrain.cpp" "${SRC}/games_model.cpp" "${SRC}/games_vehicle.cpp" "${SRC}/games_vehicle_fx.cpp"
-    "${SRC}/ridgeback_world.cpp" "${SRC}/ridgeback_truck.cpp" "${SRC}/ridgeback_draw.cpp" "${SRC}/game_ridgeback.cpp")
+    "${SRC}/games_sky.cpp" "${SRC}/games_terrain.cpp" "${SRC}/games_model.cpp" "${SRC}/games_vehicle.cpp" "${SRC}/games_vehicle_fx.cpp")
 target_include_directories(games-sim PRIVATE "${SRC}")
 target_compile_options(games-sim PRIVATE -Wall -Wextra)
 enable_testing()

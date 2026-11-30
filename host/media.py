@@ -47,7 +47,6 @@ GAMES = [
     ("tiltway", "Tiltway"),
     ("siege", "Grid Siege"),
     ("echo", "Echo Court"),
-    ("ridgeback", "Ridgeback"),
 ]
 
 # The web settings page as it looks with demo settings (no board needed).
@@ -357,14 +356,14 @@ def covers(raw, out_dir, page_png):
 
 
 def games_cover(out, raw):
-    """The ten games in play, five by two, each with its name."""
+    """The nine games in play, five by two, each with its name."""
     canvas = background(CORAL, (1330, H // 2))
     draw_text(
         canvas,
         "Games",
-        "Ten retro 3D games",
-        "A crypt crawl, a neon tunnel, a glider, a wave shooter, pinball, a rally, a marble run, a tank battle, a"
-        " paddle duel and an off-road expedition. Play by touch or tilt the board.",
+        "Nine retro 3D games",
+        "A crypt crawl, a neon tunnel, a glider, a wave shooter, pinball, a rally, a marble run, a tank battle and"
+        " a paddle duel. Play by touch or tilt the board.",
         CORAL,
         x=110,
         width=560,
@@ -438,8 +437,8 @@ CLIPS = [  # folder, eyebrow, title, subtitle, accent
     (
         "games",
         "Games",
-        "Ten retro 3D games",
-        "Ember Crypt, Starbore, Skyglide, Jellystorm, Lunar Flip, Ridge Rally, Tiltway, Grid Siege, Echo Court and Ridgeback.",
+        "Nine retro 3D games",
+        "Ember Crypt, Starbore, Skyglide, Jellystorm, Lunar Flip, Ridge Rally, Tiltway, Grid Siege and Echo Court.",
         CORAL,
     ),
     ("level", "Tools", "A spirit level, and more", "Torch, compass, calculator and a USB webcam mode.", CORAL),

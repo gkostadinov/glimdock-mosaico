@@ -2,40 +2,8 @@
 
 ## Unreleased
 
-- **Ridgeback**, a tenth game: an off-road expedition in a 4x4 across four
-  regions, from pine hills and autumn birches to red mesas and a snowy pass.
-  Crawl over rocks, through mud, sand, rivers and deep snow with low range,
-  lockers and aired-down tyres; the truck holds still on a slope when you stop.
-  Winch to a tree, a rock or a stake you drive in, lay traction boards when
-  stuck, patch the truck with a repair kit, and right a rolled truck with a
-  jack.
-  - **Camps:** jobs (cargo to deliver, places to scout, trucks stuck in the mud
-    to winch out, supplies that open an old cabin again), fuel (dearer the
-    farther out), repairs, paint and a garage of ten parts in four tiers, fitted
-    to each truck.
-  - **Summits:** big hills, ridges, mesas and peaks in every region, a track
-    up to each; reach a summit's cairn and the land below goes on the map. Stop
-    on top and the camera swings out over the drop, the HUD gives way to the
-    summit's name, and the music swells.
-  - **Wildlife:** deer, foxes, boar, jackrabbits, coyotes, goats and hares that
-    bolt as you come; each kind seen (or photographed) goes in the logbook's
-    album, which says where each one lives.
-  - **Challenge trails** marked by flags unlock four more trucks, which you can
-    also buy.
-  - **Pins:** tap a place, trail or summit on the map, and the compass and a
-    beam lead there.
-  - **Meteorites** fall at night and glow from afar.
-  - **Crates** hold paint, spares and Marks.
-  - **The passes** open with reputation and a deed in the region before: a
-    cabin opened again or a trail run.
-  - **Every new land** is its own: ground, mud, rocks, woods, places and names.
-  - **The world:** day turns to night; rain, dust and snow come and go; the
-    truck gets muddy, dusty, wet and snowed on. Wind, rain, birds and crickets
-    play under the engine's hum.
-  - **Controls:** tilt to steer (drag to turn the view, and it stays put), or
-    two thumbs; the Interaction module's buttons are pedals; a gauge warns
-    before a rollover.
-  - It never ends, and your progress is kept.
+- **Ridgeback**, the off-road expedition, has moved out of the Games app to its
+  own repository and runs as an app of its own: https://github.com/gkostadinov/ridgeback.
 - **Ridge Rally's dust** billows and drifts, its puddles splash and its knocks
   throw chips, with the new effects.
 - Games can have their own buttons, short messages, a menu card and saved
