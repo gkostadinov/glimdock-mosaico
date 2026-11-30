@@ -12,7 +12,7 @@
 namespace games {
 
 namespace {
-constexpr int RATE = 48000, CHUNK = 512;
+constexpr int RATE = 48000, CHUNK = 512, TUNE_LEN = 16;
 constexpr uint32_t HZ = 89478u;  // phase a sample for 1 Hz
 inline int32_t lvl(float v)      // 0..1 as 0..255
 {
@@ -67,9 +67,9 @@ void Mixer::play(Sound s)
 
 void Mixer::set(const AudioState &s)
 {
-    if (s.music != st_.music) {  // a new mood: a camp's motif on arriving, a rising phrase at dawn
-        if (s.music == 2 || (st_.music == 3 && s.music == 1)) {
-            music_wait_ = RATE * 3 / 4, phrase_left_ = 0;
+    if (s.music != st_.music) {  // a new mood: a camp's motif on arriving, a rising phrase at dawn, a moment's tune at once
+        if (s.music == 2 || s.music == 4 || (st_.music == 3 && s.music == 1)) {
+            music_wait_ = s.music == 4 ? RATE / 3 : RATE * 3 / 4, phrase_left_ = 0, tune_ = -1;
         }
     }
     st_ = s;
@@ -117,7 +117,10 @@ void Mixer::control()
     const int32_t load = lvl(s.load), slip = lvl(s.slip);
     g_.e_step = uint32_t(70 * 16 + 150 * 16 * revs_ / 255) * (HZ / 16);
     g_.w_step = uint32_t(330 * 16 + 300 * 16 * whine_ / 255) * (HZ / 16);
-    g_.e_amp = amp_ * (290 + 190 * load / 255) / 1000 * (140 + 115 * revs_ / 255) / 255;  // (idling it sits back: the land's sounds come through)
+    // (idling it sits back: the land's sounds come through; cruising under a phrase of music, or in a moment, it sits back further)
+    const bool phrase = s.music && (phrase_left_ > 0 || s.music == 4);
+    duck_ += ((phrase ? (s.music == 4 ? 140 : 90) * (255 - std::min<int32_t>(255, load * 3 / 2)) / 255 : 0) - duck_) / 8;
+    g_.e_amp = amp_ * (290 + 190 * load / 255) / 1000 * (140 + 115 * revs_ / 255) / 255 * (255 - duck_) / 255;
     g_.grit = 1500 + 3500 * load / 255 + 9000 * slip / 255;
     // the bed
     wind_ += (lvl(s.bed ? s.wind : 0) - wind_) / 4, rain_ += (lvl(s.bed ? s.rain : 0) - rain_) / 4;
@@ -155,7 +158,7 @@ void Mixer::control()
         static const int MAJ[5] = {0, 2, 4, 7, 9}, MIN[5] = {0, 3, 5, 7, 10};
         const int key = s.key & 3;
         const int *scale = key < 2 ? MAJ : MIN;
-        const bool night = s.music == 3, camp = s.music == 2;
+        const bool night = s.music == 3, camp = s.music == 2, moment = s.music == 4;
         auto hz_of = [&](int degree, int octave) {
             const int d = std::clamp(degree, 0, 9);
             return ROOT[key] * powf(2.f, float(scale[d % 5] + 12 * (d / 5 + octave)) / 12.f);
@@ -165,20 +168,29 @@ void Mixer::control()
             if ((phrase_gap_ -= CHUNK) <= 0) {
                 static const int STEP[6] = {-2, -1, -1, 1, 1, 2};
                 static const int MOTIF[4][4] = {{2, 4, 5, 4}, {5, 4, 2, 0}, {0, 1, 3, 2}, {7, 5, 4, 2}};  // (each region's: a phrase it comes back to)
-                // each region's two tunes (degrees of its scale, -1 a rest; lengths in eighths of a beat of 520 ms)
+                // each region's two tunes: sixteen notes (degrees of its scale, -1 a rest; lengths in steps of 240 ms,
+                // 330 at night), four bars, and a bass note under each bar (an octave below)
                 struct Tune {
-                    int8_t deg[8];
-                    uint8_t len[8];
+                    int8_t deg[TUNE_LEN];
+                    uint8_t len[TUNE_LEN];
+                    int8_t bass[TUNE_LEN / 4];
                 };
                 static const Tune TUNES[4][2] = {
-                    {{{4, 2, 0, 2, 4, 4, 4, -1}, {2, 1, 1, 1, 1, 1, 3, 1}}, {{0, 2, 4, 5, 4, 2, 1, 0}, {1, 1, 1, 2, 1, 1, 1, 3}}},  // pine: a walking song
-                    {{{5, 4, 2, 4, 5, 7, 5, -1}, {1, 1, 2, 1, 1, 1, 3, 1}}, {{2, 4, 5, 4, 2, 0, -1, 0}, {2, 1, 1, 1, 1, 2, 1, 3}}},  // birches: a lilt
-                    {{{0, 1, 2, 1, 0, 4, 3, -1}, {3, 1, 1, 1, 2, 2, 3, 1}}, {{3, 2, 1, 0, 1, 0, -1, 0}, {2, 1, 1, 2, 1, 3, 1, 3}}},  // mesas: a slow call
-                    {{{7, 5, 4, 2, 4, 2, 0, -1}, {2, 2, 1, 1, 2, 1, 3, 1}}, {{0, 2, 1, 0, 4, 2, -1, 0}, {2, 1, 1, 2, 2, 1, 1, 4}}},  // snow: a lament
+                    {{{4, 2, 0, 2, 4, 4, 4, -1, 5, 4, 2, 4, 2, 1, 0, -1}, {2, 1, 1, 1, 1, 1, 3, 1, 2, 1, 1, 1, 1, 1, 3, 1}, {0, 3, 4, 0}},  // pine: a walking song
+                     {{0, 2, 4, 5, 4, 2, 1, 0, 2, 4, 5, 7, 5, 4, 2, 0}, {1, 1, 1, 2, 1, 1, 1, 3, 1, 1, 1, 2, 1, 1, 1, 3}, {0, 4, 3, 0}}},
+                    {{{5, 4, 2, 4, 5, 7, 5, -1, 4, 2, 0, 2, 4, 2, 1, 0}, {1, 1, 2, 1, 1, 1, 3, 1, 1, 1, 2, 1, 1, 1, 1, 4}, {0, 3, 4, 0}},  // birches: a lilt
+                     {{2, 4, 5, 4, 2, 0, -1, 0, 1, 2, 4, 2, 1, 0, -1, 0}, {2, 1, 1, 1, 1, 2, 1, 3, 2, 1, 1, 1, 1, 2, 1, 3}, {0, 4, 3, 0}}},
+                    {{{0, 1, 2, 1, 0, 4, 3, -1, 3, 4, 5, 4, 3, 2, 1, 0}, {3, 1, 1, 1, 2, 2, 3, 1, 2, 1, 1, 2, 1, 1, 2, 4}, {0, 3, 1, 0}},  // mesas: a slow call
+                     {{3, 2, 1, 0, 1, 0, -1, 0, 4, 3, 2, 1, 2, 1, -1, 0}, {2, 1, 1, 2, 1, 3, 1, 3, 2, 1, 1, 2, 1, 3, 1, 4}, {0, 4, 3, 0}}},
+                    {{{7, 5, 4, 2, 4, 2, 0, -1, 2, 4, 5, 4, 2, 1, 0, -1}, {2, 2, 1, 1, 2, 1, 3, 1, 2, 1, 1, 2, 1, 1, 4, 1}, {0, 2, 3, 0}},  // snow: a lament
+                     {{0, 2, 1, 0, 4, 2, -1, 0, 5, 4, 2, 4, 1, 2, -1, 0}, {2, 1, 1, 2, 2, 1, 1, 4, 2, 1, 1, 2, 2, 1, 1, 4}, {0, 4, 3, 0}}},
                 };
                 int len = 0;
-                if (tune_ >= 0) {  // a tune: its next note (or rest)
+                if (tune_ >= 0) {  // a tune: its next note (or rest), and at each bar's start its bass
                     const Tune &t = TUNES[s.key & 3][tune_];
+                    if (tune_i_ % 4 == 0) {
+                        pluck(hz_of(t.bass[tune_i_ / 4], night ? -1 : 0), (58 << 20) / 100, moment ? 3.f : 2.2f);
+                    }
                     degree_ = t.deg[tune_i_], len = t.len[tune_i_], ++tune_i_;
                 } else if (motif_ >= 0 && motif_ < 4) {
                     degree_ = MOTIF[s.key & 3][motif_++];
@@ -186,14 +198,14 @@ void Mixer::control()
                     degree_ = std::clamp(degree_ + STEP[next() % 6], 0, 9);
                 }
                 if (degree_ >= 0) {
-                    pluck(hz_of(degree_, night ? 0 : 1), ((tune_ >= 0 ? 78 : 60 + int(next() % 41)) << 20) / 100, night ? 2.6f : 1.4f + float(next() % 8) * 0.1f);
+                    pluck(hz_of(degree_, night ? 0 : 1), ((tune_ >= 0 ? 78 : 60 + int(next() % 41)) << 20) / 100, night ? 2.6f : moment ? 2.4f : 1.4f + float(next() % 8) * 0.1f);
                 } else {
                     degree_ = 2;  // (a rest; the walk goes on from the middle)
                 }
-                phrase_gap_ = tune_ >= 0 ? RATE * len * (night ? 330 : 240) / 1000 : RATE * (night ? 600 + int(next() % 300) : 280 + int(next() % 240)) / 1000;
+                phrase_gap_ = tune_ >= 0 ? RATE * len * (night ? 330 : moment ? 380 : 240) / 1000 : RATE * (night ? 600 + int(next() % 300) : 280 + int(next() % 240)) / 1000;
                 if (--phrase_left_ == 0) {
                     tune_ = -1;
-                    music_wait_ = RATE * (camp ? 4 + int(next() % 6) : night ? 10 + int(next() % 11) : 6 + int(next() % 9));
+                    music_wait_ = RATE * (moment ? 3 : camp ? 4 + int(next() % 6) : night ? 10 + int(next() % 11) : 6 + int(next() % 9));
                 }
             }
         } else if (music_wait_ <= 0) {
@@ -201,11 +213,14 @@ void Mixer::control()
             degree_ = int(next() % 3) * 2;  // from the root, the third or the fifth
             motif_ = next() % 2 == 0 ? 0 : -1;  // half the phrases open with the region's own motif
             tune_ = next() % 5 < 2 ? int(next() % 2) : -1, tune_i_ = 0;  // two in five: one of the region's tunes, whole
+            if (moment) {  // a moment: the region's tunes in turn, slower, ringing longer
+                tune_ = moment_tune_, moment_tune_ ^= 1;
+            }
             if (tune_ >= 0) {
-                phrase_left_ = 8, motif_ = -1;
+                phrase_left_ = TUNE_LEN, motif_ = -1;
             }
             phrase_gap_ = 0;
-            if (camp || night) {  // a low root under it, ringing long
+            if (camp || night || moment) {  // a low root under it, ringing long
                 pluck(hz_of(0, -1), ((night ? 55 : 70) << 20) / 100, 3.2f);
                 phrase_gap_ = RATE * 2 / 5;
             }
@@ -384,7 +399,7 @@ int32_t Mixer::sample()
     }
     // the music: a soft drone under it (the key's root and fifth, swelling slowly), up to four plucks ringing
     // over it (a soft tone with a little second and third harmonic)
-    const int32_t d_target = st_.music ? 4096 : 0;
+    const int32_t d_target = st_.music == 4 ? 9000 : st_.music ? 4096 : 0;  // (a moment: the drone swells)
     drone_gain_ += drone_gain_ < d_target ? 1 : drone_gain_ > d_target ? -1 : 0;  // about 85 ms in or out
     if (drone_gain_ > 0) {
         static const uint32_t ROOT_HZ[4] = {196, 147, 165, 220};

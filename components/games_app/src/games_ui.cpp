@@ -233,6 +233,9 @@ struct {
     lv_obj_t *hud = nullptr, *h_score = nullptr, *h_line = nullptr, *h_fill = nullptr, *h_name = nullptr;
     lv_obj_t *h_name2 = nullptr, *h_track2 = nullptr, *h_fill2 = nullptr;  // a second meter (Ridge Rally's car)
     lv_obj_t *h_btn[games::HUD_BUTTONS] = {}, *h_toast = nullptr;  // the game's own buttons, its messages
+    lv_obj_t *h_track = nullptr, *h_title = nullptr, *h_sub = nullptr;  // the meter's track; a bare view's name and line
+    bool shown_bare = false;
+    char shown_title[32] = "", shown_sub[48] = "";
     bool two_thumbs = false;  // the game takes two thumbs (WANT_TWO_THUMBS) and Tilt is off
     Thumb finger[2] = {};
     Thumb look_finger = {};  // two thumbs: a finger along the top, looking around
@@ -1158,7 +1161,7 @@ void show_game_extras(const games::Hud &hud, const games::Menu &menu)
     }
     for (int i = 0; i < games::HUD_BUTTONS; ++i) {
         const games::HudButton &b = hud.button[i];
-        const bool shown = b.label[0] && !menu_up;
+        const bool shown = b.label[0] && !menu_up && hud.cinematic <= 0.5f;  // (a bare view: none, a tap is the game's)
         set_hidden(G.h_btn[i], !shown);
         if (!shown) {
             continue;
@@ -1305,6 +1308,26 @@ void tick(lv_timer_t *)
             set_bg_color(G.h_fill2, lv_color_hex(hud.meter2_color));
             G.shown_color2 = hud.meter2_color;
         }
+    }
+    // a view the game wants seen bare: the words and meters away, its name and a line in its bars
+    const bool bare = hud.cinematic > 0.5f;
+    if (bare != G.shown_bare) {
+        for (lv_obj_t *o : {G.h_score, G.h_line, G.h_name, G.h_track}) {
+            set_hidden(o, bare);
+        }
+        set_hidden(G.h_name2, bare || !two);
+        set_hidden(G.h_track2, bare || !two);
+        set_hidden(G.h_title, !bare);
+        set_hidden(G.h_sub, !bare);
+        G.shown_bare = bare;
+    }
+    if (bare && strcmp(hud.title, G.shown_title)) {
+        set_text(G.h_title, hud.title);
+        snprintf(G.shown_title, sizeof(G.shown_title), "%s", hud.title);
+    }
+    if (bare && strcmp(hud.subtitle, G.shown_sub)) {
+        set_text(G.h_sub, hud.subtitle);
+        snprintf(G.shown_sub, sizeof(G.shown_sub), "%s", hud.subtitle);
     }
     show_game_extras(hud, menu);
     const int best_now = hud.lifetime > 0 ? hud.lifetime : hud.score;  // a game that never ends: all it has earned
@@ -1523,7 +1546,7 @@ void build_hud(lv_obj_t *s)
     G.hud = layer(s, false);
     G.h_score = label(G.hud, "0", 0, 14, PANEL, TEXT, 30, true, LV_TEXT_ALIGN_CENTER);
     G.h_name = label(G.hud, "", 96, 52, 76, TEXT, 12, true, LV_TEXT_ALIGN_RIGHT);
-    lv_obj_t *track = box(G.hud, 180, 56, 120, 7, 4);
+    lv_obj_t *track = G.h_track = box(G.hud, 180, 56, 120, 7, 4);
     lv_obj_set_style_bg_color(track, lv_color_hex(0x000000), 0);
     lv_obj_set_style_bg_opa(track, LV_OPA_60, 0);
     G.h_fill = box(track, 0, 0, 120, 7, 4);
@@ -1556,6 +1579,10 @@ void build_hud(lv_obj_t *s)
     lv_obj_set_style_pad_ver(G.h_toast, 7, 0);
     lv_obj_set_height(G.h_toast, LV_SIZE_CONTENT);
     lv_obj_add_flag(G.h_toast, LV_OBJ_FLAG_HIDDEN);
+    G.h_title = label(G.hud, "", 0, 8, PANEL, TEXT, 30, true, LV_TEXT_ALIGN_CENTER);  // (in the game's bars)
+    G.h_sub = label(G.hud, "", 0, 448, PANEL, TEXT, 15, false, LV_TEXT_ALIGN_CENTER);
+    lv_obj_add_flag(G.h_title, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(G.h_sub, LV_OBJ_FLAG_HIDDEN);
     G.h_ready = label(G.hud, "Hold the board the way you'll play", 40, 170, PANEL - 80, TEXT, 20, true, LV_TEXT_ALIGN_CENTER);
     G.h_count = label(G.hud, "3", 0, 206, PANEL, TEXT, 64, true, LV_TEXT_ALIGN_CENTER);
     lv_obj_add_flag(G.h_ready, LV_OBJ_FLAG_HIDDEN);

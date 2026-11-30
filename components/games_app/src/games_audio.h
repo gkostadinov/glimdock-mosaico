@@ -37,7 +37,7 @@ struct AudioState {
     float wade = 0;      // water at the wheels while moving
     float reel = 0;      // a winch reeling in (its pace)
     float strain = 0;    // the cable's tension (of the winch's pull)
-    uint8_t music = 0;   // the mood: 0 none, 1 the open land, 2 at a camp, 3 night
+    uint8_t music = 0;   // the mood: 0 none, 1 the open land, 2 at a camp, 3 night, 4 a moment (a summit's view, a cabin reopened)
     uint8_t key = 0;     // whose tunes: 0..3 (a region's scale)
 };
 
@@ -105,7 +105,8 @@ private:
     int32_t drone_gain_ = 0;
     static constexpr int PLUCKS = 4;
     Pluck pluck_[PLUCKS];
-    int music_wait_ = 48000 * 6, phrase_left_ = 0, phrase_gap_ = 0, degree_ = 0, motif_ = -1, tune_ = -1, tune_i_ = 0;
+    int music_wait_ = 48000 * 6, phrase_left_ = 0, phrase_gap_ = 0, degree_ = 0, motif_ = -1, tune_ = -1, tune_i_ = 0, moment_tune_ = 0;
+    int32_t duck_ = 0;  // the engine sitting back while a phrase plays (0..255)
     int chunk_ = 0;  // samples into the current 512-sample control chunk
 
     uint32_t next()

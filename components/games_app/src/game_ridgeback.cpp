@@ -428,7 +428,9 @@ public:
             const bool tapped = input.tap_x >= 0;
             tilt_ = input.absolute, pad_ = input.pad;
             const float mx = float(input.tap_x - MINI_CX), my = float(input.tap_y - MINI_CY);
-            if (map_open_ && tapped && map_tap(input.tap_x, input.tap_y)) {
+            if (vista_cam_ > 0.4f && !map_open_ && !menu_.open && (tapped || input.action)) {
+                view_off_ = true, summit_view_ = 0;  // the view: a tap ends it (the HUD comes back)
+            } else if (map_open_ && tapped && map_tap(input.tap_x, input.tap_y)) {
                 // a place on the map: its name said, the map stays
             } else if (map_open_ && (input.action || tapped)) {  // any other tap closes the map
                 map_open_ = false;
@@ -576,7 +578,7 @@ public:
                 }
             }
         }
-        if (aim_ok_ && !map_open_ && !pulling()) {  // where the winch would hook on: a ring round it
+        if (aim_ok_ && !map_open_ && !pulling() && vista_cam_ < 0.4f) {  // where the winch would hook on: a ring round it
             P2 s;
             float d;
             if (cam_.screen(aim_, &s, &d) && d > 1) {
@@ -590,7 +592,17 @@ public:
                 }
             }
         }
-        for (int y = 0; y < 50; ++y) {  // a darker band under the HUD's words (to the status line), fading out below
+        const float bare = smoothstep(0.4f, 0.9f, vista_cam_);  // the view: bars top and bottom, no HUD
+        if (bare > 0) {
+            const int bar = int(24 * bare + 0.5f);
+            for (int y = 0; y < bar; ++y) {
+                const int k = y < bar - 2 ? 32 : 20;  // (a soft edge)
+                for (uint16_t *p = fb + y * W, *q = fb + (H - 1 - y) * W, *e = p + W; p < e; ++p, ++q) {
+                    *p = mix565(*p, 0, k), *q = mix565(*q, 0, k);
+                }
+            }
+        }
+        for (int y = 0; y < 50 && bare < 0.5f; ++y) {  // a darker band under the HUD's words (to the status line), fading out below
             const int k = y < 40 ? 14 : int(14 * (1 - float(y - 40) / 10));
             for (uint16_t *p = fb + y * W, *e = p + W; p < e; ++p) {
                 *p = mix565(*p, 0, k);
@@ -599,7 +611,7 @@ public:
         prof_.mark(0);
         if (map_open_) {
             draw_map(fb);
-        } else {
+        } else if (bare < 0.5f) {
             draw_minimap(fb);
             draw_compass(fb);
             draw_tilt(fb);
@@ -683,9 +695,12 @@ public:
             out->reel = truck_.winch_on && truck_.reeling ? clampf(1 - 0.6f * truck_.tension / std::max(1.f, truck_.winch_force), 0.2f, 1) : 0;
             out->strain = truck_.winch_on ? clampf(truck_.tension / std::max(1.f, truck_.winch_force), 0, 1) : 0;
             const int base = nearest_base(truck_.p);
-            out->music = uint8_t(night > 0.6f ? 3 : base >= 0 && flat_dist(world_.site(base).p, truck_.p) < 30 ? 2 : 1);
+            out->music = uint8_t(vista_cam_ > 0.5f || moment_t_ > 0 ? 4 : night > 0.6f ? 3 : base >= 0 && flat_dist(world_.site(base).p, truck_.p) < 30 ? 2 : 1);
             out->key = uint8_t(reg);
         }
+        out->cinematic = map_open_ || menu_.open ? 0.f : smoothstep(0.4f, 0.9f, vista_cam_);
+        snprintf(out->title, sizeof(out->title), "%s", view_title_);
+        snprintf(out->subtitle, sizeof(out->subtitle), "%s", view_sub_);
     }
 
     const Menu *menu() const override
@@ -813,6 +828,10 @@ private:
     static constexpr float FAR_MAX = 112, FAR_VIEW = 176, FAR_MIN = 64, FAR_SLOW_MS = 26, FAR_OFF_MS = 31;
     float far_ = clock_us ? FAR_MIN : FAR_MAX, render_avg_ = 0, dt_avg_ = 1.f / 30;
     float vista_cam_ = 0, rest_t_ = 0, high_ = 0, high_wait_ = 0, summit_view_ = 0;  // the view camera: how far in, how long still, how high above the land round it
+    float view_yaw_ = 0, view_pan_ = 0;  // the way the land falls away most (as the view began), and its slow pan
+    bool view_off_ = false;  // a tap ended the view: none again until it moves
+    float moment_t_ = 0;     // a moment's music still to play (a cabin reopened)
+    char view_title_[32] = "", view_sub_[48] = "";  // what the view is of (a summit's name, an overlook's)
     int far_wait_ = 0;
     float ch_lost_wait_ = 0;
     int anchors_ = 2, vehicle_ = 0, vehicles_ = 1, meteors_got_ = 0, opened_ = 1, owed_ = 0;
@@ -1222,6 +1241,7 @@ private:
         s.cloud = mixc(mixc(c3(mixp(a.cloud, b.cloud)), c3(0xB8BEC6), overcast * 0.5f), c3(0x3A4462), night);
         if (vista_cam_ > 0.01f) {  // the view: the haze thinner, the far ridges deeper (layers, not one pale band)
             l.fog1 *= 1 + 0.3f * vista_cam_;
+            l.fog0 = mixf(l.fog0, std::max(l.fog0, 0.5f * l.fog1), vista_cam_);  // (clear to the middle distance: haze on the horizon only)
             s.near_hills = mixc(s.near_hills, s.near_hills * 0.62f, 0.8f * vista_cam_);
             s.far_hills = mixc(s.far_hills, s.far_hills * 0.8f, 0.7f * vista_cam_);
         }
@@ -1435,6 +1455,7 @@ private:
         // horizon; any pedal, steer or drag brings it back
         const bool still = fabsf(truck_.speed()) < 0.8f && fabsf(in.y) < 0.1f && fabsf(in.x) < 0.15f && truck_.by.y > 0.7f;  // (a drag turns the view)
         rest_t_ = still ? rest_t_ + dt : 0.f;
+        view_off_ = view_off_ && still;
         if ((high_wait_ -= dt) <= 0) {  // how far it stands above the land round it (now and then)
             high_wait_ = 0.5f;
             float around = 0;
@@ -1443,34 +1464,69 @@ private:
             }
             high_ = truck_.p.y - around / 8;
         }
-        bool lookout = false;  // at a summit's top or an overlook
-        for (int i = 0; i < world_.landform_count() && !lookout; ++i) {
-            lookout = flat_dist(world_.summit(i), truck_.p) < 22;
+        int on_summit = -1, on_site = -1;  // at a summit's top or an overlook
+        for (int i = 0; i < world_.landform_count() && on_summit < 0; ++i) {
+            on_summit = flat_dist(world_.summit(i), truck_.p) < 22 ? i : -1;
         }
-        for (int s = 0; s < world_.site_count() && !lookout; ++s) {
-            lookout = (world_.site(s).kind == OVERLOOK || world_.site(s).kind == TOWER) && flat_dist(world_.site(s).p, truck_.p) < 20;
+        for (int s = 0; s < world_.site_count() && on_summit < 0 && on_site < 0; ++s) {
+            on_site = (world_.site(s).kind == OVERLOOK || world_.site(s).kind == TOWER) && flat_dist(world_.site(s).p, truck_.p) < 20 ? s : -1;
         }
-        const bool view = still && (summit_view_ > 0 || (lookout && rest_t_ > 1.2f) || (rest_t_ > 3 && high_ > 12));
+        const bool lookout = on_summit >= 0 || on_site >= 0;
+        const bool view = still && !view_off_ && (summit_view_ > 0 || (lookout && rest_t_ > 1.2f) || (rest_t_ > 3 && high_ > 12));
         summit_view_ = std::max(0.f, summit_view_ - dt);
-        vista_cam_ += ((view ? 1.f : 0.f) - vista_cam_) * std::min(1.f, dt * (view ? 0.8f : 3.f));
-        const float back = 6.4f - 1.4f * std::max(0.f, look_pitch_) - 1.3f * crawl_ + 6.f * vista_cam_,
-              up = 2.7f + 2.6f * look_pitch_ + 0.9f * crawl_ + 4.5f * vista_cam_;
-        V3 want = truck_.p - dir * back + V3{0, std::max(0.9f, up), 0};
+        if (vista_cam_ < 0.05f && view) {  // the view begins: the way the land falls most (kept: it pans slowly about it)
+            float lowest = 1e9f;
+            for (int k = 0; k < 16; ++k) {
+                const float a = float(k) * TAU / 16, sa = sinf(a), ca = cosf(a);
+                const float h = world_.coarse_h(truck_.p.x + sa * 75, truck_.p.z + ca * 75) + world_.coarse_h(truck_.p.x + sa * 130, truck_.p.z + ca * 130);
+                if (h < lowest) {
+                    lowest = h, view_yaw_ = a;
+                }
+            }
+            view_pan_ = 0;
+            if (on_summit >= 0) {
+                int climbed = 0;
+                for (int i = 0; i < world_.landform_count(); ++i) {
+                    climbed += int(summits_ >> i & 1);
+                }
+                snprintf(view_title_, sizeof(view_title_), "%s", world_.summit_name(on_summit));
+                snprintf(view_sub_, sizeof(view_sub_), "%d m up  ·  summit %d of %d", int(world_.landform(on_summit).h + 0.5f), climbed, world_.landform_count());
+            } else if (on_site >= 0) {
+                snprintf(view_title_, sizeof(view_title_), "%s", site_name(world_.site(on_site).name));
+                snprintf(view_sub_, sizeof(view_sub_), "%s  ·  %d m above the land", world_.site(on_site).kind == TOWER ? "Fire lookout" : "Overlook", std::max(0, int(high_)));
+            } else {
+                view_title_[0] = view_sub_[0] = 0;
+            }
+        }
+        view_pan_ += dt * vista_cam_;
+        vista_cam_ += ((view ? 1.f : 0.f) - vista_cam_) * std::min(1.f, dt * (view ? 0.7f : 3.f));
+        // the view: the camera swings round the truck to stand behind and well above it from the drop, a little
+        // off to the side (the truck small in the frame's lower left), and looks out over the fall 13 degrees
+        // down, panning slowly
+        const float v = smoothstep(0, 1, vista_cam_);
+        const float chase_yaw = atan2f(dir.x, dir.z), out_yaw = view_yaw_ + 0.3f * sinf(view_pan_ * 0.11f);
+        const float yaw = chase_yaw + angle_diff(chase_yaw, out_yaw) * v;
+        const V3 vd{sinf(yaw), 0, cosf(yaw)}, side{vd.z, 0, -vd.x};
+        const float back = 6.4f - 1.4f * std::max(0.f, look_pitch_) - 1.3f * crawl_ + 3.f * v,
+              up = 2.7f + 2.6f * look_pitch_ + 0.9f * crawl_ + 5.f * v;
+        V3 want = truck_.p - vd * back + side * (6.f * v) + V3{0, std::max(0.9f, up), 0};
         want.y = std::max(want.y, world_.ground(want.x, want.z) + 1.5f);
         if (!eye_set_) {
             eye_ = want, eye_set_ = true;
         }
         eye_ = eye_ + (want - eye_) * std::min(1.f, dt * (in.look ? 9.f : 5.f));
         eye_.y = std::max(eye_.y, world_.ground(eye_.x, eye_.z) + 1.2f);
-        const V3 near = truck_.p + dir * (2.4f + 0.8f * crawl_ - 1.6f * std::max(0.f, look_pitch_)) + V3{0, 0.8f - 0.4f * crawl_, 0};
-        const V3 far = truck_.p + dir * 60 + V3{0, std::max(0.f, eye_.y - truck_.p.y) * 0.6f, 0};  // (the view: out past the truck to the horizon)
-        cam_.look_at(eye_, near + (far - near) * (vista_cam_ * 0.85f));
+        const V3 near = truck_.p + vd * (2.4f + 0.8f * crawl_ - 1.6f * std::max(0.f, look_pitch_)) + V3{0, 0.8f - 0.4f * crawl_, 0};
+        const float aim = yaw - 0.22f * v;  // (a little toward the truck: it sits in the frame's left third)
+        const V3 far = eye_ + V3{sinf(aim), 0, cosf(aim)} * 80 + V3{0, -80 * 0.23f, 0};  // (the view: out over the fall, 13 degrees down)
+        cam_.look_at(eye_, near + (far - near) * v);
     }
 
     // ---- what happens as it drives -----------------------------------------------------------------
     void progress(float dt)
     {
         knock_wait_ = std::max(0.f, knock_wait_ - dt);
+        moment_t_ = std::max(0.f, moment_t_ - dt);
         gate_wait_ = std::max(0.f, gate_wait_ - dt);
         deep_wait_ = std::max(0.f, deep_wait_ - dt);
         save_wait_ = std::max(0.f, save_wait_ - dt);
@@ -2352,6 +2408,7 @@ private:
                 reveal(dest.p, 220);
                 toast("%s is open again: fuel, repairs and travel", site_name(dest.name));
                 events_ |= EV_LEVEL | EV_FANFARE;
+                moment_t_ = 12;
             } else {
                 toast("Supplies in at %s: %d of %d loads", site_name(dest.name), supplies_[to], CABIN_LOADS);
             }
