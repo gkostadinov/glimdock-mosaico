@@ -79,6 +79,7 @@ private:
         uint32_t phase = 0, step = 0;
         int32_t env = 0, decay = 0;  // env 0..1<<20; decay: multiplier << 16 every 32 samples
         int32_t attack = 0;
+        uint8_t bar = 0;  // its tone: 0 a soft string, 1 a struck bar (a marimba's: the fundamental and its 4th partial)
     };
     int amp_ = 0;
     AudioState st_;
@@ -116,7 +117,7 @@ private:
     }
     void control();  // every 512 samples: levels eased, gusts, birds, music phrases
     void start_voice(Voice &v, int sound);
-    void pluck(float hz, int level, float ring_s);
+    void pluck(float hz, int level, float ring_s, bool bar = false);
     int32_t sample();
 };
 

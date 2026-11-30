@@ -86,6 +86,8 @@ const TruckInfo TRUCKS[NTRUCKS] = {
 
 const char *const SPECIES_SHORT[NSPECIES] = {"Red deer", "Fox", "Wild boar", "Jackrabbit", "Coyote", "Mountain goat", "Snow hare"};
 
+const float WFORCE[4] = {5500, 9000, 13000, 18000};  // the garage's winches' pull, N (a truck's own winch times it)
+
 enum JobKind : uint8_t { J_NONE, J_DELIVER, J_SCOUT, J_OLD_TRIAL, J_RECOVER };  // (a trial in an old save is dropped)
 struct Job {
     uint8_t kind = J_NONE, from = 0, to = 0, crates = 0;
@@ -605,7 +607,7 @@ public:
                 }
             }
         }
-        for (int y = 0; y < 50 && bare < 0.5f; ++y) {  // a darker band under the HUD's words (to the status line), fading out below
+        for (int y = 0; y < 50 && bare < 0.5f && !demo_; ++y) {  // a darker band under the HUD's words (to the status line), fading out below
             const int k = y < 40 ? 14 : int(14 * (1 - float(y - 40) / 10));
             for (uint16_t *p = fb + y * W, *e = p + W; p < e; ++p) {
                 *p = mix565(*p, 0, k);
@@ -614,7 +616,7 @@ public:
         prof_.mark(0);
         if (map_open_) {
             draw_map(fb);
-        } else if (bare < 0.5f) {
+        } else if (bare < 0.5f && !demo_) {  // (the title's demo: no minimap under the title's toggles)
             draw_minimap(fb);
             draw_compass(fb);
             draw_tilt(fb);
@@ -629,7 +631,7 @@ public:
             if (!resting && far_ > FAR_MAX) {
                 far_ = std::max(FAR_MAX, far_ - 4);  // (off again: back to the driving reach)
             }
-            if (render_avg_ > FAR_OFF_MS) {
+            if (render_avg_ > (resting ? FAR_SLOW_MS + 14 : FAR_OFF_MS)) {  // (still, it steps back first: off only past 40 ms)
                 far_ = 0, far_wait_ = 150;
             } else if (resting ? render_avg_ > FAR_SLOW_MS + 7 : render_avg_ > FAR_SLOW_MS || dt_avg_ > 1.f / 27.5f) {
                 far_ = std::max(FAR_MIN, far_ - 2);
@@ -832,8 +834,10 @@ private:
     float far_ = clock_us ? FAR_MIN : FAR_MAX, render_avg_ = 0, dt_avg_ = 1.f / 30;
     float vista_cam_ = 0, rest_t_ = 0, high_ = 0, high_wait_ = 0, summit_view_ = 0;  // the view camera: how far in, how long still, how high above the land round it
     float view_yaw_ = 0, view_pan_ = 0;  // the way the land falls away most (as the view began), and its slow pan
+    float view_rim_ = 0;                 // how far out toward the edge the camera floats (a mesa's broad top: out to its rim)
     bool view_off_ = false;  // a tap ended the view: none again until it moves
     float moment_t_ = 0;     // a moment's music still to play (a cabin reopened)
+    float spin_tip_t_ = 0;   // until the open-axle advice may come again
     char view_title_[32] = "", view_sub_[48] = "";  // what the view is of (a summit's name, an overlook's)
     int far_wait_ = 0;
     float ch_lost_wait_ = 0;
@@ -951,7 +955,6 @@ private:
         static const float RADIUS[4] = {0.5f, 0.52f, 0.55f, 0.58f}, GRIP[4] = {1, 1.06f, 1.12f, 1.18f};
         static const float EXT[4] = {0.5f, 0.6f, 0.7f, 0.8f}, SPRING[4] = {19000, 17000, 15500, 14500}, ARB[4] = {8000, 7000, 5500, 4500};
         static const float LOW[4] = {1.8f, 1.8f, 2.1f, 2.5f}, LOWV[4] = {0.42f, 0.42f, 0.36f, 0.3f};
-        static const float WFORCE[4] = {5500, 9000, 13000, 18000};
         const TruckInfo &T = TRUCKS[vehicle_];
         s.power = POWER[tiers_[P_ENGINE]] * T.power, s.drive = DRIVE[tiers_[P_ENGINE]] * T.drive, s.top_speed = TOP[tiers_[P_ENGINE]] * T.top;
         top_base_ = s.top_speed;
@@ -1455,10 +1458,11 @@ private:
         // crawling (slow in low range): closer and higher, to see where the wheels go
         crawl_ += ((low_ && fabsf(truck_.speed()) < 3.5f ? 1.f : 0.f) - crawl_) * std::min(1.f, dt * 2);
         // the view: stopped up high (or just on a summit), the camera draws back and up and looks out to the
-        // horizon; any pedal, steer or drag brings it back
-        const bool still = fabsf(truck_.speed()) < 0.8f && fabsf(in.y) < 0.1f && fabsf(in.x) < 0.15f && truck_.by.y > 0.7f;  // (a drag turns the view)
-        rest_t_ = still ? rest_t_ + dt : 0.f;
-        view_off_ = view_off_ && still;
+        // horizon; any pedal, steer, drag or tap brings it back (and none comes while winching or stuck)
+        const bool still = fabsf(truck_.speed()) < 0.8f && fabsf(in.y) < 0.1f && fabsf(in.x) < 0.15f && truck_.by.y > 0.7f && !truck_.winch_on &&
+                           stuck_t_ < 0.5f;
+        rest_t_ = still && !in.look ? rest_t_ + dt : 0.f;
+        view_off_ = (view_off_ || (in.look && vista_cam_ > 0.2f)) && still;  // (a drag ends it: the look is the player's again)
         if ((high_wait_ -= dt) <= 0) {  // how far it stands above the land round it (now and then)
             high_wait_ = 0.5f;
             float around = 0;
@@ -1475,18 +1479,30 @@ private:
             on_site = (world_.site(s).kind == OVERLOOK || world_.site(s).kind == TOWER) && flat_dist(world_.site(s).p, truck_.p) < 20 ? s : -1;
         }
         const bool lookout = on_summit >= 0 || on_site >= 0;
-        const bool view = still && !view_off_ && (summit_view_ > 0 || (lookout && rest_t_ > 1.2f) || (rest_t_ > 3 && high_ > 12));
+        const bool view = still && !view_off_ && !in.look && (summit_view_ > 0 || (lookout && rest_t_ > 1.2f) || (rest_t_ > 3 && high_ > 12));
         summit_view_ = std::max(0.f, summit_view_ - dt);
         if (vista_cam_ < 0.05f && view) {  // the view begins: the way the land falls most (kept: it pans slowly about it)
-            float lowest = 1e9f;
+            float lowest = 1e9f, floor = 1e9f;
             for (int k = 0; k < 16; ++k) {
                 const float a = float(k) * TAU / 16, sa = sinf(a), ca = cosf(a);
-                const float h = world_.coarse_h(truck_.p.x + sa * 75, truck_.p.z + ca * 75) + world_.coarse_h(truck_.p.x + sa * 130, truck_.p.z + ca * 130);
-                if (h < lowest) {
-                    lowest = h, view_yaw_ = a;
+                const float h0 = world_.coarse_h(truck_.p.x + sa * 75, truck_.p.z + ca * 75), h1 = world_.coarse_h(truck_.p.x + sa * 130, truck_.p.z + ca * 130);
+                floor = std::min(floor, std::min(h0, h1));
+                if (h0 + h1 < lowest) {
+                    lowest = h0 + h1, view_yaw_ = a;
                 }
             }
             view_pan_ = 0;
+            // the edge that way: where the ground first falls 3 m below the truck. A hilltop's is close (the
+            // truck stays in the frame); a mesa's is far across its top, so the camera floats out to 10 m short
+            // of it, to see over
+            view_rim_ = 0;
+            for (float d = 6; d < 70; d += 4) {
+                if (world_.ground(truck_.p.x + sinf(view_yaw_) * d, truck_.p.z + cosf(view_yaw_) * d) < truck_.p.y - 3) {
+                    view_rim_ = d >= 18 ? d - 10 : 0;
+                    break;
+                }
+            }
+            const int below = int(truck_.p.y - floor + 0.5f);  // (how far the land falls away: the lowest ground round it)
             if (on_summit >= 0) {
                 int climbed = 0;
                 for (int i = 0; i < world_.landform_count(); ++i) {
@@ -1496,7 +1512,11 @@ private:
                 snprintf(view_sub_, sizeof(view_sub_), "%d m up  ·  summit %d of %d", int(world_.landform(on_summit).h + 0.5f), climbed, world_.landform_count());
             } else if (on_site >= 0) {
                 snprintf(view_title_, sizeof(view_title_), "%s", site_name(world_.site(on_site).name));
-                snprintf(view_sub_, sizeof(view_sub_), "%s  ·  %d m above the land", world_.site(on_site).kind == TOWER ? "Fire lookout" : "Overlook", std::max(0, int(high_)));
+                if (below >= 6) {
+                    snprintf(view_sub_, sizeof(view_sub_), "%s  ·  %d m above the valley", site_kind_name(world_.site(on_site).kind), below);
+                } else {
+                    snprintf(view_sub_, sizeof(view_sub_), "%s", site_kind_name(world_.site(on_site).kind));
+                }
             } else {
                 view_title_[0] = view_sub_[0] = 0;
             }
@@ -1512,7 +1532,7 @@ private:
         const V3 vd{sinf(yaw), 0, cosf(yaw)}, side{vd.z, 0, -vd.x};
         const float back = 6.4f - 1.4f * std::max(0.f, look_pitch_) - 1.3f * crawl_ + 3.f * v,
               up = 2.7f + 2.6f * look_pitch_ + 0.9f * crawl_ + 5.f * v;
-        V3 want = truck_.p - vd * back + side * (6.f * v) + V3{0, std::max(0.9f, up), 0};
+        V3 want = truck_.p + vd * (view_rim_ * v) - vd * back + side * (6.f * v) + V3{0, std::max(0.9f, up), 0};
         want.y = std::max(want.y, world_.ground(want.x, want.z) + 1.5f);
         if (!eye_set_) {
             eye_ = want, eye_set_ = true;
@@ -1560,9 +1580,21 @@ private:
         // (or the pedal down and going nowhere at all: bellied in mud, the light wheel of an open axle idling)
         stuck_t_ = fabsf(truck_.ctl.throttle) > 0.3f && (fabsf(truck_.speed()) < 0.3f || (fabsf(truck_.speed()) < 0.7f && spinning > 0.8f)) ? stuck_t_ + dt
                    : std::max(0.f, stuck_t_ - dt * 0.5f);
-        if (stuck_t_ > 2.5f && stuck_t_ - dt <= 2.5f && boards_ > 0 && boards_t_ <= 0) {
-            toast("Stuck? %s to lay traction boards (%d left)", act(false), boards_);
+        if (stuck_t_ > 2.5f && stuck_t_ - dt <= 2.5f) {  // stuck: what would help, the likeliest first
+            float free = 0;
+            for (const VehicleWheel &wh : truck_.wheel) {
+                free = std::max(free, wh.contact ? wh.free_spin : 0.f);
+            }
+            if (free > 0.5f && !lock_ && tiers_[P_LOCKERS] > 0) {
+                toast("A wheel spins on its own: tap Lock to drive both sides");
+            } else if (free > 0.5f && !lock_ && spin_tip_t_ <= 0) {
+                toast("A wheel spins on its own (open axles): winch up, or fit lockers at a camp's garage");
+                spin_tip_t_ = 90;
+            } else if (boards_ > 0 && boards_t_ <= 0) {
+                toast("Stuck? %s to lay traction boards (%d left)", act(false), boards_);
+            }
         }
+        spin_tip_t_ = std::max(0.f, spin_tip_t_ - dt);
         boards_t_ = std::max(0.f, boards_t_ - dt);
         if (boards_t_ > 0) {  // (on the boards: out of the ruts)
             for (VehicleWheel &wh : truck_.wheel) {
@@ -1708,7 +1740,7 @@ private:
             static const float AT[4] = {25, 70, 125, 190};
             static const char *const TIP[4] = {
                 "Tip: the blue flags on hilltops are summits. Open the map and tap one to pin it",
-                "Tip: the ??? on the map are places worth finding. Each pays, and goes in the logbook",
+                "Tip: the grey dots on the map are places not yet found. Each pays, and goes in the logbook",
                 "Tip: jobs from a camp's board open old cabins and, with your reputation, the passes",
                 "Tip: stuck? Low range, lockers and letting air out first; then the winch, or boards",
             };
@@ -1873,7 +1905,7 @@ private:
             Meteorite &m = meteors_[hooked_];
             if (!truck_.winch_on || !m.on) {
                 hooked_ = -1;
-            } else if (float(tiers_[P_WINCH] + 1) < m.size) {
+            } else if (truck_.winch_force < 0.99f * WFORCE[std::clamp(int(ceilf(m.size)) - 1, 0, 3)]) {  // (the Ox's winch pulls one size up)
                 toast("Too heavy for this winch: fit a stronger one");
                 truck_.winch_on = truck_.reeling = false;
                 hooked_ = -1;
@@ -2960,6 +2992,9 @@ private:
         default:
             break;
         }
+        if (confirm_menu_ == k && confirm_row_ >= 0 && confirm_row_ < MENU_ROWS && wall_ - confirm_at_ < 5) {  // a dear purchase waiting: the row says so
+            snprintf(menu_.note[confirm_row_], sizeof(menu_.note[0]), "Tap again: buy");
+        }
     }
 
     void choose(int c)
@@ -3247,7 +3282,7 @@ private:
         va_start(ap, fmt);
         vsnprintf(text, sizeof(text), fmt, ap);
         va_end(ap);
-        if (toast_left_ <= 0 && n_queued_ == 0) {
+        if ((toast_left_ <= 0 && n_queued_ == 0) || menu_.open) {  // (a card's answer is shown at once: it answers a tap)
             show_toast(text);
         } else if (n_queued_ < 4) {
             snprintf(queued_[n_queued_++], sizeof(queued_[0]), "%s", text);

@@ -12,7 +12,7 @@
 namespace games {
 
 namespace {
-constexpr int RATE = 48000, CHUNK = 512, TUNE_LEN = 16;
+constexpr int RATE = 48000, CHUNK = 512, TUNE_LEN = 16, NTUNES = 4;
 constexpr uint32_t HZ = 89478u;  // phase a sample for 1 Hz
 inline int32_t lvl(float v)      // 0..1 as 0..255
 {
@@ -95,7 +95,7 @@ void Mixer::start_voice(Voice &v, int sound)
     v.frames = std::max<uint32_t>(1, RATE * v.fx->notes[0].ms / 1000);
 }
 
-void Mixer::pluck(float hz, int level, float ring_s)
+void Mixer::pluck(float hz, int level, float ring_s, bool bar)
 {
     Pluck *best = &pluck_[0];
     for (Pluck &p : pluck_) {  // a free one, else the quietest (one still rising counts as loud)
@@ -104,7 +104,7 @@ void Mixer::pluck(float hz, int level, float ring_s)
         }
     }
     best->phase = 0, best->step = uint32_t(hz * float(HZ));
-    best->env = 0, best->attack = level;  // rises to level (of 1 << 20) over ~3 ms, then rings out
+    best->env = 0, best->attack = level, best->bar = bar;  // rises to level (of 1 << 20) over ~3 ms, then rings out
     best->decay = int32_t(65536.f * expf(-32.f / (ring_s * float(RATE))));
 }
 
@@ -168,25 +168,42 @@ void Mixer::control()
             if ((phrase_gap_ -= CHUNK) <= 0) {
                 static const int STEP[6] = {-2, -1, -1, 1, 1, 2};
                 static const int MOTIF[4][4] = {{2, 4, 5, 4}, {5, 4, 2, 0}, {0, 1, 3, 2}, {7, 5, 4, 2}};  // (each region's: a phrase it comes back to)
-                // each region's two tunes: sixteen notes (degrees of its scale, -1 a rest; lengths in steps of 240 ms,
-                // 330 at night), four bars, and a bass note under each bar (an octave below)
+                // each region's four tunes: sixteen notes in four bars of eight steps (degrees of its scale, -1 a
+                // rest; a step 240 ms, 330 at night, 380 in a moment), a bass note on each bar's first beat (an
+                // octave below); the odd ones on a struck bar's tone
                 struct Tune {
                     int8_t deg[TUNE_LEN];
                     uint8_t len[TUNE_LEN];
                     int8_t bass[TUNE_LEN / 4];
                 };
-                static const Tune TUNES[4][2] = {
-                    {   {{4, 2, 0, 2, 4, 4, 4, -1, 5, 4, 2, 4, 2, 1, 0, -1}, {2, 1, 1, 1, 1, 1, 3, 1, 2, 1, 1, 1, 1, 1, 3, 1}, {0, 3, 4, 0}},  // pine: a walking song
-                        {{0, 2, 4, 5, 4, 2, 1, 0, 2, 4, 5, 7, 5, 4, 2, 0}, {1, 1, 1, 2, 1, 1, 1, 3, 1, 1, 1, 2, 1, 1, 1, 3}, {0, 4, 3, 0}}
+                static const Tune TUNES[4][NTUNES] = {
+                    {
+                        // pine: walking songs
+                        {{4, 2, 0, 2, 4, 4, 4, -1, 5, 4, 2, 4, 2, 1, 0, -1}, {2, 2, 2, 2, 2, 2, 3, 1, 2, 2, 2, 2, 2, 2, 3, 1}, {0, 3, 4, 0}},
+                        {{0, 2, 4, 5, 4, 2, 1, 0, 2, 4, 5, 7, 5, 4, 2, 0}, {1, 1, 2, 4, 1, 1, 2, 4, 1, 1, 2, 4, 2, 2, 2, 2}, {0, 4, 3, 0}},
+                        {{7, 5, 4, 5, 7, -1, 5, 4, 2, 4, 5, 4, 2, 0, -1, 0}, {2, 1, 1, 4, 3, 1, 2, 2, 2, 1, 1, 4, 3, 1, 2, 2}, {0, 3, 4, 0}},
+                        {{2, 2, 4, 2, 1, 0, 1, 2, 4, 4, 5, 7, 5, 4, 2, -1}, {1, 1, 2, 4, 2, 2, 2, 2, 1, 1, 2, 4, 2, 2, 3, 1}, {0, 4, 3, 0}},
                     },
-                    {   {{5, 4, 2, 4, 5, 7, 5, -1, 4, 2, 0, 2, 4, 2, 1, 0}, {1, 1, 2, 1, 1, 1, 3, 1, 1, 1, 2, 1, 1, 1, 1, 4}, {0, 3, 4, 0}},  // birches: a lilt
-                        {{2, 4, 5, 4, 2, 0, -1, 0, 1, 2, 4, 2, 1, 0, -1, 0}, {2, 1, 1, 1, 1, 2, 1, 3, 2, 1, 1, 1, 1, 2, 1, 3}, {0, 4, 3, 0}}
+                    {
+                        // birches: lilts, three and three and two
+                        {{5, 4, 2, 4, 5, 7, 5, -1, 4, 2, 0, 2, 4, 2, 1, 0}, {3, 3, 1, 1, 3, 3, 1, 1, 3, 3, 1, 1, 3, 1, 1, 3}, {0, 3, 4, 0}},
+                        {{2, 4, 5, 4, 2, 0, -1, 0, 1, 2, 4, 2, 1, 0, -1, 0}, {3, 3, 1, 1, 3, 3, 1, 1, 3, 3, 1, 1, 3, 3, 1, 1}, {0, 4, 3, 0}},
+                        {{4, 5, 7, 5, 4, 2, 4, -1, 2, 4, 5, 4, 2, 1, 0, -1}, {3, 1, 2, 2, 3, 3, 1, 1, 3, 1, 2, 2, 3, 3, 1, 1}, {0, 3, 4, 0}},
+                        {{7, 7, 5, 4, 5, 4, 2, -1, 4, 4, 2, 1, 2, 0, -1, 0}, {3, 3, 1, 1, 3, 3, 1, 1, 3, 3, 1, 1, 3, 3, 1, 1}, {4, 3, 0, 0}},
                     },
-                    {   {{0, 1, 2, 1, 0, 4, 3, -1, 3, 4, 5, 4, 3, 2, 1, 0}, {3, 1, 1, 1, 2, 2, 3, 1, 2, 1, 1, 2, 1, 1, 2, 4}, {0, 3, 1, 0}},  // mesas: a slow call
-                        {{3, 2, 1, 0, 1, 0, -1, 0, 4, 3, 2, 1, 2, 1, -1, 0}, {2, 1, 1, 2, 1, 3, 1, 3, 2, 1, 1, 2, 1, 3, 1, 4}, {0, 4, 3, 0}}
+                    {
+                        // mesas: slow calls
+                        {{0, 1, 2, 1, 0, 4, 3, -1, 3, 4, 5, 4, 3, 2, 1, 0}, {3, 1, 2, 2, 2, 2, 3, 1, 2, 1, 1, 4, 2, 1, 1, 4}, {0, 3, 1, 0}},
+                        {{3, 2, 1, 0, 1, 0, -1, 0, 4, 3, 2, 1, 2, 1, -1, 0}, {2, 1, 1, 4, 2, 4, 1, 1, 2, 1, 1, 4, 2, 4, 1, 1}, {0, 4, 3, 0}},
+                        {{5, 4, 3, 4, 5, -1, 4, 3, 2, 3, 4, 3, 2, 1, 0, -1}, {4, 1, 1, 2, 4, 1, 1, 2, 4, 1, 1, 2, 2, 2, 3, 1}, {0, 3, 4, 0}},
+                        {{0, 0, 3, 2, 1, 2, 0, -1, 4, 4, 3, 2, 1, 2, 0, -1}, {2, 2, 3, 1, 2, 2, 3, 1, 2, 2, 3, 1, 2, 2, 3, 1}, {0, 1, 3, 0}},
                     },
-                    {   {{7, 5, 4, 2, 4, 2, 0, -1, 2, 4, 5, 4, 2, 1, 0, -1}, {2, 2, 1, 1, 2, 1, 3, 1, 2, 1, 1, 2, 1, 1, 4, 1}, {0, 2, 3, 0}},  // snow: a lament
-                        {{0, 2, 1, 0, 4, 2, -1, 0, 5, 4, 2, 4, 1, 2, -1, 0}, {2, 1, 1, 2, 2, 1, 1, 4, 2, 1, 1, 2, 2, 1, 1, 4}, {0, 4, 3, 0}}
+                    {
+                        // snow: laments
+                        {{7, 5, 4, 2, 4, 2, 0, -1, 2, 4, 5, 4, 2, 1, 0, -1}, {2, 2, 2, 2, 2, 1, 4, 1, 2, 1, 1, 4, 2, 1, 4, 1}, {0, 2, 3, 0}},
+                        {{0, 2, 1, 0, 4, 2, -1, 0, 5, 4, 2, 4, 1, 2, -1, 0}, {2, 1, 1, 4, 2, 1, 1, 4, 2, 1, 1, 4, 2, 1, 1, 4}, {0, 4, 3, 0}},
+                        {{5, 7, 5, 4, 2, 4, 2, -1, 1, 2, 4, 2, 1, 0, -1, 0}, {3, 1, 2, 2, 3, 1, 3, 1, 3, 1, 2, 2, 3, 1, 1, 3}, {0, 3, 2, 0}},
+                        {{4, 4, 2, 1, 0, 1, 2, -1, 3, 3, 2, 1, 0, -1, -1, 0}, {2, 2, 2, 2, 2, 2, 3, 1, 2, 2, 2, 2, 4, 1, 1, 2}, {0, 2, 3, 0}},
                     },
                 };
                 int len = 0;
@@ -202,7 +219,9 @@ void Mixer::control()
                     degree_ = std::clamp(degree_ + STEP[next() % 6], 0, 9);
                 }
                 if (degree_ >= 0) {
-                    pluck(hz_of(degree_, night ? 0 : 1), ((tune_ >= 0 ? 78 : 60 + int(next() % 41)) << 20) / 100, night ? 2.6f : moment ? 2.4f : 1.4f + float(next() % 8) * 0.1f);
+                    const bool bar = tune_ >= 0 && (tune_ & 1);
+                    pluck(hz_of(degree_, night ? 0 : 1), ((tune_ >= 0 ? (bar ? 84 : 78) : 60 + int(next() % 41)) << 20) / 100,
+                          night ? 2.6f : moment ? 2.4f : bar ? 1.1f : 1.4f + float(next() % 8) * 0.1f, bar);
                 } else {
                     degree_ = 2;  // (a rest; the walk goes on from the middle)
                 }
@@ -216,9 +235,9 @@ void Mixer::control()
             phrase_left_ = 3 + int(next() % 4);
             degree_ = int(next() % 3) * 2;  // from the root, the third or the fifth
             motif_ = next() % 2 == 0 ? 0 : -1;  // half the phrases open with the region's own motif
-            tune_ = next() % 5 < 2 ? int(next() % 2) : -1, tune_i_ = 0;  // two in five: one of the region's tunes, whole
+            tune_ = next() % 5 < 2 ? int(next() % NTUNES) : -1, tune_i_ = 0;  // two in five: one of the region's tunes, whole
             if (moment) {  // a moment: the region's tunes in turn, slower, ringing longer
-                tune_ = moment_tune_, moment_tune_ ^= 1;
+                tune_ = moment_tune_, moment_tune_ = (moment_tune_ + 1) % NTUNES;
             }
             if (tune_ >= 0) {
                 phrase_left_ = TUNE_LEN, motif_ = -1;
@@ -422,7 +441,8 @@ int32_t Mixer::sample()
         }
         if (p.env > 256) {
             p.phase += p.step;
-            const int32_t v = sine_[p.phase >> 24] + sine_[(p.phase * 2) >> 24] * 3 / 10 + sine_[(p.phase * 3) >> 24] / 10;
+            const int32_t v = p.bar ? sine_[p.phase >> 24] * 9 / 10 + sine_[(p.phase * 4) >> 24] * (p.env >> 12) / 1024  // (the partial dies first)
+                              : sine_[p.phase >> 24] + sine_[(p.phase * 2) >> 24] * 3 / 10 + sine_[(p.phase * 3) >> 24] / 10;
             out += int32_t((int64_t(v) * (p.env >> 8) >> 12) * g_.music >> 15);
         }
     }

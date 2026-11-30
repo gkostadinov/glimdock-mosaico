@@ -246,6 +246,7 @@ struct {
     // the game's menu card
     lv_obj_t *menu = nullptr, *m_title = nullptr, *m_body = nullptr, *m_row[games::MENU_ROWS] = {}, *m_text[games::MENU_ROWS] = {};
     lv_obj_t *m_note[games::MENU_ROWS] = {}, *m_close = nullptr;
+    lv_obj_t *m_notice = nullptr;  // a message from the game while the card is up, over its words
     uint32_t shown_menu = 0;
     bool menu_up = false;
     uint8_t *save_copy = nullptr;  // the LVGL task's copy of a save, for NVS
@@ -367,13 +368,13 @@ games::Game &game_at(int i)
     return *T.games[i];
 }
 
-float dead_zone(float v)
+float dead_zone(float v, float zone = 0.03f)
 {
     const float a = fabsf(v);
-    if (a < 0.03f) {
+    if (a < zone) {
         return 0;
     }
-    return std::min(1.0f, (a - 0.03f) / 0.97f) * (v < 0 ? -1.0f : 1.0f);
+    return std::min(1.0f, (a - zone) / (1 - zone)) * (v < 0 ? -1.0f : 1.0f);
 }
 
 // The board as a controller: a finger, else the tilt (levelled where the board
@@ -401,7 +402,8 @@ games::Input read_input(float dt, bool tilt, bool down, float pad_x, float pad_y
         // zone of under a degree (a curve here felt dead, then too fast)
         constexpr float FULL = 0.5f;
         in.x = dead_zone((roll - T.roll0) / FULL);
-        in.y = dead_zone(games::angle_diff(T.pitch0, pitch) / FULL * (flip ? -1.0f : 1.0f));
+        // (a game with pedals: they wait for ~3.5 degrees, so a hand at rest keeps a truck still)
+        in.y = dead_zone(games::angle_diff(T.pitch0, pitch) / FULL * (flip ? -1.0f : 1.0f), (wants & games::WANT_PEDALS) ? 0.12f : 0.03f);
         in.absolute = true;
         if (m.gyro) {
             in.turn = m.yaw - T.yaw_last;
@@ -1179,13 +1181,23 @@ void show_game_extras(const games::Hud &hud, const games::Menu &menu)
     if (hud.toast_seq != G.shown_toast) {
         G.shown_toast = hud.toast_seq;
         if (hud.toast[0]) {
-            set_text(G.h_toast, hud.toast);
-            const int w = std::min(PANEL - 64, text_width(hud.toast, 15, true) + 36);
-            lv_obj_set_width(G.h_toast, w);
-            lv_obj_set_x(G.h_toast, (PANEL - w) / 2);
-            set_hidden(G.h_toast, false);
+            if (menu_up) {  // (with a card up: on the card, over its words; the HUD's pill is under the card)
+                set_text(G.m_notice, hud.toast);
+                set_hidden(G.m_notice, false);
+                set_hidden(G.h_toast, true);
+            } else {
+                set_text(G.h_toast, hud.toast);
+                const int w = std::min(PANEL - 64, text_width(hud.toast, 15, true) + 36);
+                lv_obj_set_width(G.h_toast, w);
+                lv_obj_set_x(G.h_toast, (PANEL - w) / 2);
+                set_hidden(G.h_toast, false);
+                set_hidden(G.m_notice, true);
+            }
             G.toast_until = now + 2000000 + 35000 * int64_t(strlen(hud.toast));  // (as long as it takes to read)
         }
+    }
+    if ((G.toast_until && now > G.toast_until) || !menu_up) {
+        set_hidden(G.m_notice, true);
     }
     if (G.toast_until && now > G.toast_until) {
         G.toast_until = 0;
@@ -1611,6 +1623,15 @@ void build_menu(lv_obj_t *s)
     }
     G.m_close = field_button(card, (PANEL - 68) / 2 - 100, 374, 200, 42, "Close", 16);
     on_click(G.m_close, menu_row_cb, -2);
+    G.m_notice = label(card, "", 12, 44, PANEL - 92, 0xF2E2A8, 15, true, LV_TEXT_ALIGN_CENTER);
+    wrap_label(G.m_notice);
+    lv_obj_set_style_bg_color(G.m_notice, lv_color_hex(0x3A2E12), 0);
+    lv_obj_set_style_bg_opa(G.m_notice, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(G.m_notice, 14, 0);
+    lv_obj_set_style_pad_ver(G.m_notice, 8, 0);
+    lv_obj_set_style_pad_hor(G.m_notice, 10, 0);
+    lv_obj_set_height(G.m_notice, LV_SIZE_CONTENT);
+    lv_obj_add_flag(G.m_notice, LV_OBJ_FLAG_HIDDEN);
 }
 
 void build_cards(lv_obj_t *s)
