@@ -336,6 +336,15 @@ private:
     const Light *light_ = nullptr;
     static void special(void *ctx, int id, uint16_t *fb, const Camera &cam);
     void side_extra(int s, const P2 *zy, int n, uint32_t col, float gloss);
+    // Each mud spot's outline on the body, worked out once (model space; a spot never moves): its key, and
+    // up to two pieces (the side's upper and lower faces, or the back) with their faces.
+    struct SpotShape {
+        float key[4] = {-1, -1, -1, -1};
+        uint8_t side = 255;
+        int face[2] = {-1, -1}, n[2] = {0, 0};
+        V3 q[2][16];
+    };
+    SpotShape spot_shape_[TruckLook::MAX_SPOTS];
     void frame_box(const Xf &xf, V3 lo, V3 hi, uint32_t color, uint32_t slats);
 };
 

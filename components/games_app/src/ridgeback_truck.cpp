@@ -229,6 +229,9 @@ const Livery &livery(int i)
 // ---- building ----------------------------------------------------------------------------------
 void TruckModel::build(const Kit &kit)
 {
+    for (SpotShape &sh : spot_shape_) {  // (their faces are this body's)
+        sh.side = 255;
+    }
     kit_ = kit;
     Model &M = model;
     M.clear();
@@ -785,25 +788,36 @@ void TruckModel::draw(uint16_t *fb, const Camera &cam, const Light &light, const
             side_extra(s, b, 4, 0x3A2A18, 0.2f);
         }
     }
-    for (int i = 0; i < look.n_spots; ++i) {  // mud thrown up onto the sides and the back
+    for (int i = 0; i < look.n_spots; ++i) {  // mud thrown up onto the sides and the back (each one's outline worked out once)
         const Spot &sp = look.spots[i];
-        P2 blob[6];
-        for (int k = 0; k < 6; ++k) {
-            const float a = sp.turn + float(k) * TAU / 6, rr = sp.r * (0.6f + 0.5f * fabsf(sinf(sp.turn * 3 + float(k) * 1.7f)));
+        SpotShape &sh = spot_shape_[i];
+        if (sh.side != sp.side || sh.key[0] != sp.u || sh.key[1] != sp.y || sh.key[2] != sp.r || sh.key[3] != sp.turn) {
+            sh.side = sp.side, sh.key[0] = sp.u, sh.key[1] = sp.y, sh.key[2] = sp.r, sh.key[3] = sp.turn;
+            P2 blob[6];
+            for (int k = 0; k < 6; ++k) {
+                const float a = sp.turn + float(k) * TAU / 6, rr = sp.r * (0.6f + 0.5f * fabsf(sinf(sp.turn * 3 + float(k) * 1.7f)));
+                if (sp.side < 2) {
+                    blob[k] = {clampf(sp.u + rr * cosf(a) * 1.3f, back_z_ + 0.02f, 1.58f), clampf(sp.y + rr * sinf(a), 0.06f, 0.53f)};
+                } else {
+                    blob[k] = {clampf(sp.u + rr * cosf(a) * 1.2f, -0.74f, 0.74f), clampf(sp.y + rr * sinf(a), 0.17f, 0.53f)};
+                }
+            }
             if (sp.side < 2) {
-                blob[k] = {clampf(sp.u + rr * cosf(a) * 1.3f, back_z_ + 0.02f, 1.58f), clampf(sp.y + rr * sinf(a), 0.06f, 0.53f)};
+                for (int part = 0; part < 2; ++part) {
+                    sh.n[part] = side_split(blob, 6, part == 0, sp.side == 0 ? -1.f : 1.f, sh.q[part]);
+                    sh.face[part] = part == 0 ? side_up_[sp.side] : side_low_[sp.side];
+                }
             } else {
-                blob[k] = {clampf(sp.u + rr * cosf(a) * 1.2f, -0.74f, 0.74f), clampf(sp.y + rr * sinf(a), 0.17f, 0.53f)};
+                for (int k = 0; k < 6; ++k) {
+                    sh.q[0][k] = {blob[k].x, blob[k].y, back_z_};
+                }
+                sh.n[0] = 6, sh.face[0] = back_face_, sh.n[1] = 0;
             }
         }
-        if (sp.side < 2) {
-            side_extra(sp.side, blob, 6, sp.col, 0.3f);
-        } else {
-            V3 q[6];
-            for (int k = 0; k < 6; ++k) {
-                q[k] = {blob[k].x, blob[k].y, back_z_};
+        for (int part = 0; part < 2; ++part) {
+            if (sh.n[part] >= 3) {
+                frame_.extra(sh.face[part], sh.q[part], std::min(sh.n[part], 16), sp.col, 0.3f);
             }
-            frame_.extra(back_face_, q, 6, sp.col, 0.3f);
         }
     }
     {
