@@ -289,6 +289,15 @@ void World::add_trail(V3 a, V3 b, uint32_t seed, bool wiggle)
     }
 }
 
+void World::add_path(const V3 *pts, int n)
+{
+    for (int k = 0; k < n && n_trail_ < MAX_TRAIL; ++k) {
+        trail_[n_trail_] = {pts[k].x, 0, pts[k].z};
+        trail_link_[n_trail_] = k + 1 < n ? int16_t(n_trail_ + 1) : int16_t(-1);
+        ++n_trail_;
+    }
+}
+
 void World::index_trails()
 {
     std::vector<uint16_t> counts(size_t(BX * BZ), 0);
@@ -312,10 +321,11 @@ void World::index_trails()
     }
     int sum = 0;
     for (int b = 0; b < BX * BZ; ++b) {
-        bucket_first_[b] = uint16_t(std::min(sum, int(MAX_TRAIL * 2)));
+        bucket_first_[b] = uint16_t(sum);
         sum += counts[size_t(b)];
     }
-    bucket_first_[BX * BZ] = uint16_t(std::min(sum, int(MAX_TRAIL * 2)));
+    bucket_first_[BX * BZ] = uint16_t(sum);
+    bucket_items_.assign(size_t(sum), 0);
     std::vector<uint16_t> fill(bucket_first_, bucket_first_ + BX * BZ);
     for (int i = 0; i < n_trail_; ++i) {
         each(i, [&](int b) {
@@ -771,15 +781,20 @@ void World::make_landforms()
         if (f.kind == 1) {
             const float L = std::max(2.6f * f.len, 5.2f * f.h);
             start = top + axis * (L + 8);
+            landforms_[i].track = int16_t(n_trail_);
             add_trail(start, top + axis * (0.2f * f.len), seed_ + 900 + uint32_t(i), false);
             landforms_[i].way[0] = landforms_[i].way[1] = landforms_[i].way[2] = start, landforms_[i].way[3] = top + axis * (0.2f * f.len);
-        } else {  // a hill or a peak: up its gentlest side by two switchbacks (twice the length, half the grade)
+        } else {  // a hill or a peak: from its gentlest side, a track that winds up at a steady grade (as a mountain road does)
             const float R = std::max(f.r, f.len) * 1.1f + 6;
             float best = 1e9f;
             V3 dir{1, 0, 0};
             for (int a = 0; a < 12; ++a) {
                 const V3 d{sinf(float(a) * TAU / 12), 0, cosf(float(a) * TAU / 12)};
-                float steep = 0, prev = height_fn(f.x + d.x * R, f.z + d.z * R);
+                const float fx = f.x + d.x * R, fz = f.z + d.z * R;
+                if (fabsf(fx) > HALF_W - 75 || fz < float(f.region) * BAND + 30 || fz > float(f.region + 1) * BAND - 30) {
+                    continue;  // (its foot in its own region)
+                }
+                float steep = 0, prev = height_fn(fx, fz);
                 for (float u = R - 8; u > 4; u -= 8) {
                     const float h = height_fn(f.x + d.x * u, f.z + d.z * u);
                     steep = std::max(steep, fabsf(h - prev) / 8);
@@ -791,13 +806,64 @@ void World::make_landforms()
                     best = steep, dir = d;
                 }
             }
-            const V3 side{dir.z, 0, -dir.x};
             start = top + dir * R;
-            const V3 turn1 = top + dir * (R * 0.66f) + side * (R * 0.42f), turn2 = top + dir * (R * 0.3f) - side * (R * 0.36f);
-            add_trail(start, turn1, seed_ + 900 + uint32_t(i), false);
-            add_trail(turn1, turn2, seed_ + 920 + uint32_t(i), false);
-            add_trail(turn2, top + dir * 3.f, seed_ + 940 + uint32_t(i), false);
-            landforms_[i].way[0] = start, landforms_[i].way[1] = turn1, landforms_[i].way[2] = turn2, landforms_[i].way[3] = top + dir * 3.f;
+            // the bed's height as the track will have it (the smooth land and the landform, at the middle)
+            auto bed = [&](float x, float z) {
+                const float b = landform_h(x, z);
+                return hills(x, z, false, salt_) * (1 - 0.55f * smoothstep(2, 12, b)) + b;
+            };
+            const float z0 = float(f.region) * BAND + 26, z1 = float(f.region + 1) * BAND - 26;
+            auto flat_dist = [](V3 a, V3 b) {
+                return sqrtf(sq(a.x - b.x) + sq(a.z - b.z));
+            };
+            V3 *path = path_;
+            int n = 0;
+            path[n++] = start;
+            V3 p = start;
+            float heading = atan2f(top.x - p.x, top.z - p.z);
+            float was = flat_dist(p, top);  // (eight steps back: no headway, then straight up)
+            for (int step = 0; step < 60 && n < 62 && flat_dist(p, top) > 9; ++step) {
+                const float up = atan2f(top.x - p.x, top.z - p.z), h0 = bed(p.x, p.z), dist = flat_dist(p, top);
+                if (step % 8 == 7) {
+                    if (dist > was - 6) {
+                        heading = up, step = 60;  // (stuck circling: the last of it straight up)
+                    }
+                    was = dist;
+                }
+                if (dist < 14 || step >= 60) {  // the last stretch: straight to the top
+                    const float l = std::min(10.f, dist - 3);
+                    p = {p.x + sinf(up) * l, 0, p.z + cosf(up) * l};
+                    path[n++] = p;
+                    continue;
+                }
+                float best_score = 1e9f, best_h = up;
+                for (int a = -7; a <= 7; ++a) {  // headings from the way up, 15 degrees apart
+                    const float hd = up + float(a) * (PI / 12);
+                    const V3 q{p.x + sinf(hd) * 10, 0, p.z + cosf(hd) * 10};
+                    float lv;
+                    if (fabsf(q.x) > HALF_W - 70 || q.z < z0 || q.z > z1 || water(q.x, q.z, &lv) || flat_dist(q, top) > R * 1.15f) {
+                        continue;
+                    }
+                    const float grade = (bed(q.x, q.z) - h0) / 10;
+                    if (grade > 0.3f) {
+                        continue;  // (too steep)
+                    }
+                    // as near the grade it wants (about 12 degrees) as it can, gently turning, never back down much
+                    float score = fabsf(grade - 0.21f) + 0.05f * fabsf(angle_diff(heading, hd)) + (grade < 0 ? 0.3f : 0.f) +
+                                  (flat_dist(q, top) > dist + 2 ? 0.15f : 0.f);  // (not away from the top)
+                    score += a == 0 && grade < 0.21f ? -0.05f : 0.f;  // (gentle enough straight up: straight up)
+                    if (score < best_score) {
+                        best_score = score, best_h = hd;
+                    }
+                }
+                heading = best_h;
+                p = {p.x + sinf(heading) * 10, 0, p.z + cosf(heading) * 10};
+                path[n++] = p;
+            }
+            path[n++] = top + norm(V3{p.x - top.x, 0, p.z - top.z} + V3{1e-3f, 0, 0}) * 3.f;
+            landforms_[i].track = int16_t(n_trail_);
+            add_path(path, n);
+            landforms_[i].way[0] = path[0], landforms_[i].way[1] = path[n / 3], landforms_[i].way[2] = path[2 * n / 3], landforms_[i].way[3] = path[n - 1];
         }
         int near = -1;
         float nd = 1e18f;
@@ -916,10 +982,14 @@ float World::height_fn(float x, float z) const
     const float big = landform_h(x, z);
     const float calm = 1 - 0.55f * smoothstep(2, 12, big);  // (on a big one the small hills ease off: a climb, not a scramble)
     float h = hills(x, z, true, salt_) * calm + big;
-    const float d = trail_distance(x, z);
+    V3 way{0, 0, 1};
+    float off = 0;
+    const float d = trail_distance(x, z, &way, &off);
     const float bench = 1 - smoothstep(2.4f, 8.5f, d);
-    if (bench > 0) {  // a trail: its roughness eased, its cross slope less (over a hill, not through it)
-        h = mixf(h, hills(x, z, false, salt_) * calm + big + 0.3f * vnoise(x / 4.2f, z / 4.2f, 13 + salt_), bench * 0.8f);
+    if (bench > 0) {  // a trail: its roughness eased, level across (its bed at its middle's height: a cut into a slope)
+        const float mx = x - way.z * off, mz = z + way.x * off, mbig = landform_h(mx, mz);
+        const float bed = hills(mx, mz, false, salt_) * (1 - 0.55f * smoothstep(2, 12, mbig)) + mbig;
+        h = mixf(h, bed + 0.3f * vnoise(x / 4.2f, z / 4.2f, 13 + salt_), bench * 0.85f);
     }
     const Blend B = blend_at(z);
     const float desert = (B.a == DESERT ? 1 - B.k : 0) + (B.b == DESERT ? B.k : 0);

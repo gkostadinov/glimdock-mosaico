@@ -254,6 +254,11 @@ public:
             }
             species = r.get<uint8_t>();
             boards_ = std::min<int>(r.get<uint8_t>(), 2), kits_ = std::min<int>(r.get<uint8_t>(), 2);
+            if (version >= 7) {
+                photos_ = r.get<uint8_t>();
+                pin_on_ = r.get<uint8_t>() != 0;
+                pin_.x = r.get<float>(), pin_.z = r.get<float>();
+            }
         }
         if (!r.ok) {
             return false;
@@ -396,6 +401,10 @@ public:
         w.put(species_);
         w.put(uint8_t(boards_));
         w.put(uint8_t(kits_));
+        w.put(photos_);
+        w.put(uint8_t(pin_on_));
+        w.put(pin_.x);
+        w.put(pin_.z);
         return w.n <= cap ? w.n : 0;
     }
 
@@ -762,7 +771,7 @@ private:
     bool pin_on_ = false;   // a place pinned on the map: the compass and the beam point at it till it is reached
     V3 pin_{0, 0, 0};
     Animal animals_[MAX_ANIMALS];
-    uint8_t species_ = 0;  // the kinds of animal seen in this land (by Species)
+    uint8_t species_ = 0, photos_ = 0;  // the kinds of animal seen in this land, and photographed (by Species)
     float animal_wait_ = 2;
     int boards_ = 2, kits_ = 1;           // traction boards (back in the truck at a base) and repair kits (bought at camps)
     float boards_t_ = 0, stuck_t_ = 0;    // the boards under the wheels (s left); how long it has been stuck
@@ -843,7 +852,7 @@ private:
         distance_ = 0;
         job_ = Job{};
         pin_on_ = false;
-        ch_found_ = ch_done_ = crates_ = summits_ = species_ = 0, ch_ = -1, ch_next_ = 0, anchors_ = 2, vehicle_ = 0, vehicles_ = 1, meteors_got_ = 0, opened_ = 1, owed_ = 0;
+        ch_found_ = ch_done_ = crates_ = summits_ = species_ = photos_ = 0, ch_ = -1, ch_next_ = 0, anchors_ = 2, vehicle_ = 0, vehicles_ = 1, meteors_got_ = 0, opened_ = 1, owed_ = 0;
         restored_ = 0;
         memset(supplies_, 0, sizeof(supplies_));
         jacks_ = 2, pedals_used_ = false, sign_hint_ = -1, boards_ = 2, kits_ = 1, boards_t_ = stuck_t_ = 0;
@@ -879,7 +888,7 @@ private:
         memset(explored_, 0, sizeof(explored_));
         job_ = Job{};
         pin_on_ = false;
-        ch_found_ = ch_done_ = crates_ = summits_ = species_ = 0, ch_ = -1, ch_next_ = 0, opened_ = 1, rep_ = 0;
+        ch_found_ = ch_done_ = crates_ = summits_ = species_ = photos_ = 0, ch_ = -1, ch_next_ = 0, opened_ = 1, rep_ = 0;
         restored_ = 0;
         memset(supplies_, 0, sizeof(supplies_));
         for (Meteorite &m : meteors_) {
@@ -1459,9 +1468,9 @@ private:
         deep_wait_ = std::max(0.f, deep_wait_ - dt);
         save_wait_ = std::max(0.f, save_wait_ - dt);
         // knocks and rolls
-        if (truck_.impact > 3.2f && !in_hit_) {  // a knock: charged once, as it lands
+        if (truck_.impact > 4.2f && !in_hit_) {  // a knock: charged once, as it lands (a bump on the way does nothing)
             in_hit_ = true;
-            const float dmg = std::min(0.15f, (truck_.impact - 3.2f) * 0.03f * armour());
+            const float dmg = std::min(0.12f, (truck_.impact - 4.2f) * 0.022f * armour());
             condition_ = std::max(0.f, condition_ - dmg);
             events_ |= EV_HIT;
             if (dmg > 0.03f && wear_.n_spots < VehicleFx::MAX_SPOTS) {  // a scrape on the paint
@@ -1487,6 +1496,11 @@ private:
             toast("Stuck? %s to lay traction boards (%d left)", act(false), boards_);
         }
         boards_t_ = std::max(0.f, boards_t_ - dt);
+        if (boards_t_ > 0) {  // (on the boards: out of the ruts)
+            for (VehicleWheel &wh : truck_.wheel) {
+                wh.sink *= 1 - std::min(1.f, dt * 2.5f);
+            }
+        }
         const bool aired = truck_.airborne();
         if ((!aired && air_t_ > 0.35f) || (truck_.impact > 1.6f && !in_hit_ && !in_thud_)) {  // a landing: a thud
             events_ |= EV_THUD;
@@ -1843,6 +1857,9 @@ private:
     void log_species(const Animal &a, bool photo)
     {
         species_ = uint8_t(species_ | 1 << a.kind);
+        if (photo) {
+            photos_ = uint8_t(photos_ | 1 << a.kind);
+        }
         const int pay = int((photo ? 120 : 90) * REGION_PAY[region_at(a.p.z)]);
         earn(pay);
         rep_ += 3;
@@ -1850,29 +1867,32 @@ private:
         for (int k = 0; k < NSPECIES; ++k) {
             seen += species_ >> k & 1;
         }
-        toast("%s %s! +%d Marks (%d of %d kinds)", photo ? "A photo of" : "You saw", species_name(a.kind), pay, seen, int(NSPECIES));
+        int shot = 0;
+        for (int k = 0; k < NSPECIES; ++k) {
+            shot += photos_ >> k & 1;
+        }
+        if (photo) {
+            toast("A photo of %s! +%d Marks (%d of %d in the album)", species_name(a.kind), pay, shot, int(NSPECIES));
+        } else {
+            toast("You saw %s! +%d Marks (%d of %d kinds; centre one and tap for its photo)", species_name(a.kind), pay, seen, int(NSPECIES));
+        }
         events_ |= EV_PICKUP | EV_DISCOVER | EV_SAVE;
     }
     // The action's photo: an animal in the middle of the view, within 40 m (a new kind goes in the logbook).
     bool photo()
     {
-        const Animal *best = nullptr;
+        const Animal *best = nullptr;  // (only a kind not yet in the album: the tap is otherwise the usual tap)
         float bd = 40;
         for (const Animal &a : animals_) {
             const float d = flat_dist(a.p, truck_.p);
-            if (a.on && d < bd && in_sight(a, 0.95f)) {
+            if (a.on && !(photos_ >> a.kind & 1) && d < bd && in_sight(a, 0.95f)) {
                 bd = d, best = &a;
             }
         }
         if (!best) {
             return false;
         }
-        if (!(species_ >> best->kind & 1)) {
-            log_species(*best, true);
-        } else {
-            toast("Snap: %s, for the album", species_name(best->kind));
-            events_ |= EV_PICKUP;
-        }
+        log_species(*best, true);
         return true;
     }
 
@@ -1931,7 +1951,7 @@ private:
             static const float SEE[NSPECIES] = {26, 18, 20, 14, 18, 20, 13};
             if (!(species_ >> a.kind & 1) && !demo_ && d < SEE[a.kind] && in_sight(a, 0.75f)) {
                 log_species(a, false);
-            } else if (!(species_ >> a.kind & 1) && !demo_ && !a.hinted && d < 38 && in_sight(a, 0.88f)) {  // a new kind ahead: say so
+            } else if (!(photos_ >> a.kind & 1) && !demo_ && !a.hinted && d < 38 && in_sight(a, 0.88f)) {  // one not in the album ahead: say so
                 a.hinted = true;
                 char who[24];
                 snprintf(who, sizeof(who), "%s", species_name(a.kind));
@@ -2687,8 +2707,9 @@ private:
             for (int c = 0; c < world_.challenge_count(); ++c) {
                 trails += int(ch_done_ >> c & 1);
             }
-            snprintf(menu_.body, sizeof(menu_.body), "%d of %d trails  ·  %d of %d summits  ·  %d jobs  ·  %.1f km  ·  %d Marks earned  ·  %d rep", trails,
-                     world_.challenge_count(), popcount(summits_), world_.landform_count(), jobs_done_, double(distance_ / 1000), lifetime_, rep_);
+            snprintf(menu_.body, sizeof(menu_.body), "%d of %d trails  ·  %d of %d summits  ·  animals %d seen, %d in the album of %d  ·  %d jobs  ·  %.1f km  ·  %d rep",
+                     trails, world_.challenge_count(), popcount(summits_), world_.landform_count(), popcount(species_), popcount(photos_), int(NSPECIES), jobs_done_,
+                     double(distance_ / 1000), rep_);
             for (int r = 0; r < NREGIONS; ++r) {
                 int have = 0, all = 0;
                 for (int s = 0; s < world_.site_count(); ++s) {

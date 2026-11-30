@@ -190,7 +190,7 @@ void Mixer::control()
                 } else {
                     degree_ = 2;  // (a rest; the walk goes on from the middle)
                 }
-                phrase_gap_ = tune_ >= 0 ? RATE * len * (night ? 95 : 65) / 1000 : RATE * (night ? 600 + int(next() % 300) : 280 + int(next() % 240)) / 1000;
+                phrase_gap_ = tune_ >= 0 ? RATE * len * (night ? 330 : 240) / 1000 : RATE * (night ? 600 + int(next() % 300) : 280 + int(next() % 240)) / 1000;
                 if (--phrase_left_ == 0) {
                     tune_ = -1;
                     music_wait_ = RATE * (camp ? 4 + int(next() % 6) : night ? 10 + int(next() % 11) : 6 + int(next() % 9));
