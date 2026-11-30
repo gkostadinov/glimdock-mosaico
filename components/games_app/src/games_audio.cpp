@@ -34,7 +34,8 @@ NOTES FX_CLUNK[] = {{0, 0, 22, 90, 1}, {1250, 1180, 70, 55, 0}, {610, 600, 90, 2
 NOTES FX_THUD[] = {{0, 0, 40, 100, 2}, {95, 42, 170, 100, 0}};
 #undef NOTES
 const Mixer::Effect Mixer::EFFECTS[SND_COUNT] = {{FX_PICKUP, 2}, {FX_HIT, 2},   {FX_LEVEL, 4},  {FX_OVER, 4},  {FX_POWER, 1},
-                                                 {FX_WARN, 3},   {FX_START, 3}, {FX_SPLASH, 3}, {FX_CLUNK, 3}, {FX_THUD, 2}};
+    {FX_WARN, 3},   {FX_START, 3}, {FX_SPLASH, 3}, {FX_CLUNK, 3}, {FX_THUD, 2}
+};
 
 void Mixer::init(int amp)
 {
@@ -73,7 +74,7 @@ void Mixer::set(const AudioState &s)
 bool Mixer::busy() const
 {
     if (voice_[0].fx || voice_[1].fx || e_gain_ > 0 || b_gain_ > 0 || crunch_ > 0 || wade_ > 0 || reel_ > 0 || strain_ > 0 || click_env_ > 0 ||
-        creak_env_ > 0 || suck_env_ > 0) {
+            creak_env_ > 0 || suck_env_ > 0) {
         return true;
     }
     for (const Pluck &p : pluck_) {

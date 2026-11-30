@@ -60,11 +60,13 @@ void cloud_px(uint16_t *fb, float cx, float cy, float r, C3 lit, C3 shade, float
             return lit16;
         }
         const int ti = std::clamp(int(t * 15.99f), 0, 15), ui = std::clamp(int(under * 3.99f), 0, 3);
-        if (rim > 0 && dn > 0.72f) {  // the glowing rim: worked out here (only against a low sun)
+        if (rim > 0 && dn > 0.72f)    // the glowing rim: worked out here (only against a low sun)
+        {
             C3 c = mixc(shade, lit, float(ti) / 15) * (1 - 0.2f * float(ui) / 3);
             return to565(mixc(c, rimc, rim * (dn - 0.72f) / 0.28f));
         }
-        if (!(made[ui] >> ti & 1)) {
+        if (!(made[ui] >> ti & 1))
+        {
             ramp[ui][ti] = to565(mixc(shade, lit, float(ti) / 15) * (1 - 0.2f * float(ui) / 3));
             made[ui] = uint16_t(made[ui] | 1 << ti);
         }
@@ -533,7 +535,8 @@ void Motes::draw(uint16_t *fb, const Camera &cam, const Light &light, int i, Mot
         const float a = now * 4 + m.phase, r = clampf(0.09f * cam.focal / c.z, 1.2f, 2.2f);
         const uint32_t lc = i % 3 == 0 ? 0xE6A834 : i % 3 == 1 ? 0xD0642A : 0xB8452A;
         P2 q[4] = {{s.x + r * cosf(a), s.y + r * 0.5f * sinf(a)}, {s.x - r * 0.4f * sinf(a), s.y + r * cosf(a) * 0.4f},
-            {s.x - r * cosf(a), s.y - r * 0.5f * sinf(a)}, {s.x + r * 0.4f * sinf(a), s.y - r * cosf(a) * 0.4f}};
+            {s.x - r * cosf(a), s.y - r * 0.5f * sinf(a)}, {s.x + r * 0.4f * sinf(a), s.y - r * cosf(a) * 0.4f}
+        };
         fill_poly(fb, q, 4, to565(mixc(light.lit(lc, {0, 1, 0}, m.p, cam.pos, 0) * (0.75f + 0.25f * sinf(a * 1.7f)), c3(light.haze), fk)));
         break;
     }

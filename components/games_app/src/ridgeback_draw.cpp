@@ -40,16 +40,16 @@ float profile_of(int r, float az, int layer)
     switch (r) {
     case AUTUMN:
         return layer == 0 ? 0.045f + 0.045f * vn(a * 3.0f, 0.5f, 191) + 0.012f * vn(a * 12, 0.5f, 192)
-                          : 0.016f + 0.035f * vn(a * 4.6f, 0.5f, 193) + 0.01f * vn(a * 15, 0.5f, 194);
+               : 0.016f + 0.035f * vn(a * 4.6f, 0.5f, 193) + 0.01f * vn(a * 15, 0.5f, 194);
     case DESERT:
         return layer == 0 ? 0.025f + 0.075f * smoothstep(0.46f, 0.5f, vn(a * 2.4f, 0.5f, 291)) + 0.006f * vn(a * 30, 0.5f, 292)
-                          : 0.012f + 0.05f * smoothstep(0.52f, 0.56f, vn(a * 4.2f, 0.5f, 293)) + 0.004f * vn(a * 40, 0.5f, 294);
+               : 0.012f + 0.05f * smoothstep(0.52f, 0.56f, vn(a * 4.2f, 0.5f, 293)) + 0.004f * vn(a * 40, 0.5f, 294);
     case SNOW:
         return layer == 0 ? 0.07f + 0.12f * ridge_n(a * 2.8f, 391) + 0.03f * ridge_n(a * 9, 392)
-                          : 0.03f + 0.06f * ridge_n(a * 5.5f, 393) + 0.015f * ridge_n(a * 17, 394);
+               : 0.03f + 0.06f * ridge_n(a * 5.5f, 393) + 0.015f * ridge_n(a * 17, 394);
     default:
         return layer == 0 ? 0.055f + 0.06f * vn(a * 3.2f, 0.5f, 91) + 0.02f * vn(a * 11, 0.5f, 92)
-                          : 0.02f + 0.05f * vn(a * 5.1f, 0.5f, 93) + 0.012f * vn(a * 17, 0.5f, 94);
+               : 0.02f + 0.05f * vn(a * 5.1f, 0.5f, 93) + 0.012f * vn(a * 17, 0.5f, 94);
     }
 }
 Blend g_sky_blend{0, 0, 0};
@@ -137,7 +137,8 @@ void house(Model &m, float w, float h, float d, uint32_t wall, uint32_t roof, bo
     rc[0] = roof, rc[1] = wall;
     const float o = 0.3f;
     const V3 pts[6] = {{-w / 2 - o, h - 0.05f, -d / 2 - o}, {w / 2 + o, h - 0.05f, -d / 2 - o}, {0, h + w * 0.42f, -d / 2 - o},
-                       {-w / 2 - o, h - 0.05f, d / 2 + o},  {w / 2 + o, h - 0.05f, d / 2 + o},  {0, h + w * 0.42f, d / 2 + o}};
+        {-w / 2 - o, h - 0.05f, d / 2 + o},  {w / 2 + o, h - 0.05f, d / 2 + o},  {0, h + w * 0.42f, d / 2 + o}
+    };
     m.hull(pts, 6, roof_of, rc);
     V3 q[4];
     const int front = m.face(b, 5);
@@ -194,7 +195,9 @@ void build_prop(Model &m, int kind)
         }
         m.box({-1.5f, 7.0f, -1.5f}, {1.5f, 7.2f, 1.5f}, WOOD, 0.05f);
         const int cab = m.box({-1.2f, 7.2f, -1.2f}, {1.2f, 9.0f, 1.2f}, 0xB8A888, 0.05f);
-        for (int f : {0, 1, 4, 5}) {
+        for (int f : {
+                    0, 1, 4, 5
+                }) {
             const MFace &mf = m.faces[size_t(m.face(cab, f))];
             const V3 n = mf.n, u = fabsf(n.x) > 0.5f ? V3{0, 0, 1} : V3{1, 0, 0};
             const V3 c = V3{n.x * 1.2f, 8.3f, n.z * 1.2f};
@@ -427,7 +430,8 @@ void Scenery::ball(V3 c, float rx, float ry, uint32_t col, uint32_t seed, bool c
     static const float P = 1.618034f;
     static const V3 IV[12] = {{-1, P, 0}, {1, P, 0}, {-1, -P, 0}, {1, -P, 0}, {0, -1, P}, {0, 1, P}, {0, -1, -P}, {0, 1, -P}, {P, 0, -1}, {P, 0, 1}, {-P, 0, -1}, {-P, 0, 1}};
     static const uint8_t FI[20][3] = {{0, 11, 5}, {0, 5, 1},  {0, 1, 7},  {0, 7, 10}, {0, 10, 11}, {1, 5, 9}, {5, 11, 4}, {11, 10, 2}, {10, 7, 6}, {7, 1, 8},
-                                      {3, 9, 4},  {3, 4, 2},  {3, 2, 6},  {3, 6, 8},  {3, 8, 9},   {4, 9, 5}, {2, 4, 11}, {6, 2, 10},  {8, 6, 7},  {9, 8, 1}};
+        {3, 9, 4},  {3, 4, 2},  {3, 2, 6},  {3, 6, 8},  {3, 8, 9},   {4, 9, 5}, {2, 4, 11}, {6, 2, 10},  {8, 6, 7},  {9, 8, 1}
+    };
     V3 v[12];
     for (int k = 0; k < 12; ++k) {
         const V3 u = norm(IV[k]);
@@ -482,7 +486,8 @@ void Scenery::build(World &world)
     }
     build_gate(gate_open_, true);
     build_gate(gate_shut_, false);
-    {  // an old work truck stuck in the mud (a recovery job): faded yellow, its wheels sunk
+    {
+        // an old work truck stuck in the mud (a recovery job): faded yellow, its wheels sunk
         Model &m = stranded_;
         m.clear();
         const uint32_t paint = 0xC89A3C;
@@ -498,7 +503,8 @@ void Scenery::build(World &world)
         }
         m.box({-0.85f, 0.95f, 2.3f}, {0.85f, 1.1f, 2.4f}, 0x6E6A62, 0.4f);  // a bumper to hook on
     }
-    {  // a cabin put back in use: fresh boards, a mended roof, a lamp, fuel drums and a pennant
+    {
+        // a cabin put back in use: fresh boards, a mended roof, a lamp, fuel drums and a pennant
         Model &m = cabin_open_;
         m.clear();
         house(m, 4.0f, 2.4f, 3.4f, 0x94683E, 0x3E6A4A, true);
@@ -508,13 +514,16 @@ void Scenery::build(World &world)
         post(m, {-2.6f, 0, 1.6f}, 0.05f, 3.4f, WOOD_DARK);
         m.box({-2.55f, 2.85f, 1.57f}, {-1.75f, 3.35f, 1.63f}, 0xF0A030, 0.2f);
     }
-    {  // a trailhead: a board on two posts, an orange arrow on it, a flag above
+    {
+        // a trailhead: a board on two posts, an orange arrow on it, a flag above
         Model &m = trailhead_;
         m.clear();
         post(m, {-0.7f, 0, 0}, 0.07f, 2.1f, WOOD_DARK);
         post(m, {0.7f, 0, 0}, 0.07f, 2.6f, WOOD_DARK);
         const int board = m.box({-0.85f, 1.15f, -0.05f}, {0.85f, 1.95f, 0.05f}, 0x8A6A48, 0.1f);
-        for (int f : {4, 5}) {
+        for (int f : {
+                    4, 5
+                }) {
             const float z = f == 4 ? -0.05f : 0.05f;
             V3 q[4] = {{-0.6f, 1.45f, z}, {0.3f, 1.45f, z}, {0.3f, 1.65f, z}, {-0.6f, 1.65f, z}};
             m.decal(m.face(board, f), q, 4, ORANGE, 0.3f);
@@ -815,7 +824,8 @@ void Scenery::draw_rock(uint16_t *fb, const Camera &cam, const Light &l, const R
     static const float P = 1.618034f;
     static const V3 IV[12] = {{-1, P, 0}, {1, P, 0}, {-1, -P, 0}, {1, -P, 0}, {0, -1, P}, {0, 1, P}, {0, -1, -P}, {0, 1, -P}, {P, 0, -1}, {P, 0, 1}, {-P, 0, -1}, {-P, 0, 1}};
     static const uint8_t FI[20][3] = {{0, 11, 5}, {0, 5, 1},  {0, 1, 7},  {0, 7, 10}, {0, 10, 11}, {1, 5, 9}, {5, 11, 4}, {11, 10, 2}, {10, 7, 6}, {7, 1, 8},
-                                      {3, 9, 4},  {3, 4, 2},  {3, 2, 6},  {3, 6, 8},  {3, 8, 9},   {4, 9, 5}, {2, 4, 11}, {6, 2, 10},  {8, 6, 7},  {9, 8, 1}};
+        {3, 9, 4},  {3, 4, 2},  {3, 2, 6},  {3, 6, 8},  {3, 8, 9},   {4, 9, 5}, {2, 4, 11}, {6, 2, 10},  {8, 6, 7},  {9, 8, 1}
+    };
     V3 vv[12];
     const float turn = hash2(int(r.seed), 3, 5) * TAU, ct = cosf(turn), st = sinf(turn);
     for (int k = 0; k < 12; ++k) {
@@ -1116,7 +1126,9 @@ void Scenery::draw_far(uint16_t *fb, const Camera &cam, World &w, const View &v,
             }
         }
     }
-    std::sort(far_, far_ + n, [](const FarItem &a, const FarItem &b) { return a.d > b.d; });
+    std::sort(far_, far_ + n, [](const FarItem & a, const FarItem & b) {
+        return a.d > b.d;
+    });
     for (int k = 0; k < n; ++k) {
         const int i = far_[k].i, j = far_[k].j;
         const float x0 = float(i) * F - HALF_W, z0 = float(j) * F;
@@ -1132,7 +1144,8 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
 {
     const Light &l = v.light;
     g_sky_blend = blend_at(cam.pos.z);
-    {  // the ridge lines for these regions, by azimuth (only when the regions round the camera change)
+    {
+        // the ridge lines for these regions, by azimuth (only when the regions round the camera change)
         const Blend &B = g_sky_blend;
         const int k = int(B.k * 50 + 0.5f);
         if (B.a != ridge_a_ || B.b != ridge_b_ || k != ridge_k_) {
@@ -1144,7 +1157,8 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             }
         }
     }
-    {  // a new light version when the light has moved on enough to show
+    {
+        // a new light version when the light has moved on enough to show
         const float dc = fabsf(l.sun_col.r - lit_sun_col_.r) + fabsf(l.sun_col.g - lit_sun_col_.g) + fabsf(l.amb_col.r - lit_amb_col_.r) +
                          fabsf(l.amb_col.b - lit_amb_col_.b);
         if (dot(l.sun, lit_sun_) < 0.9995f || dc > 4 || fabsf(l.sun_k + l.amb_k - lit_k_) > 0.01f || fabsf(v.weather.rain - lit_wet_) > 0.05f) {
@@ -1155,7 +1169,8 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
     DrawStats stats;
     const bool timing = clock_us && v.timing;
     int64_t t_mark = timing ? clock_us() : 0;
-    {  // the land's outline, sampled every 4th column: the sky need not be drawn under it
+    {
+        // the land's outline, sampled every 4th column: the sky need not be drawn under it
         constexpr int STEP = 4, NS = 8;
         static const float DIST[NS] = {3, 6, 10, 15, 21, 28, 34, 40};
         const float reach0 = std::min(DRAW, l.fog1 + 4);
@@ -1233,7 +1248,7 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             const float dxz = length(V3{b.x - cam.pos.x, 0, b.z - cam.pos.z});
             float d;
             if (ch.region >= w.open_regions || (v.trails_done >> t & 1) || v.trail == t || !band(dxz) || dxz > 150 ||
-                !in_view(cam, b + V3{0, 3, 0}, 4, 160, &d) || hidden(b + V3{0, 6, 0}, dxz)) {
+                    !in_view(cam, b + V3{0, 3, 0}, 4, 160, &d) || hidden(b + V3{0, 6, 0}, dxz)) {
                 continue;
             }
             const int k = int(20 * (1 - (dxz - reach) / (150 - reach))) + 4;
@@ -1330,7 +1345,7 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
         const int b0z = int(floorf((cam.pos.z - rr) / (CELL * 8))), b1z = int(floorf((cam.pos.z + rr) / (CELL * 8)));
         for (int bj = b0z; bj <= b1z; ++bj) {
             for (int bi = b0x; bi <= b1x; ++bi) {
-                const RockBlock &rb = rock_blocks_.get(bi, bj, [&w](int x, int z, RockBlock *b) {
+                const RockBlock &rb = rock_blocks_.get(bi, bj, [&w](int x, int z, RockBlock * b) {
                     b->n = 0;
                     for (int k = 0; k < 64 && b->n < 14; ++k) {
                         if (w.cell(x * 8 + (k & 7), z * 8 + (k >> 3)).rock) {
@@ -1511,14 +1526,13 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             break;
         }
         case K_FAN:
-        case K_BIG:
-        {
+        case K_BIG: {
             const int bj = it.kind == K_FAN ? (it.b >> 4) : it.b;  // (a fan carries its sides in the low bits)
             draw_big(fb, cam, w, v, it.a, bj, length(V3{(float(it.a) + 0.5f) * 2 * CELL - cam.pos.x, 0, (float(bj) + 0.5f) * 2 * CELL - cam.pos.z}),
                      it.kind == K_FAN ? (it.b & 15) : 0);
         }
-            ++stats.big;
-            break;
+        ++stats.big;
+        break;
         case K_ROCK:
             draw_rock(fb, cam, l, w.cell(it.a, it.b).rk, it.depth);
             break;

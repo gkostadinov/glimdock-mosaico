@@ -7,9 +7,7 @@
 
 namespace games {
 
-
 int64_t (*clock_us)() = nullptr;
-
 
 void thumbnail(const uint16_t *frame, bool transposed, uint16_t *out, int size)
 {

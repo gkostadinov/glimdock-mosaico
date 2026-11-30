@@ -1347,7 +1347,7 @@ void tick(lv_timer_t *)
         G.hooks.engine(hud.engine, hud.engine_load, hud.engine_whine, hud.engine_slip);
     }
     if (G.sound && G.hooks.ambient && G.mode == Mode::Play &&
-        hud.ambient_wind + hud.ambient_rain + hud.ambient_birds + hud.ambient_crickets > 0) {  // the land goes on under a card, softer
+            hud.ambient_wind + hud.ambient_rain + hud.ambient_birds + hud.ambient_crickets > 0) {  // the land goes on under a card, softer
         const float k = G.menu_up ? 0.6f : 1.f;
         G.hooks.ambient(hud.ambient_wind * k, hud.ambient_rain * k, hud.ambient_birds * k, hud.ambient_crickets * k);
     }

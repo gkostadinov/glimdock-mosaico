@@ -238,7 +238,7 @@ void TruckModel::build(const Kit &kit)
         return z < KNEE ? KNEE + (z - KNEE) * K : z;
     };
     rear_z_ = Zr(-1.3f), back_z_ = Zr(ZB), antenna_z_ = Zr(-1.86f);
-    auto Q = [](float x0, float x1, float y0, float y1, float z, V3 *q) {
+    auto Q = [](float x0, float x1, float y0, float y1, float z, V3 * q) {
         q[0] = {x0, y0, z}, q[1] = {x1, y0, z}, q[2] = {x1, y1, z}, q[3] = {x0, y1, z};
     };
     V3 q[16];
@@ -246,10 +246,14 @@ void TruckModel::build(const Kit &kit)
     {
         V3 pts[22];
         int n = 0;
-        for (float s : {-1.f, 1.f}) {
+        for (float s : {
+                    -1.f, 1.f
+                }) {
             const float x = 0.76f * s, xl = 0.67f * s, xn = 0.64f * s;
-            for (V3 p : {V3{xl, 0.16f, ZB}, V3{x, 0.4f, ZB}, V3{x, 0.54f, ZB}, V3{xl, 0.05f, -1.8f}, V3{xl, 0.05f, 1.6f}, V3{x, 0.4f, 1.6f}, V3{x, 0.54f, 1.6f},
-                         V3{xn * 0.93f, 0.07f, 1.74f}, V3{xn, 0.2f, ZF}, V3{xn, 0.52f, ZF}, V3{xn, 0.54f, 1.83f}}) {
+            for (V3 p : {
+                        V3{xl, 0.16f, ZB}, V3{x, 0.4f, ZB}, V3{x, 0.54f, ZB}, V3{xl, 0.05f, -1.8f}, V3{xl, 0.05f, 1.6f}, V3{x, 0.4f, 1.6f}, V3{x, 0.54f, 1.6f},
+                        V3{xn * 0.93f, 0.07f, 1.74f}, V3{xn, 0.2f, ZF}, V3{xn, 0.52f, ZF}, V3{xn, 0.54f, 1.83f}
+                    }) {
                 pts[n++] = p;
             }
         }
@@ -274,7 +278,9 @@ void TruckModel::build(const Kit &kit)
             side({{-1.76f, 0.05f}, {1.56f, 0.05f}, {1.56f, 0.2f}, {-1.76f, 0.2f}}, TRIM, 0.15f);              // rocker
             side({{ZB + 0.02f, 0.44f}, {1.58f, 0.44f}, {1.58f, 0.52f}, {ZB + 0.02f, 0.52f}}, 0x2E2C28, 0.3f);  // the band
             side({{-0.645f, 0.2f}, {-0.575f, 0.2f}, {-0.575f, 0.54f}, {-0.645f, 0.54f}}, 0x24221F, 0.1f);      // cab and bed apart
-            for (float wz : {1.32f, -1.30f}) {  // the wheel wells
+            for (float wz : {
+                        1.32f, -1.30f
+                    }) {  // the wheel wells
                 P2 well[10];
                 const float r = 0.66f, yc = -0.08f, y0 = 0.05f;
                 const float dz0 = sqrtf(r * r - sq(y0 - yc));
@@ -295,7 +301,8 @@ void TruckModel::build(const Kit &kit)
                 side({{-1.5f, 0.42f}, {-1.38f, 0.42f}, {-1.38f, 0.52f}, {-1.5f, 0.52f}}, 0x3E3C38, 0.3f);  // fuel door
             }
         }
-        {  // the front: a grey grille with dark slots, big round lamps
+        {
+            // the front: a grey grille with dark slots, big round lamps
             const int f = M.face_by_normal(tub, {0, 0, 1});
             Q(-0.33f, 0.33f, 0.25f, 0.5f, ZF, q);
             M.decal(f, q, 4, 0x67645C, 0.3f);
@@ -315,12 +322,14 @@ void TruckModel::build(const Kit &kit)
                 }
             }
         }
-        {  // the bed's liner
+        {
+            // the bed's liner
             const int f = M.face_by_normal(tub, {0, 1, 0});
             q[0] = {-0.7f, 0.54f, -1.88f}, q[1] = {0.7f, 0.54f, -1.88f}, q[2] = {0.7f, 0.54f, -0.57f}, q[3] = {-0.7f, 0.54f, -0.57f};
             M.decal(f, q, 4, LINER, 0.1f);
         }
-        {  // the back: lamps (brake, reverse), the plate
+        {
+            // the back: lamps (brake, reverse), the plate
             back_face_ = M.face_by_normal(tub, {0, 0, -1});
             for (int s = -1; s <= 1; s += 2) {
                 const float a = float(s);
@@ -337,9 +346,11 @@ void TruckModel::build(const Kit &kit)
             M.decal(back_face_, q, 4, 0xE6E2D6, 0.3f);
         }
     }
-    {  // the hood's raised middle, its sides sloped to catch the light
+    {
+        // the hood's raised middle, its sides sloped to catch the light
         const V3 pts[8] = {{-0.3f, 0.54f, 1.1f},     {0.3f, 0.54f, 1.1f},     {0.3f, 0.54f, 1.64f},    {-0.3f, 0.54f, 1.64f},
-                           {-0.21f, 0.605f, 1.17f}, {0.21f, 0.605f, 1.17f}, {0.21f, 0.605f, 1.57f}, {-0.21f, 0.605f, 1.57f}};
+            {-0.21f, 0.605f, 1.17f}, {0.21f, 0.605f, 1.17f}, {0.21f, 0.605f, 1.57f}, {-0.21f, 0.605f, 1.57f}
+        };
         M.hull(pts, 8, paint_color, nullptr);
     }
     // ---- the cab: flush with the body below, its windscreen raked ----
@@ -407,9 +418,13 @@ void TruckModel::build(const Kit &kit)
         V3 pts[16];
         int n = 0;
         const float x = 0.71f, z0 = -0.55f, z1 = 0.57f, c = 0.1f;
-        for (float y : {1.32f, 1.4f}) {
-            for (V3 p : {V3{-x + c, y, z0}, V3{x - c, y, z0}, V3{x, y, z0 + c}, V3{x, y, z1 - c}, V3{x - c, y, z1}, V3{-x + c, y, z1}, V3{-x, y, z1 - c},
-                         V3{-x, y, z0 + c}}) {
+        for (float y : {
+                    1.32f, 1.4f
+                }) {
+            for (V3 p : {
+                        V3{-x + c, y, z0}, V3{x - c, y, z0}, V3{x, y, z0 + c}, V3{x, y, z1 - c}, V3{x - c, y, z1}, V3{-x + c, y, z1}, V3{-x, y, z1 - c},
+                        V3{-x, y, z0 + c}
+                    }) {
                 pts[n++] = p;
             }
         }
@@ -431,7 +446,9 @@ void TruckModel::build(const Kit &kit)
     }
     // ---- a rack of two wide bars on feet, a bag; the light bar ----
     if (kit.rack) {
-        for (float z0 : {-0.3f, 0.1f}) {
+        for (float z0 : {
+                    -0.3f, 0.1f
+                }) {
             for (int s = -1; s <= 1; s += 2) {
                 M.box({s < 0 ? -0.58f : 0.54f, 1.4f, z0 + 0.01f}, {s < 0 ? -0.54f : 0.58f, 1.45f, z0 + 0.07f}, TRIM, 0.3f);
             }
@@ -568,7 +585,8 @@ void TruckModel::build(const Kit &kit)
         for (int j = 0; j < 3; ++j) {
             const float a0 = ang[j] * PI / 180, a1 = ang[j + 1] * PI / 180;
             const V3 in[4] = {{xi, yc + r0 * sinf(a0), zc + r0 * cosf(a0)}, {xi, yc + r1 * sinf(a0), zc + r1 * cosf(a0)},
-                              {xi, yc + r1 * sinf(a1), zc + r1 * cosf(a1)}, {xi, yc + r0 * sinf(a1), zc + r0 * cosf(a1)}};
+                {xi, yc + r1 * sinf(a1), zc + r1 * cosf(a1)}, {xi, yc + r0 * sinf(a1), zc + r0 * cosf(a1)}
+            };
             const V3 c = (in[0] + in[1] + in[2] + in[3]) * 0.25f;
             V3 out[4];
             for (int i = 0; i < 4; ++i) {
@@ -587,7 +605,7 @@ void TruckModel::build(const Kit &kit)
     }
     // ---- the snorkel: slim, an intake facing forward on top ----
     if (kit.snorkel) {
-        auto sq4 = [](float y, float z0, float x0, V3 *o) {
+        auto sq4 = [](float y, float z0, float x0, V3 * o) {
             o[0] = {x0, y, z0}, o[1] = {x0 + 0.06f, y, z0}, o[2] = {x0 + 0.06f, y, z0 + 0.06f}, o[3] = {x0, y, z0 + 0.06f};
         };
         auto zat = [](float y) {
@@ -798,7 +816,9 @@ void TruckModel::draw(uint16_t *fb, const Camera &cam, const Light &light, const
             const uint32_t fc = mixhex(GLASS, hexc(look.dirt * 0.6f > look.dust * 0.8f ? look.dirt_col : look.dust_col), std::min(0.4f, film));
             const V3 q[4] = {P(0.08f, 0.25f), P(0.92f, 0.25f), P(0.93f, 0.86f), P(0.07f, 0.86f)};
             frame_.extra(screen_face_, q, 4, fc, 0.3f);
-            for (float cu : {0.3f, 0.72f}) {
+            for (float cu : {
+                        0.3f, 0.72f
+                    }) {
                 V3 arc[8];
                 arc[0] = P(cu, 0.27f);
                 for (int k = 0; k <= 6; ++k) {

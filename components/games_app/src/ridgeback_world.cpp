@@ -17,21 +17,29 @@ const char *const REGION_NAMES[NREGIONS] = {"Pine Ridge", "Birch Hollow", "Red M
 
 const Palette PALS[NREGIONS] = {
     // Pine Ridge
-    {0x5A8FD6, 0xE4DCC6, 0xAFC0D2, 0x8FA6BE, 0xFFFFFF, {0.55f, 0.78f, -0.42f}, 0xFFF1DC, 0xC4D6EE, 0.62f, 0.58f, 16, 46,
-     {0x7FA34A, 0x8CAD4F, 0x76994A}, {0xB3AA62, 0xA5A25E}, 0x9CC05A, 0xF6EEF8, {0xB08A5E, 0xA47F55}, {0x725238, 0x7E5C40},
-     {0x8D8A80, 0x7F7D75}, 0x8D8A80, {0xC2AE84, 0xB7A27A}, 0x3F86B8, {0x908A7E, 0x7E7A72}, 0x3A2A1C},
+    {
+        0x5A8FD6, 0xE4DCC6, 0xAFC0D2, 0x8FA6BE, 0xFFFFFF, {0.55f, 0.78f, -0.42f}, 0xFFF1DC, 0xC4D6EE, 0.62f, 0.58f, 16, 46,
+        {0x7FA34A, 0x8CAD4F, 0x76994A}, {0xB3AA62, 0xA5A25E}, 0x9CC05A, 0xF6EEF8, {0xB08A5E, 0xA47F55}, {0x725238, 0x7E5C40},
+        {0x8D8A80, 0x7F7D75}, 0x8D8A80, {0xC2AE84, 0xB7A27A}, 0x3F86B8, {0x908A7E, 0x7E7A72}, 0x3A2A1C
+    },
     // Birch Hollow
-    {0x6C8FCB, 0xF1D2A6, 0xC9B6A6, 0xA98F80, 0xFFF4E4, {-0.78f, 0.42f, 0.1f}, 0xFFD9A8, 0xD8C8C0, 0.72f, 0.58f, 18, 46,
-     {0xB59A45, 0xC4A24A, 0xA88E40}, {0xC9A85A, 0xBE9C50}, 0xD9B250, 0xC8502E, {0x9C7450, 0x8E6A48}, {0x6C4E34, 0x78583A},
-     {0x8A857A, 0x7A766C}, 0x8A857A, {0xB59E78, 0xA8916C}, 0x46708E, {0x8C8676, 0x7A7566}, 0x3A2A1C},
+    {
+        0x6C8FCB, 0xF1D2A6, 0xC9B6A6, 0xA98F80, 0xFFF4E4, {-0.78f, 0.42f, 0.1f}, 0xFFD9A8, 0xD8C8C0, 0.72f, 0.58f, 18, 46,
+        {0xB59A45, 0xC4A24A, 0xA88E40}, {0xC9A85A, 0xBE9C50}, 0xD9B250, 0xC8502E, {0x9C7450, 0x8E6A48}, {0x6C4E34, 0x78583A},
+        {0x8A857A, 0x7A766C}, 0x8A857A, {0xB59E78, 0xA8916C}, 0x46708E, {0x8C8676, 0x7A7566}, 0x3A2A1C
+    },
     // Red Mesa
-    {0x2D3F7A, 0xF09A62, 0xB0708A, 0x8A4E5E, 0xF6A88A, {0.22f, 0.12f, 0.97f}, 0xFFB070, 0xB8A0C8, 0.8f, 0.62f, 20, 48,
-     {0xD49A5E, 0xCC9058, 0xDDA466}, {0xE0AE70, 0xD8A468}, 0xC7B06A, 0xE8D6A0, {0xE2B27A, 0xD8A870}, {0xF0C890, 0xE8BE84},
-     {0xB4563A, 0x9E4A34}, 0xCC7048, {0xD0A070, 0xC89466}, 0xC89466, {0xB05A3E, 0x984A34}, 0x8A5A36},
+    {
+        0x2D3F7A, 0xF09A62, 0xB0708A, 0x8A4E5E, 0xF6A88A, {0.22f, 0.12f, 0.97f}, 0xFFB070, 0xB8A0C8, 0.8f, 0.62f, 20, 48,
+        {0xD49A5E, 0xCC9058, 0xDDA466}, {0xE0AE70, 0xD8A468}, 0xC7B06A, 0xE8D6A0, {0xE2B27A, 0xD8A870}, {0xF0C890, 0xE8BE84},
+        {0xB4563A, 0x9E4A34}, 0xCC7048, {0xD0A070, 0xC89466}, 0xC89466, {0xB05A3E, 0x984A34}, 0x8A5A36
+    },
     // Frost Pass
-    {0x7F9AC0, 0xD0DAE6, 0xB4C2D4, 0x96A8C0, 0xE6ECF2, {0.45f, 0.62f, 0.4f}, 0xFFF6EC, 0xB8C8E0, 0.58f, 0.62f, 14, 44,
-     {0xEEF2F7, 0xE2E9F2, 0xF6F9FC}, {0xFFFFFF, 0xF4F8FC}, 0x6A6458, 0xFFFFFF, {0xC4CBD4, 0xB8C0CA}, {0xFFFFFF, 0xF2F6FA},
-     {0x5C6068, 0x50545C}, 0x666A72, {0xE4EAF0, 0xDCE3EA}, 0xA8D4E8, {0x5E626A, 0x54575E}, 0x8A96A4},
+    {
+        0x7F9AC0, 0xD0DAE6, 0xB4C2D4, 0x96A8C0, 0xE6ECF2, {0.45f, 0.62f, 0.4f}, 0xFFF6EC, 0xB8C8E0, 0.58f, 0.62f, 14, 44,
+        {0xEEF2F7, 0xE2E9F2, 0xF6F9FC}, {0xFFFFFF, 0xF4F8FC}, 0x6A6458, 0xFFFFFF, {0xC4CBD4, 0xB8C0CA}, {0xFFFFFF, 0xF2F6FA},
+        {0x5C6068, 0x50545C}, 0x666A72, {0xE4EAF0, 0xDCE3EA}, 0xA8D4E8, {0x5E626A, 0x54575E}, 0x8A96A4
+    },
 };
 
 struct PlaceName {
@@ -216,7 +224,8 @@ const char *site_kind_name(int k)
 const char *challenge_name(int i)
 {
     static const char *const N[MAX_CHALLENGES] = {"Boulder Run", "Fern Gully", "Lookout Climb", "Copper Creek", "Leaf Ledge", "Hollow Climb",
-                                                  "Red Steps",   "Wash Out",   "Slickrock Stair", "Ice Ledge", "White Wall", "Cornice Crawl"};
+                                                  "Red Steps",   "Wash Out",   "Slickrock Stair", "Ice Ledge", "White Wall", "Cornice Crawl"
+                                                 };
     return N[std::clamp(i, 0, MAX_CHALLENGES - 1)];
 }
 
@@ -415,7 +424,9 @@ void World::build(uint32_t seed)
         }
     }
     index_trails();
-    hf.init(CELL, [](void *ctx, float x, float z) { return static_cast<const World *>(ctx)->height_fn(x, z); }, this);
+    hf.init(CELL, [](void *ctx, float x, float z) {
+        return static_cast<const World *>(ctx)->height_fn(x, z);
+    }, this);
     cells_.forget();
     trees_.forget();
     for (int reg = 0; reg < NREGIONS; ++reg) {
@@ -432,7 +443,9 @@ void World::build(uint32_t seed)
         for (int k = 0; k < RIVER_N; ++k) {
             const float x = float(k) * 2 - HALF_W, zr = river_z(reg, x);
             float lv = hills(x, zr, false, salt_) - 2.25f;
-            for (float off : {-26.f, -21.f, -16.f, -11.f, 11.f, 16.f, 21.f, 26.f}) {
+            for (float off : {
+                        -26.f, -21.f, -16.f, -11.f, 11.f, 16.f, 21.f, 26.f
+                    }) {
                 lv = std::min(lv, height_fn(x, zr + off) - 0.25f);
             }
             river_lv_[reg][k] = lv;
@@ -662,7 +675,7 @@ float World::trail_distance(float x, float z, V3 *way, float *off) const
 
 const Tree *World::tree(int bi, int bj)
 {
-    const TreeSlot &s = trees_.get(bi, bj, [this](int i, int j, TreeSlot *t) {
+    const TreeSlot &s = trees_.get(bi, bj, [this](int i, int j, TreeSlot * t) {
         t->has = tree_in(i, j, &t->t);
     });
     return s.has ? &s.t : nullptr;
@@ -865,7 +878,7 @@ bool World::tree_in(int bi, int bj, Tree *out) const
 
 const CellInfo &World::cell(int i, int j)
 {
-    return cells_.get(i, j, [this](int ci, int cj, CellInfo *c) {
+    return cells_.get(i, j, [this](int ci, int cj, CellInfo * c) {
         const float x0 = float(ci) * CELL, z0 = float(cj) * CELL;
         const V3 p00 = hf.vertex(ci, cj), p10 = hf.vertex(ci + 1, cj), p01 = hf.vertex(ci, cj + 1), p11 = hf.vertex(ci + 1, cj + 1);
         V3 way{0, 0, 1};

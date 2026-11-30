@@ -400,7 +400,8 @@ public:
         }
         prof_step_.start();
         drive(dt, in);
-        {  // the engine's revs, for its hum: the driven wheels' speed through the gearing; a blip of throttle at a standstill
+        {
+            // the engine's revs, for its hum: the driven wheels' speed through the gearing; a blip of throttle at a standstill
             float spin = 0;
             for (const VehicleWheel &wh : truck_.wheel) {
                 spin += wh.spin;
@@ -987,7 +988,7 @@ private:
             const V3 q{near.p.x + sinf(a) * d, 0, near.p.z + cosf(a) * d};
             float level;
             if (fabsf(q.x) > HALF_W - 70 || region_at(q.z) != near.region || q.z < float(near.region) * BAND + 25 || q.z > float(near.region + 1) * BAND - 25 ||
-                world_.water(q.x, q.z, &level) || world_.terrain(q.x, q.z).n.y < 0.82f || world_.trail_distance(q.x, q.z) < 10) {
+                    world_.water(q.x, q.z, &level) || world_.terrain(q.x, q.z).n.y < 0.82f || world_.trail_distance(q.x, q.z) < 10) {
                 continue;
             }
             const float sc = world_.softness(q.x, q.z) + 0.3f * r.f();
@@ -1065,7 +1066,7 @@ private:
                 weather_goal_.rain = r < 0.25f ? 1.f : 0;
             }
         }
-        auto ease = [&](float &v, float goal) {
+        auto ease = [&](float & v, float goal) {
             v += clampf(goal - v, -dt / 20, dt / 20);
         };
         ease(weather_.rain, region_ == DESERT || region_ == SNOW ? 0 : weather_goal_.rain);
@@ -1362,7 +1363,8 @@ private:
             if (dmg > 0.03f && wear_.n_spots < VehicleFx::MAX_SPOTS) {  // a scrape on the paint
                 const int side = fx_.rng.below(3);
                 wear_.spots[wear_.n_spots++] = {uint8_t(side), side < 2 ? fx_.rng.range(-1.6f, 1.4f) : fx_.rng.range(-0.6f, 0.6f), fx_.rng.range(0.25f, 0.5f),
-                                                0.06f + dmg * 0.4f, fx_.rng.range(0, TAU), 0x5A5650};
+                                                0.06f + dmg * 0.4f, fx_.rng.range(0, TAU), 0x5A5650
+                                               };
             }
             if (job_.kind == J_DELIVER && job_.fragile) {
                 job_.value = std::max(0.3f, job_.value - 0.08f);
@@ -1623,7 +1625,7 @@ private:
                 const V3 p{truck_.p.x + sinf(a) * d, 0, truck_.p.z + cosf(a) * d};
                 float level;
                 if (fabsf(p.x) > HALF_W - 70 || p.z < 30 || p.z > BAND * float(world_.open_regions) - 30 || world_.water(p.x, p.z, &level) ||
-                    world_.terrain(p.x, p.z).n.y < 0.85f) {
+                        world_.terrain(p.x, p.z).n.y < 0.85f) {
                     continue;
                 }
                 Meteorite &m = meteors_[slot];
@@ -2250,7 +2252,8 @@ private:
             make_offers(camp_);
             anchors_ = std::max(anchors_, 2), jacks_ = 2;  // the camp's workshop: stakes and jacks back in the truck, free
             row(0, true, job_.kind ? "in hand" : "3 jobs", "Job board");
-            {  // fuel, cans and repairs in one stop
+            {
+                // fuel, cans and repairs in one stop
                 const int cost = service_cost();
                 const bool help = (marks_ < 15 && fuel_ < 10) || (marks_ < 40 && condition_ < 0.25f);  // broke: the camp helps out
                 if (cost == 0) {
@@ -2512,7 +2515,7 @@ private:
             open_menu(k == M_JOBS || k == M_HUB || k == M_LOG || k == M_TRAVEL ? M_CAMP
                       : k == M_GARAGE || k == M_GARAGE2 || k == M_PAINT || k == M_PAINT2 || k == M_TRUCKS ? M_HUB
                       : k == M_CONFIRM || k == M_LOGR                     ? M_LOG
-                                                                          : M_NONE);
+                      : M_NONE);
             return;
         }
         switch (k) {
@@ -2971,7 +2974,7 @@ private:
         constexpr int R = MINI_R, CX = MINI_CX, CY = MINI_CY;  // a disc above the buttons, bottom left
         constexpr float SCALE = 4;                        // metres a pixel
         const float yaw = atan2f(cam_.fwd.x, cam_.fwd.z), cy = cosf(yaw), sy = sinf(yaw);
-        auto to_px = [&](float wx, float wz, float *sx, float *sz) {  // the view's way is up
+        auto to_px = [&](float wx, float wz, float * sx, float * sz) { // the view's way is up
             const float dx = (wx - truck_.p.x) / SCALE, dz = (wz - truck_.p.z) / SCALE;
             *sx = float(CX) + dx * cy - dz * sy;
             *sz = float(CY) - (dx * sy + dz * cy);
@@ -3009,7 +3012,8 @@ private:
                 mark(fb, sx, sz, s, false);
             }
         }
-        {  // the meteorite radar: the nearest one, at the rim when far
+        {
+            // the meteorite radar: the nearest one, at the rim when far
             int best = -1;
             float bd = 1e9f;
             for (int i = 0; i < MAX_METEORS; ++i) {
@@ -3161,7 +3165,7 @@ private:
     bool map_tap(int tx, int ty)
     {
         constexpr float SCALE = WORLD_Z / 190;
-        auto at = [&](V3 p, float *d) {
+        auto at = [&](V3 p, float * d) {
             const float sx = W / 2.f + p.x / SCALE - float(tx), sy = H - 4.f - p.z / SCALE - float(ty);
             *d = sx * sx + sy * sy;
             return *d < 9 * 9;
@@ -3205,7 +3209,7 @@ private:
     {
         constexpr float SCALE = WORLD_Z / 190;  // metres a pixel: the whole world, under the score and meters
         const float ox = W / 2.f, oy = H - 4.f;
-        auto to_px = [&](float x, float z, float *sx, float *sy) {
+        auto to_px = [&](float x, float z, float * sx, float * sy) {
             *sx = ox + x / SCALE;
             *sy = oy - z / SCALE;
         };

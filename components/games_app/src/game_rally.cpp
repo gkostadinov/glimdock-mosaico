@@ -765,7 +765,8 @@ void Rally::render(uint16_t *fb)
         }
     }
     prof_.mark(1);
-    {  // the effects, far first; clouds between the camera and the car thin over it
+    {
+        // the effects, far first; clouds between the camera and the car thin over it
         FxView view;
         view.light = light_screen(cam_, light_.sun);
         const V3 cc = cam_.to_cam(car + V3{0, 0.5f, 0});

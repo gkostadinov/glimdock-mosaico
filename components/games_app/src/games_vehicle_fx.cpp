@@ -80,7 +80,7 @@ void VehicleFx::wheel_fx(int k, float dt, const Vehicle &v, WheelFxWorld &world,
         if (sp > 0.8f) {  // churned water round the tyre
             emit(rng, 8, dt, [&] {
                 splats.add({{w.cp.x + rng.range(-0.25f, 0.25f), level + 0.025f, w.cp.z + rng.range(-0.25f, 0.25f)}, {0, 0, 0}, rng.range(0.12f, 0.24f), now, 2.f,
-                            rng.range(0, TAU), 0xF4FAFF, 22, true});
+                                                                                                                                      rng.range(0, TAU), 0xF4FAFF, 22, true});
             });
         }
         return;
@@ -97,12 +97,15 @@ void VehicleFx::wheel_fx(int k, float dt, const Vehicle &v, WheelFxWorld &world,
             const bool front = v.spec.mounts[k].z > 0, back = !front && rng.f() < 0.3f;
             const float h = rng.f() * rng.f();   // most low, fewer higher up
             const float fan = h * 0.9f + 0.25f;  // a fan behind the wheel, wider as it climbs
-            BodySpot b{uint8_t(back ? 2 : (v.spec.mounts[k].x < 0 ? 0 : 1)),
-                       back ? rng.range(-half_w * 0.95f, half_w * 0.95f) : v.spec.mounts[k].z - dir * rng.range(0.25f, 0.25f + fan), 0.07f + 0.45f * h,
-                       (0.03f + 0.05f * rng.f()) * (1.15f - h), rng.range(0, TAU), vary(rng, wetmud, 0.15f)};
-            if (n_spots < MAX_SPOTS) {
+            BodySpot b{
+                uint8_t(back ? 2 : (v.spec.mounts[k].x < 0 ? 0 : 1)),
+                back ? rng.range(-half_w * 0.95f, half_w * 0.95f) : v.spec.mounts[k].z - dir * rng.range(0.25f, 0.25f + fan), 0.07f + 0.45f * h,
+                          (0.03f + 0.05f * rng.f()) * (1.15f - h), rng.range(0, TAU), vary(rng, wetmud, 0.15f)};
+            if (n_spots < MAX_SPOTS)
+            {
                 spots[n_spots++] = b;
-            } else {
+            } else
+            {
                 spots[rng.below(MAX_SPOTS)] = b;
             }
         });
@@ -111,7 +114,7 @@ void VehicleFx::wheel_fx(int k, float dt, const Vehicle &v, WheelFxWorld &world,
     case SURF_POWDER:  // deep snow: powder and clumps
         emit(rng, 22 * spin, dt, [&] {
             fx.emit(FX_POWDER, patch + V3{0, 0.15f, 0}, billow(1.2f) + thrown(0.5f, 1.5f) * 0.4f, rng.range(0.16f, 0.26f), rng.range(1.3f, 2.f), 0xF6F9FC, 1,
-                    0.35f);
+                                                                                             0.35f);
         });
         emit(rng, 12 * spin, dt, [&] {
             fx.emit(FX_GRIT, patch, thrown(2.5f + 2 * spin, 4.f + 2 * spin), rng.range(0.03f, 0.07f), 1.5f, 0xF8FBFE);
@@ -120,7 +123,7 @@ void VehicleFx::wheel_fx(int k, float dt, const Vehicle &v, WheelFxWorld &world,
     case SURF_SAND:  // a big plume that climbs and lingers
         emit(rng, (v.spec.mounts[k].z < 0 ? 10.f : 4.f) * spin * dry, dt, [&] {
             fx.emit(FX_DUST, patch + V3{rng.range(-0.3f, 0.3f), 0.2f, 0}, billow(1.1f), rng.range(0.26f, 0.36f), rng.range(3.f, 4.2f), vary(rng, s.soil, 0.04f), 1,
-                    0.42f);
+                                                                                           0.42f);
         });
         emit(rng, 8 * spin, dt, [&] {
             fx.emit(FX_GRIT, patch, thrown(2.f + 2 * spin, 3.5f + 2 * spin), rng.range(0.012f, 0.025f), 1.f, vary(rng, s.soil, 0.2f));
@@ -129,7 +132,7 @@ void VehicleFx::wheel_fx(int k, float dt, const Vehicle &v, WheelFxWorld &world,
     case SURF_DUST:  // the rear tyres raise it (the front ones drive into theirs), as much as the ground is dry
         emit(rng, (v.spec.mounts[k].z < 0 ? 900 : 200) * s.dust * dry * spin, dt, [&] {
             fx.emit(FX_DUST, patch + V3{rng.range(-0.3f, 0.3f), 0.15f, 0}, billow(1.f), rng.range(0.16f, 0.24f), rng.range(1.6f, 2.4f), vary(rng, s.soil, 0.05f), 1,
-                    0.25f);
+                                                                                           0.25f);
         });
         emit(rng, 4 * std::min(spin, 1.2f), dt, [&] {
             fx.emit(FX_GRIT, patch, thrown(2.f + 2 * spin, 3.5f + spin), rng.range(0.012f, 0.025f), 1.f, vary(rng, mixhex(s.soil, 0xFFFFFF, 0.1f), 0.2f));
@@ -231,7 +234,7 @@ void VehicleFx::step(float dt, const Vehicle &v, WheelFxWorld &world, Fx &fx, Tr
             snow = std::max(0.f, snow - dt * 0.004f * sp);
             emit(rng, sp * 1.2f * snow, dt, [&] {
                 fx.emit(FX_POWDER, v.at({rng.range(-0.6f, 0.6f), 1.42f, rng.range(-0.5f, 0.5f)}), v.v * 0.6f + V3{rng.range(-0.5f, 0.5f), 0.4f, 0} - v.bz * 2.f,
-                        rng.range(0.1f, 0.18f), rng.range(0.8f, 1.2f), 0xF6F9FC, 1, 0.3f);
+                rng.range(0.1f, 0.18f), rng.range(0.8f, 1.2f), 0xF6F9FC, 1, 0.3f);
             });
         }
     } else if (snow > 0) {  // it melts, and wets the body
@@ -242,7 +245,7 @@ void VehicleFx::step(float dt, const Vehicle &v, WheelFxWorld &world, Fx &fx, Tr
         emit(rng, wet * 24, dt, [&] {
             const float side = rng.f() < 0.5f ? -1.f : 1.f;
             const V3 p = rng.f() < 0.75f ? v.at({half_w * 0.92f * side, 0.06f, rng.range(back_z + 0.2f, -back_z - 0.4f)})
-                                         : v.at({rng.range(-0.7f, 0.7f), 0.08f, rng.f() < 0.5f ? -back_z + 0.1f : back_z - 0.1f});
+                : v.at({rng.range(-0.7f, 0.7f), 0.08f, rng.f() < 0.5f ? -back_z + 0.1f : back_z - 0.1f});
             fx.emit(FX_DROP, p, v.v * 0.9f + V3{0, -0.4f, 0}, rng.range(0.02f, 0.035f), 1.f, 0xEAF4FA);
         });
     }

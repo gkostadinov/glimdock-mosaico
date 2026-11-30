@@ -107,7 +107,9 @@ int Model::loft(const V3 *A, const V3 *B, int n, uint32_t side, float gloss, uin
     const int part = begin_part();
     V3 lo{1e9f, 1e9f, 1e9f}, hi{-1e9f, -1e9f, -1e9f}, mid{0, 0, 0};
     for (int i = 0; i < n; ++i) {
-        for (const V3 &q : {A[i], B[i]}) {
+        for (const V3 &q : {
+                    A[i], B[i]
+                }) {
             lo = {std::min(lo.x, q.x), std::min(lo.y, q.y), std::min(lo.z, q.z)};
             hi = {std::max(hi.x, q.x), std::max(hi.y, q.y), std::max(hi.z, q.z)};
             mid = mid + q * (1.f / float(2 * n));
@@ -324,7 +326,7 @@ void add_wheel(ModelSink &out, const WheelStyle &st, V3 centre, V3 axle, V3 fwd,
             return rc + up * (r * radius * a.c) + fwd * (dir * r * radius * a.s);
         };
         // n points round a ring of radius r, from the wheel's turn plus an offset
-        auto ring = [&](float r, int n, Turn from, V3 *pts) {
+        auto ring = [&](float r, int n, Turn from, V3 * pts) {
             const Turn step = turn_of(TAU / float(n));
             Turn a = from;
             for (int k = 0; k < n; ++k, a = a * step) {
@@ -655,7 +657,7 @@ void draw_model(uint16_t *fb, const Camera &cam, const Light &light, const Model
     const uint16_t haze = to565(c3(light.haze));
     const int fog = int(light.fog(length(xf.o - cam.pos)) * 32 + 0.5f);  // a model is small: fogged as one
     V3 wv[16];
-    auto paint = [&](const V3 *v, int cnt, V3 nw, V3 c, float dy, uint32_t color, float gloss, float emissive, bool decal, uint16_t *in_mask = nullptr) {
+    auto paint = [&](const V3 * v, int cnt, V3 nw, V3 c, float dy, uint32_t color, float gloss, float emissive, bool decal, uint16_t *in_mask = nullptr) {
         ShadeIn in{nw, c, dy, dot(nw, xf.y), color, gloss, emissive, decal};
         const uint16_t col = to565(shader.shade(in, cam));
         poly_cut(fb, cam, light, v, cnt, fog > 0 ? mix565(col, haze, fog) : col, opts, in_mask);
