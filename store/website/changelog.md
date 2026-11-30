@@ -2,16 +2,29 @@
 
 ## Unreleased
 
-- **Ridgeback**, a tenth game: an off-road expedition in a 4x4 pickup across
-  four regions, from pine hills and autumn birches to red mesas and a snowy
-  pass. Crawl over rocks, through mud, sand, rivers and deep snow with low
-  range, lockers and aired-down tyres; winch to a tree or a rock when stuck.
-  Camps give you jobs (cargo to deliver, places to scout, timed trials), fuel,
-  repairs, paint and a garage of ten parts in four tiers; places you find fill
-  the logbook and the map fills in as you go. Reputation opens the pass to the
-  next region. Day turns to night, rain, dust and snow come and go, and the
-  truck gets muddy, dusty, wet and snowed on. It never ends, and your progress
-  is kept.
+- **Ridgeback**, a tenth game: an off-road expedition in a 4x4 across four
+  regions, from pine hills and autumn birches to red mesas and a snowy pass.
+  Crawl over rocks, through mud, sand, rivers and deep snow with low range,
+  lockers and aired-down tyres; the truck holds still on a slope when you stop.
+  Winch to a tree, a rock or a stake you drive in, and right a rolled truck with
+  a jack.
+  - **Camps:** jobs (cargo to deliver, places to scout, trucks stuck in the mud
+    to winch out, supplies that open an old cabin again), fuel (dearer the
+    farther out), repairs, paint and a garage of ten parts in four tiers.
+  - **Challenge trails** marked by flags unlock two more trucks, which you can
+    also buy.
+  - **Meteorites** fall at night and glow from afar.
+  - **Crates** hold paint, spares and Marks.
+  - **The passes** open with reputation and a deed in the region before: a
+    cabin opened again or a trail run.
+  - **Every new land** is its own: ground, mud, rocks, woods, places and names.
+  - **The world:** day turns to night; rain, dust and snow come and go; the
+    truck gets muddy, dusty, wet and snowed on. Wind, rain, birds and crickets
+    play under the engine's hum.
+  - **Controls:** tilt to steer (drag to turn the view, and it stays put), or
+    two thumbs; the Interaction module's buttons are pedals; a gauge warns
+    before a rollover.
+  - It never ends, and your progress is kept.
 - **Ridge Rally's dust** billows and drifts, its puddles splash and its knocks
   throw chips, with the new effects.
 - Games can have their own buttons, short messages, a menu card and saved
