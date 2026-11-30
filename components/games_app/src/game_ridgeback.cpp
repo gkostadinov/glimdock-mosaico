@@ -1471,7 +1471,7 @@ private:
                     const int pay = int(50 * REGION_PAY[site.region]);
                     earn(pay);
                     rep_ += 2;
-                    events_ |= EV_PICKUP;
+                    events_ |= EV_PICKUP | EV_DISCOVER;
                     if (site.kind == TOWER || site.kind == OVERLOOK) {
                         reveal(site.p, 200);  // from up there you see far
                     }
@@ -1693,6 +1693,7 @@ private:
                     truck_.winch_on = truck_.reeling = false;
                     hooked_ = -1;
                     toast("Meteorite out! +%d Marks", pay);
+                    events_ |= EV_SHIMMER;
                     events_ |= EV_LEVEL | EV_SAVE;
                 }
             }
@@ -1739,7 +1740,7 @@ private:
                 ch_done_ = uint16_t(ch_done_ | 1 << ch_);
                 toast("%s done%s +%d Marks, +%d rep", challenge_name(ch_), first && ch_clean_ ? ", clean!" : "!", pay, rep);
                 unlock_trucks();
-                events_ |= EV_LEVEL | EV_SAVE;
+                events_ |= EV_LEVEL | EV_FANFARE | EV_SAVE;
                 ch_ = -1;
                 world_.open_regions = open_regions();
                 return;
@@ -1769,6 +1770,7 @@ private:
             if (!(vehicles_ >> t & 1) && done >= TRUCKS[t].trails) {
                 vehicles_ |= 1 << t;
                 toast("A new truck in the garage: the %s", TRUCKS[t].name);
+                events_ |= EV_FANFARE;
                 events_ |= EV_LEVEL;
             }
         }
@@ -2027,7 +2029,7 @@ private:
                 rep_ += 15;
                 reveal(dest.p, 220);
                 toast("%s is open again: fuel, repairs and travel", site_name(dest.name));
-                events_ |= EV_LEVEL;
+                events_ |= EV_LEVEL | EV_FANFARE;
             } else {
                 toast("Supplies in at %s: %d of %d loads", site_name(dest.name), supplies_[to], CABIN_LOADS);
             }
@@ -2036,6 +2038,7 @@ private:
         world_.open_regions = open_regions();
         if (world_.open_regions > before) {
             toast("The pass to %s is open!", region_name(world_.open_regions - 1));
+            events_ |= EV_FANFARE;
         }
         events_ |= EV_LEVEL | EV_SAVE;
     }

@@ -20,6 +20,9 @@ enum Sound : uint8_t {
     SND_PICKUP, SND_HIT, SND_LEVEL, SND_OVER, SND_POWER, SND_WARN, SND_START, SND_SPLASH,  // (games::EV_* order)
     SND_CLUNK,  // metal on metal: a hook on, a winch let go, a stake driven
     SND_THUD,   // a hard landing
+    SND_DISCOVER,  // a place found: three soft rising notes
+    SND_FANFARE,   // a trail run, a cabin open again, a pass open: a bright arpeggio
+    SND_SHIMMER,   // a meteorite out: a quick sparkle
     SND_COUNT
 };
 
@@ -98,6 +101,8 @@ private:
     int32_t click_wait_ = 0, click_env_ = 0, creak_env_ = 0, creak_wait_ = 0;
     uint32_t click_phase_ = 0, creak_phase_ = 0, creak_step_ = 0;
     // the music
+    uint32_t drone_phase_[2] = {0, 0}, swell_ = 0;
+    int32_t drone_gain_ = 0;
     static constexpr int PLUCKS = 4;
     Pluck pluck_[PLUCKS];
     int music_wait_ = 48000 * 6, phrase_left_ = 0, phrase_gap_ = 0, degree_ = 0;

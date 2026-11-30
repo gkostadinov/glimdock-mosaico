@@ -32,9 +32,13 @@ NOTES FX_START[] = {{523, 523, 60, 100, 0}, {784, 784, 60, 100, 0}, {1047, 1047,
 NOTES FX_SPLASH[] = {{0, 0, 50, 100, 1}, {0, 0, 90, 55, 1}, {0, 0, 140, 25, 1}};
 NOTES FX_CLUNK[] = {{0, 0, 22, 90, 1}, {1250, 1180, 70, 55, 0}, {610, 600, 90, 28, 0}};
 NOTES FX_THUD[] = {{0, 0, 40, 100, 2}, {95, 42, 170, 100, 0}};
+NOTES FX_DISCOVER[] = {{587, 587, 120, 70, 0}, {740, 740, 120, 75, 0}, {880, 880, 260, 80, 0}};
+NOTES FX_FANFARE[] = {{392, 392, 90, 90, 0}, {523, 523, 90, 90, 0}, {659, 659, 90, 95, 0}, {784, 784, 110, 100, 0}, {1047, 1047, 300, 100, 0}};
+NOTES FX_SHIMMER[] = {{1760, 2640, 90, 70, 0}, {2093, 3136, 90, 60, 0}, {2637, 3520, 140, 50, 0}, {1319, 1319, 220, 45, 0}};
 #undef NOTES
 const Mixer::Effect Mixer::EFFECTS[SND_COUNT] = {{FX_PICKUP, 2}, {FX_HIT, 2},   {FX_LEVEL, 4},  {FX_OVER, 4},  {FX_POWER, 1},
-    {FX_WARN, 3},   {FX_START, 3}, {FX_SPLASH, 3}, {FX_CLUNK, 3}, {FX_THUD, 2}
+    {FX_WARN, 3},   {FX_START, 3}, {FX_SPLASH, 3}, {FX_CLUNK, 3}, {FX_THUD, 2},
+    {FX_DISCOVER, 3}, {FX_FANFARE, 5}, {FX_SHIMMER, 4}
 };
 
 void Mixer::init(int amp)
@@ -74,7 +78,7 @@ void Mixer::set(const AudioState &s)
 bool Mixer::busy() const
 {
     if (voice_[0].fx || voice_[1].fx || e_gain_ > 0 || b_gain_ > 0 || crunch_ > 0 || wade_ > 0 || reel_ > 0 || strain_ > 0 || click_env_ > 0 ||
-            creak_env_ > 0 || suck_env_ > 0) {
+            creak_env_ > 0 || suck_env_ > 0 || drone_gain_ > 0) {
         return true;
     }
     for (const Pluck &p : pluck_) {
@@ -113,7 +117,7 @@ void Mixer::control()
     const int32_t load = lvl(s.load), slip = lvl(s.slip);
     g_.e_step = uint32_t(70 * 16 + 150 * 16 * revs_ / 255) * (HZ / 16);
     g_.w_step = uint32_t(330 * 16 + 300 * 16 * whine_ / 255) * (HZ / 16);
-    g_.e_amp = amp_ * (450 + 300 * load / 255) / 1000;
+    g_.e_amp = amp_ * (290 + 190 * load / 255) / 1000;
     g_.grit = 1500 + 3500 * load / 255 + 9000 * slip / 255;
     // the bed
     wind_ += (lvl(s.bed ? s.wind : 0) - wind_) / 4, rain_ += (lvl(s.bed ? s.rain : 0) - rain_) / 4;
@@ -145,7 +149,7 @@ void Mixer::control()
     }
     slosh_ += (slosh_to_ - slosh_) / 4;
     // the music: phrases of plucked notes on the region's pentatonic scale, sparse (a camp's more often, night's lower and slower)
-    g_.music = amp_ / 7;
+    g_.music = amp_ * 2 / 7;
     if (s.music && amp_) {
         static const float ROOT[4] = {196.0f, 146.83f, 164.81f, 220.0f};  // G, D (major); E, A (minor)
         static const int MAJ[5] = {0, 2, 4, 7, 9}, MIN[5] = {0, 3, 5, 7, 10};
@@ -164,7 +168,7 @@ void Mixer::control()
                 pluck(hz_of(degree_, night ? 0 : 1), ((60 + int(next() % 41)) << 20) / 100, night ? 2.6f : 1.4f + float(next() % 8) * 0.1f);
                 phrase_gap_ = RATE * (night ? 600 + int(next() % 300) : 280 + int(next() % 240)) / 1000;
                 if (--phrase_left_ == 0) {
-                    music_wait_ = RATE * (camp ? 9 + int(next() % 10) : night ? 25 + int(next() % 30) : 18 + int(next() % 22));
+                    music_wait_ = RATE * (camp ? 4 + int(next() % 6) : night ? 10 + int(next() % 11) : 6 + int(next() % 9));
                 }
             }
         } else if (music_wait_ <= 0) {
@@ -249,7 +253,7 @@ int32_t Mixer::sample()
     if (b_gain_) {
         int32_t b = 0;
         if (g_.wind) {
-            b += ((b_lp1_ - b_lp2_) * g_.wind >> 15) * 3 / 8;
+            b += ((b_lp1_ - b_lp2_) * g_.wind >> 15) * 3 / 2;
         }
         if (g_.rain) {
             b += ((n - b_lp1_) * g_.rain >> 15) / 5;
@@ -261,7 +265,7 @@ int32_t Mixer::sample()
                 const uint32_t f = f0_ + uint32_t((int32_t(f1_) - int32_t(f0_)) * note_t_ / note_len_);
                 chirp_phase_ += f * HZ;
                 const int32_t edge = std::min(note_t_, note_len_ - note_t_), env = std::min<int32_t>(256, edge / 2);
-                b += (int32_t(sine_[chirp_phase_ >> 24]) * g_.birds >> 15) * env / 256 / 8;
+                b += (int32_t(sine_[chirp_phase_ >> 24]) * g_.birds >> 15) * env / 256 / 4;
                 if (++note_t_ >= note_len_) {
                     note_t_ = 0, gap_ = 1200 + int(next() % 2400), --chirps_;
                     f0_ = f1_, f1_ = 2400 + next() % 1900;
@@ -272,7 +276,7 @@ int32_t Mixer::sample()
             cricket_phase_ += 4300u * HZ;
             const uint32_t t = cricket_t_++ % 43200;
             if (t < 3456 && (t / 576) % 2 == 0) {
-                b += (int32_t(sine_[cricket_phase_ >> 24]) * g_.crickets >> 15) / 14;
+                b += (int32_t(sine_[cricket_phase_ >> 24]) * g_.crickets >> 15) * 2 / 7;
             }
         }
         out += b * b_gain_ >> 12;
@@ -294,7 +298,7 @@ int32_t Mixer::sample()
             g = (hi * grain_env_ >> 12) / 2 + band / 16;
             break;
         case 2:  // dirt: a low rumble, a stone now and then
-            g = g_lp2_ / 3 + (hi * grain_env_ >> 12) / 4;
+            g = g_lp2_ * 5 / 6 + (hi * grain_env_ >> 12) * 5 / 8;
             break;
         case 3:  // mud: a wet wobble, a suck as a tyre pulls free
             g = (g_lp2_ * slosh_ >> 8) / 4;
@@ -312,7 +316,7 @@ int32_t Mixer::sample()
             g = hi / 9 + (hi * grain_env_ >> 12) / 3;
             break;
         case 7:  // grass: a swish
-            g = (band * (128 + slosh_ / 2) >> 8) / 4;
+            g = (band * (128 + slosh_ / 2) >> 8) * 5 / 8;
             break;
         default:
             break;
@@ -348,7 +352,18 @@ int32_t Mixer::sample()
         out += ((saw * (g_.creak / 6)) >> 15) * creak_env_ >> 12;
         creak_env_ -= (creak_env_ >> 11) + 1;
     }
-    // the music: up to four plucks ringing (a soft tone with a little second and third harmonic)
+    // the music: a soft drone under it (the key's root and fifth, swelling slowly), up to four plucks ringing
+    // over it (a soft tone with a little second and third harmonic)
+    const int32_t d_target = st_.music ? 4096 : 0;
+    drone_gain_ += drone_gain_ < d_target ? 1 : drone_gain_ > d_target ? -1 : 0;  // about 85 ms in or out
+    if (drone_gain_ > 0) {
+        static const uint32_t ROOT_HZ[4] = {196, 147, 165, 220};
+        const uint32_t root = ROOT_HZ[st_.key & 3];
+        drone_phase_[0] += root * HZ, drone_phase_[1] += root * 3 / 2 * HZ, swell_ += 1;
+        const int32_t sw = 3072 + (sine_[(swell_ >> 14) & 255] >> 5);  // a swell every ~87 s, from half to full
+        const int32_t d = (int32_t(sine_[drone_phase_[0] >> 24]) + int32_t(sine_[drone_phase_[1] >> 24]) / 2) * sw >> 12;
+        out += (d * (g_.music / 9) >> 15) * drone_gain_ >> 12;
+    }
     for (Pluck &p : pluck_) {
         if (p.attack > 0) {  // rising
             p.env += p.attack / 144;

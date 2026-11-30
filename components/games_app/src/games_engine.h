@@ -27,6 +27,9 @@ enum : uint32_t {
     EV_SPLASH = 1u << 7,  // into water
     EV_CLUNK = 1u << 8,   // metal on metal: a hook on, a winch let go, a stake driven
     EV_THUD = 1u << 9,    // a hard landing
+    EV_DISCOVER = 1u << 10,  // a place found (with EV_LEVEL or EV_PICKUP for apps that know only those)
+    EV_FANFARE = 1u << 11,   // a big step: a trail run, a cabin open again, a pass open, a truck (with EV_LEVEL)
+    EV_SHIMMER = 1u << 12,   // a treasure: a meteorite out (with EV_LEVEL)
 };
 
 // Steering in -1..1 (x right, y forward or up the screen) from a finger or a
