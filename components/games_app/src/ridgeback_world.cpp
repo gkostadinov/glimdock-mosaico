@@ -642,9 +642,6 @@ void World::make_challenges(Rng &r)
                             } else if (water(x, z, &lv) && lv > h) {
                                 water_hit = 1;
                             }
-                            if (level == 1 && (softness(x, z) > 0.8f || softness(x - (q.x - p.x) / 16, z - (q.z - p.z) / 16) > 0.8f)) {
-                                ok = false;  // (an easy trail: never through a bog; looked at every metre and a half)
-                            }
                         }
                         // (no trunk on the line between flags)
                         for (int t = 1; t <= 6 && ok; ++t) {
@@ -659,16 +656,16 @@ void World::make_challenges(Rng &r)
                         const float mx = (p.x + q.x) / 2, mz = (p.z + q.z) / 2;
                         const float hard = 0.4f + 0.3f * float(level);  // (the hard parts count for more the harder the trail)
                         float cross = 0;  // (an easy trail keeps off bogs and off rock tilted across its way)
-                        if (level == 1) {
+                        if (level == 1) {  // (looked at every metre: never through a bog, nor over rock tilted across its way)
                             const float sx = -(q.z - p.z) / L, sz = (q.x - p.x) / L;
                             cross = fabsf(height_fn(mx + sx * 1.5f, mz + sz * 1.5f) - height_fn(mx - sx * 1.5f, mz - sz * 1.5f)) / 3;
-                            bool tilted = cross > 0.4f && rockiness(mx, mz) > 0.6f;
-                            for (int t2 = 1; t2 <= 3 && !tilted; t2 += 2) {  // (at a quarter and three quarters too)
-                                const float ux = p.x + (q.x - p.x) * 0.25f * float(t2), uz = p.z + (q.z - p.z) * 0.25f * float(t2);
-                                tilted = rockiness(ux, uz) > 0.6f && fabsf(height_fn(ux + sx * 1.5f, uz + sz * 1.5f) - height_fn(ux - sx * 1.5f, uz - sz * 1.5f)) / 3 > 0.4f;
+                            bool bad = false;
+                            for (int t2 = 0; t2 <= int(L) && !bad; ++t2) {
+                                const float u = float(t2) / L, ux = p.x + (q.x - p.x) * u, uz = p.z + (q.z - p.z) * u;
+                                bad = softness(ux, uz) > 0.8f || (rockiness(ux, uz) > 0.6f && fabsf(height_fn(ux + sx * 1.5f, uz + sz * 1.5f) - height_fn(ux - sx * 1.5f, uz - sz * 1.5f)) / 3 > 0.4f);
                             }
-                            if (tilted) {
-                                continue;  // (nor over rock tilted across its way)
+                            if (bad) {
+                                continue;
                             }
                         }
                         float score = (hurry ? 8.f : 1.6f) * (gd - length(V3{goal.x - q.x, 0, goal.z - q.z})) / L;  // getting there
@@ -728,6 +725,17 @@ void World::make_challenges(Rng &r)
                     }
                 }
                 best.level = uint8_t(std::max<int>(best.level, steep > 0.47f ? 3 : steep > 0.36f ? 2 : 1));
+                for (int f = 1; f < best.n && best.level == 1; ++f) {  // (an easy one has no bog and no tilted rock, its last leg and a cut-short one included)
+                    const V3 a = best.flag[f - 1], b = best.flag[f];
+                    const float lg = std::max(0.5f, length(V3{b.x - a.x, 0, b.z - a.z})), sx = -(b.z - a.z) / lg, sz = (b.x - a.x) / lg;
+                    for (float u = 0; u <= lg; u += 1) {
+                        const float x = a.x + (b.x - a.x) * u / lg, z = a.z + (b.z - a.z) * u / lg;
+                        if (softness(x, z) > 0.8f || (rockiness(x, z) > 0.6f && fabsf(height_fn(x + sx * 1.5f, z + sz * 1.5f) - height_fn(x - sx * 1.5f, z - sz * 1.5f)) / 3 > 0.4f)) {
+                            best.level = 2;
+                            break;
+                        }
+                    }
+                }
                 ++n_challenges_;
             }
         }
