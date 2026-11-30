@@ -68,6 +68,8 @@ struct Camera {
     void edge(uint16_t *fb, V3 a, V3 b, uint16_t color) const;
     // A world-space shape.
     void poly_world(uint16_t *fb, const V3 *world, int n, uint16_t color) const;
+    // The same, and its pixels set in mask too (one transform, clip and scan for both).
+    void poly_world_mask(uint16_t *fb, uint16_t *mask, const V3 *world, int n, uint16_t color) const;
     // A see-through world-space shape: what is under it mixed towards color
     // by k (0..32): shadows, glass, panels.
     void tint_world(uint16_t *fb, const V3 *world, int n, uint16_t color, int k) const;

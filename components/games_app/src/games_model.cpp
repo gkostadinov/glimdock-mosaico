@@ -553,15 +553,23 @@ int clip_y(const V3 *in, int n, V3 *out, float y, bool above)
 }
 
 // A polygon, cut where the options say.
-void poly_cut(uint16_t *fb, const Camera &cam, const Light &light, const V3 *v, int n, uint16_t dry, const ModelDrawOpts &o)
+// mask: also set the face's pixels there (the outline's mask), or null.
+void poly_cut(uint16_t *fb, const Camera &cam, const Light &light, const V3 *v, int n, uint16_t dry, const ModelDrawOpts &o, uint16_t *mask)
 {
     float lo = 1e9f;
     for (int i = 0; i < n; ++i) {
         lo = std::min(lo, v[i].y);
     }
     if (lo >= o.cut_y) {
-        cam.poly_world(fb, v, n, dry);
+        if (mask) {
+            cam.poly_world_mask(fb, mask, v, n, dry);
+        } else {
+            cam.poly_world(fb, v, n, dry);
+        }
         return;
+    }
+    if (mask) {
+        cam.poly_world(mask, v, n, 0xFFFF);
     }
     V3 part[32];
     int m = clip_y(v, n, part, o.cut_y, true);
@@ -647,10 +655,10 @@ void draw_model(uint16_t *fb, const Camera &cam, const Light &light, const Model
     const uint16_t haze = to565(c3(light.haze));
     const int fog = int(light.fog(length(xf.o - cam.pos)) * 32 + 0.5f);  // a model is small: fogged as one
     V3 wv[16];
-    auto paint = [&](const V3 *v, int cnt, V3 nw, V3 c, float dy, uint32_t color, float gloss, float emissive, bool decal) {
+    auto paint = [&](const V3 *v, int cnt, V3 nw, V3 c, float dy, uint32_t color, float gloss, float emissive, bool decal, uint16_t *in_mask = nullptr) {
         ShadeIn in{nw, c, dy, dot(nw, xf.y), color, gloss, emissive, decal};
         const uint16_t col = to565(shader.shade(in, cam));
-        poly_cut(fb, cam, light, v, cnt, fog > 0 ? mix565(col, haze, fog) : col, opts);
+        poly_cut(fb, cam, light, v, cnt, fog > 0 ? mix565(col, haze, fog) : col, opts, in_mask);
     };
     for (int oi = 0; oi < n; ++oi) {
         const int pi = order.out[oi];
@@ -677,10 +685,7 @@ void draw_model(uint16_t *fb, const Camera &cam, const Light &light, const Model
                 if (dot(nw, cam.pos - c) <= 0) {
                     continue;
                 }
-                paint(wv, cnt, nw, c, f.dy, f.color, f.gloss, f.emissive, false);
-                if (mask && opts.outline > 0 && outlined) {
-                    cam.poly_world(mask, wv, cnt, 0xFFFF);
-                }
+                paint(wv, cnt, nw, c, f.dy, f.color, f.gloss, f.emissive, false, mask && opts.outline > 0 && outlined ? mask : nullptr);
                 for (int di = f.decal_first; di < f.decal_first + f.decal_count; ++di) {
                     const MDecal &d = m.decals[size_t(di)];
                     const int dc = std::min(d.count, 16);
@@ -714,10 +719,7 @@ void draw_model(uint16_t *fb, const Camera &cam, const Light &light, const Model
                 if (dot(f.n, cam.pos - c) <= 0) {
                     continue;
                 }
-                paint(v, std::min(f.count, 16), f.n, c, f.dy, f.color, f.gloss, 0, false);
-                if (mask && opts.outline > 0) {
-                    cam.poly_world(mask, v, std::min(f.count, 16), 0xFFFF);
-                }
+                paint(v, std::min(f.count, 16), f.n, c, f.dy, f.color, f.gloss, 0, false, mask && opts.outline > 0 ? mask : nullptr);
                 for (int di = f.decal_first; di < f.decal_first + f.decal_count; ++di) {
                     const ModelFrame::D &d = fr.d_[di];
                     paint(fr.v_ + d.first, std::min(d.count, 16), f.n, c, f.dy, d.color, d.gloss, d.emissive, true);

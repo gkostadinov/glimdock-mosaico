@@ -2465,7 +2465,9 @@ private:
                 } else if (have) {
                     snprintf(note, sizeof(note), "ready");
                 } else {
-                    snprintf(note, sizeof(note), "%d trails or %d.%dk", TRUCKS[t].trails, TRUCKS[t].price / 1000, TRUCKS[t].price % 1000 / 100);
+                    char what[32];
+                    snprintf(what, sizeof(what), "%d trails or %d.%dk", TRUCKS[t].trails, TRUCKS[t].price / 1000, TRUCKS[t].price % 1000 / 100);
+                    snprintf(note, sizeof(note), "%.19s", what);
                 }
                 row(t, (have && t != vehicle_) || (!have && marks_ >= TRUCKS[t].price), note, "%s%s", TRUCKS[t].name, have ? "" : ": buy it");
             }

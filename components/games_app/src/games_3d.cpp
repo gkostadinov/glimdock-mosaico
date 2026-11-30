@@ -82,6 +82,17 @@ void Camera::poly_world(uint16_t *fb, const V3 *world, int n, uint16_t color) co
     poly(fb, c, n, color);
 }
 
+void Camera::poly_world_mask(uint16_t *fb, uint16_t *mask, const V3 *world, int n, uint16_t color) const
+{
+    V3 c[16];
+    n = std::min(n, 16);
+    for (int i = 0; i < n; ++i) {
+        c[i] = to_cam(world[i]);
+    }
+    P2 out[16];
+    fill_poly_mask(fb, mask, out, clip(c, n, out), color, transposed);
+}
+
 void Camera::edge(uint16_t *fb, V3 a, V3 b, uint16_t color) const
 {
     if (a.z < near && b.z < near) {

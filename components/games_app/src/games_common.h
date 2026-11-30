@@ -180,6 +180,8 @@ struct P2 {
 };
 // A convex polygon (screen pixels), filled flat; clipped to the frame.
 void fill_poly(uint16_t *fb, const P2 *pts, int n, uint16_t color, bool transposed = false);
+// The same, and the same pixels set (0xFFFF) in mask (a model's outline mask: one pass, not two).
+void fill_poly_mask(uint16_t *fb, uint16_t *mask, const P2 *pts, int n, uint16_t color, bool transposed = false);
 // The same, see-through: what is under it mixed towards color by k (0..32):
 // shadows (towards black), glass and panels.
 void tint_poly(uint16_t *fb, const P2 *pts, int n, uint16_t color, int k, bool transposed = false);

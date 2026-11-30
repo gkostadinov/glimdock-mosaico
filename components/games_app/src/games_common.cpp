@@ -120,6 +120,20 @@ void fill_poly(uint16_t *fb, const P2 *pts, int n, uint16_t color, bool transpos
     });
 }
 
+void fill_poly_mask(uint16_t *fb, uint16_t *mask, const P2 *pts, int n, uint16_t color, bool transposed)
+{
+    scan_poly(pts, n, [&](int y, int x1, int x2) {
+        if (!transposed) {
+            std::fill_n(fb + y * W + x1, x2 - x1 + 1, color);
+            std::fill_n(mask + y * W + x1, x2 - x1 + 1, uint16_t(0xFFFF));
+        } else {
+            for (int x = x1; x <= x2; ++x) {
+                fb[x * H + y] = color, mask[x * H + y] = 0xFFFF;
+            }
+        }
+    });
+}
+
 void tint_poly(uint16_t *fb, const P2 *pts, int n, uint16_t color, int k, bool transposed)
 {
     if (k <= 0) {
