@@ -1244,6 +1244,48 @@ void Scenery::draw_far(uint16_t *fb, const Camera &cam, World &w, const View &v,
     }
 }
 
+void Scenery::draw_outer(uint16_t *fb, const Camera &cam, const World &w, const View &v, float r0, float r1)
+{
+    const Light &l = v.light;
+    constexpr float S = 2 * World::COARSE;  // a block: 2 x 2 coarse cells, 32 m
+    const C3 haze = c3(l.haze);
+    const int i0 = std::max(0, int((cam.pos.x - r1 + HALF_W) / S)), i1 = std::min(int(2 * HALF_W / S) - 1, int((cam.pos.x + r1 + HALF_W) / S));
+    const int j0 = std::max(0, int((cam.pos.z - r1) / S)), j1 = std::min(int(WORLD_Z / S) - 1, int((cam.pos.z + r1) / S));
+    int n = 0;
+    for (int j = j0; j <= j1; ++j) {
+        for (int i = i0; i <= i1; ++i) {
+            const float cx = (float(i) + 0.5f) * S - HALF_W, cz = (float(j) + 0.5f) * S;
+            const float dd = sqrtf((cx - cam.pos.x) * (cx - cam.pos.x) + (cz - cam.pos.z) * (cz - cam.pos.z));
+            if (dd < r0 - S * 0.7f || dd > r1 + S * 0.7f || n >= MAX_FAR) {
+                continue;
+            }
+            float d;
+            if (in_view(cam, {cx, w.coarse_h(cx, cz), cz}, S * 0.8f + 4, r1 + S, &d)) {
+                far_[n++] = {d, int16_t(i), int16_t(j)};
+            }
+        }
+    }
+    std::sort(far_, far_ + n, [](const FarItem & a, const FarItem & b) {
+        return a.d > b.d;
+    });
+    for (int k = 0; k < n; ++k) {
+        const int i = far_[k].i, j = far_[k].j;
+        const float x0 = float(i) * S - HALF_W, z0 = float(j) * S;
+        const float h00 = w.coarse_h(x0, z0), h10 = w.coarse_h(x0 + S, z0), h01 = w.coarse_h(x0, z0 + S), h11 = w.coarse_h(x0 + S, z0 + S);
+        if (fabsf(x0) > HALF_W - S || fabsf(x0 + S) > HALF_W - S) {
+            continue;  // (the world's rim)
+        }
+        const V3 q[4] = {{x0, h00, z0}, {x0 + S, h10, z0}, {x0 + S, h11, z0 + S}, {x0, h01, z0 + S}};
+        const V3 nrm = norm(V3{(h00 + h01 - h10 - h11) * 0.5f, S, (h00 + h10 - h01 - h11) * 0.5f});
+        const Palette &p = palette(region_at(z0 + S / 2));
+        const float hm = (h00 + h10 + h01 + h11) * 0.25f;
+        uint32_t base = mixhex(p.ground[0], p.ground[1], hash2(i, j, 91) * 0.8f);
+        base = mixhex(base, p.high[0], smoothstep(14, 40, hm) * 0.7f);  // (the heights in their own colour)
+        const C3 lit = modulate(c3(base), l.light_at(nrm));
+        cam.poly_world(fb, q, 4, to565(mixc(lit, haze, l.fog(far_[k].d))));
+    }
+}
+
 void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, DrawStats *st)
 {
     const Light &l = v.light;
@@ -1441,6 +1483,7 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
     };
     if (far > 0) {
         w.far_budget = 1;
+        draw_outer(fb, cam, w, v, far - 8, std::min(OUTER_MAX, far + OUTER_EXTRA));
         beyond(far, 1e9f);
         draw_far(fb, cam, w, v, reach - 2, far);
         beyond(reach, far);

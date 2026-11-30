@@ -55,7 +55,7 @@ constexpr uint32_t SAVE_MAGIC = 0x52444742;  // "RDGB"
 constexpr uint16_t SAVE_VERSION = 8;  // 2: trails, crates, tools, vehicles; 3: cabins; 4: jacks, roll, fuel; 5: summits; 6: parts per truck; 7: five trucks; 8: world gen
 // How the lands are laid out (World::build's rules): a save from other rules keeps its progress, but not where the
 // truck was left or the pin (the ground there may be a hill now): it starts at its camp.
-constexpr uint16_t WORLD_GEN = 15;
+constexpr uint16_t WORLD_GEN = 16;
 constexpr int CABIN_LOADS = 3;        // loads of supplies that put a cabin back in use
 constexpr int DEBT_MAX = 600;         // the most the camps will put on the slate
 constexpr int COMPASS_Y = 78;  // the compass's row (a tap on it turns the view back behind the truck)
@@ -1320,10 +1320,10 @@ private:
         const float clear = (1 - 0.3f * weather_.rain - 0.45f * weather_.dust - 0.3f * weather_.snow) * mixf(1, lights, dark);
         l.fog0 = mixf(a.fog0, b.fog0, B.k) * 0.8f * (1 - 0.4f * weather_.rain - 0.5f * weather_.dust - 0.35f * weather_.snow) * mixf(1, lights, dark);
         l.fog1 = std::min(Scenery::DRAW - 2, mixf(a.fog1, b.fog1, B.k) * 0.82f) * clear;
-        if (far_ > Scenery::DRAW + 8) {  // the haze thins out to the far land's edge
+        if (far_ > Scenery::DRAW + 8) {  // the haze thins out to the outer ring's edge (the land past the far land)
             const float vista = smoothstep(Scenery::DRAW + 8, FAR_MAX, far_);
             l.fog0 = mixf(l.fog0, l.fog0 * 1.4f, vista);
-            l.fog1 = std::max(l.fog1, far_ * 1.05f * clear);
+            l.fog1 = std::max(l.fog1, std::min(Scenery::OUTER_MAX, far_ + Scenery::OUTER_EXTRA) * clear);
         }
         SkyStyle &s = v->sky;
         s.zenith = mixc(mixc(c3(mixp(a.zenith, b.zenith)), c3(0x8C96A2), overcast * 0.7f), c3(0x0A1024), night);
@@ -1726,8 +1726,9 @@ private:
                 spin_tip_t_ = 60;
             }
         }
-        if (stuck_t_ > 12 && stuck_t_ - dt <= 12) {  // still stuck after all that: the bigger tools
-            toast("Still stuck: aim at a tree or a rock and tap Winch (or drive a stake), or lay boards");
+        if (stuck_t_ > 12 && stuck_t_ - dt <= 12 && !truck_.winch_on) {  // still stuck after all that: the bigger tools
+            toast(boards_ > 0 && boards_t_ <= 0 ? "Still stuck: aim at a tree or a rock and tap Winch (or drive a stake), or lay boards"
+                  : "Still stuck: aim at a tree or a rock and tap Winch, or drive a stake to winch to");
         }
         spin_tip_t_ = std::max(0.f, spin_tip_t_ - dt);
         boards_t_ = std::max(0.f, boards_t_ - dt);
@@ -2619,21 +2620,44 @@ private:
                 return;
             }
             --jacks_;
-            const float yaw = atan2f(truck_.bz.x, truck_.bz.z);
+            // where it can stand: the nearest spot (within 8 m, facing as it lay or across) whose ground under all
+            // of the truck, rocks included, is level enough and dry; set down above the highest of it and settled
+            // (never into a bank or a rock: the body would be thrown out of it)
+            const float yaw0 = atan2f(truck_.bz.x, truck_.bz.z);
             V3 at = truck_.p;
-            if (world_.terrain(at.x, at.z).n.y < 0.81f) {  // too steep to stand: the nearest level enough ground, within 6 m
-                float best = 1e9f;
-                for (int a = 0; a < 16; ++a) {
-                    for (float r = 1.5f; r <= 6; r += 1.5f) {
-                        const float x = truck_.p.x + sinf(float(a) * TAU / 16) * r, z = truck_.p.z + cosf(float(a) * TAU / 16) * r;
+            float yaw = yaw0, top = world_.ground(at.x, at.z), best = 1e9f;
+            for (int pass = 0; pass < 2 && best > 1e8f; ++pass)  // (level enough within 8 m; else, a little less so, within 16)
+                for (int a = -1; a < 16; ++a) {
+                    for (float r = (a < 0 ? 0.f : 1.5f); r <= (a < 0 ? 0.f : pass ? 16.f : 8.f); r += 1.5f) {
+                        const float x = truck_.p.x + (a < 0 ? 0 : sinf(float(a) * TAU / 16) * r), z = truck_.p.z + (a < 0 ? 0 : cosf(float(a) * TAU / 16) * r);
                         float lv;
-                        if (world_.terrain(x, z).n.y >= 0.81f && !world_.water(x, z, &lv) && r < best) {
-                            best = r, at = {x, 0, z};
+                        if (world_.water(x, z, &lv) || r >= best) {
+                            continue;
+                        }
+                        for (int turn = 0; turn < 2; ++turn) {
+                            const float y = yaw0 + float(turn) * PI / 2, cy = cosf(y), sy = sinf(y);
+                            float lo = 1e9f, hi = -1e9f;
+                            for (int k = 0; k < 8; ++k) {  // its four wheels and the four corners of its body
+                                const float fx = (k & 1) ? 1.f : -1.f, fz = k < 4 ? ((k & 2) ? 1.45f : -1.45f) : ((k & 2) ? 2.3f : -2.3f);
+                                const float h = world_.touch(x + fx * cy + fz * sy, z + fz * cy - fx * sy).h;
+                                lo = std::min(lo, h), hi = std::max(hi, h);
+                            }
+                            if (hi - lo < (pass ? 1.3f : 0.85f)) {
+                                best = r, at = {x, 0, z}, yaw = y, top = hi;
+                                break;
+                            }
                         }
                     }
                 }
+            if (best > 1e8f) {  // (nowhere near level enough: where it lies, set down high and let it settle)
+                top = world_.ground(at.x, at.z) + 0.6f;
             }
-            truck_.place({at.x, world_.ground(at.x, at.z) + 1.4f, at.z}, yaw);
+            truck_.place({at.x, top + 1.1f, at.z}, yaw);
+            truck_.v = truck_.w = V3{0, 0, 0};
+            for (int k = 0; k < 90; ++k) {
+                truck_.step(STEP, world_);
+            }
+            truck_.v = truck_.w = V3{0, 0, 0};
             condition_ = std::max(0.f, condition_ - 0.05f * armour());
             rolled_ = false;
             ch_clean_ = false;

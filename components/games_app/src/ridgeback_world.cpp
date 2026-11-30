@@ -642,8 +642,8 @@ void World::make_challenges(Rng &r)
                             } else if (water(x, z, &lv) && lv > h) {
                                 water_hit = 1;
                             }
-                            if (level == 1 && softness(x, z) > 0.8f) {  // (an easy trail: never through a bog)
-                                ok = false;
+                            if (level == 1 && (softness(x, z) > 0.8f || softness(x - (q.x - p.x) / 16, z - (q.z - p.z) / 16) > 0.8f)) {
+                                ok = false;  // (an easy trail: never through a bog; looked at every metre and a half)
                             }
                         }
                         // (no trunk on the line between flags)
@@ -662,7 +662,12 @@ void World::make_challenges(Rng &r)
                         if (level == 1) {
                             const float sx = -(q.z - p.z) / L, sz = (q.x - p.x) / L;
                             cross = fabsf(height_fn(mx + sx * 1.5f, mz + sz * 1.5f) - height_fn(mx - sx * 1.5f, mz - sz * 1.5f)) / 3;
-                            if (cross > 0.4f && rockiness(mx, mz) > 0.6f) {
+                            bool tilted = cross > 0.4f && rockiness(mx, mz) > 0.6f;
+                            for (int t2 = 1; t2 <= 3 && !tilted; t2 += 2) {  // (at a quarter and three quarters too)
+                                const float ux = p.x + (q.x - p.x) * 0.25f * float(t2), uz = p.z + (q.z - p.z) * 0.25f * float(t2);
+                                tilted = rockiness(ux, uz) > 0.6f && fabsf(height_fn(ux + sx * 1.5f, uz + sz * 1.5f) - height_fn(ux - sx * 1.5f, uz - sz * 1.5f)) / 3 > 0.4f;
+                            }
+                            if (tilted) {
                                 continue;  // (nor over rock tilted across its way)
                             }
                         }
@@ -760,11 +765,9 @@ void World::make_landforms()
                     f.h *= kind == 1 ? 1.35f : 1.8f;
                     if (kind == 0) {
                         f.r = std::max(f.r, 1.9f * f.h), f.len = reg == PINE ? std::max(f.len, 1.3f * f.r) : std::max(f.len, f.r);
-                    } else if (kind == 2) {
-                        f.r *= 1.2f, f.len = f.r;
-                    }
+                    }  // (a peak keeps its breadth: taller is steeper, and it finds room)
                 }
-                const float shrink = tries < 60 ? 1.f : tries < 110 ? 0.82f : 0.68f;  // no room: a smaller one
+                const float shrink = tries < (k == 0 ? 110 : 60) ? 1.f : tries < (k == 0 ? 140 : 110) ? 0.82f : 0.68f;  // no room: a smaller one (a landmark tries longer)
                 f.r *= shrink, f.len *= shrink, f.h *= kind == 1 ? 0.5f + 0.5f * shrink : shrink;  // (a hill or a peak keeps its slope)
                 f.x = lr.range(-HALF_W + 120, HALF_W - 120), f.z = z0 + lr.range(75, BAND - 75);
                 if (k == 0) {  // (a landmark well inside its region: clear of the ridges and gates between)
@@ -1007,7 +1010,38 @@ void World::make_landforms()
                 }
             }
         }
-        if (near >= 0 && nd < 320.f * 320.f) {
+        if (near < 0 || nd > 320.f * 320.f) {  // none clear of the places: the nearest, round the place in the way
+            int nearest = -1, blocking = -1;
+            float best = 320.f * 320.f;
+            for (int k = 0; k < network; ++k) {
+                const float d = sq(trail_[k].x - start.x) + sq(trail_[k].z - start.z);
+                if (d < best && region_at(trail_[k].z) == f.region) {
+                    best = d, nearest = k;
+                }
+            }
+            if (nearest >= 0) {
+                const V3 a = trail_[nearest], b = start;
+                float bd = 1e18f;
+                V3 close = a;
+                for (int s2 = 0; s2 < n_sites_; ++s2) {
+                    const V3 sp = sites_[s2].p;
+                    const float dx = b.x - a.x, dz = b.z - a.z, t = clampf(((sp.x - a.x) * dx + (sp.z - a.z) * dz) / (dx * dx + dz * dz + 1e-6f), 0, 1);
+                    const V3 c{a.x + dx * t, 0, a.z + dz * t};
+                    const float d = sq(c.x - sp.x) + sq(c.z - sp.z);
+                    if (d < bd) {
+                        bd = d, blocking = s2, close = c;
+                    }
+                }
+                if (blocking >= 0 && bd < 22 * 22) {
+                    const V3 away = norm(V3{close.x - sites_[blocking].p.x, 0, close.z - sites_[blocking].p.z} + V3{1e-3f, 0, 0});
+                    const V3 mid = sites_[blocking].p + away * 30.f;
+                    add_trail(a, mid, seed_ + 960 + uint32_t(i), false);
+                    add_trail(mid, start, seed_ + 970 + uint32_t(i), false);
+                } else {
+                    add_trail(a, start, seed_ + 950 + uint32_t(i), true);
+                }
+            }
+        } else {
             add_trail(trail_[near], start, seed_ + 950 + uint32_t(i), true);
         }
     }

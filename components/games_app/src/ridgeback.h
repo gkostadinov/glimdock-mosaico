@@ -512,6 +512,10 @@ private:
     void draw_animal(uint16_t *fb, const Camera &cam, const View &v, const Animal &a, float dist);
     // The far land from r0 to r1 (m), far first, over the sky and under the near land.
     void draw_far(uint16_t *fb, const Camera &cam, World &w, const View &v, float r0, float r1);
+    // Past the far land, out to r1: 32 m blocks from the coarse heights, coloured by the region's ground (the
+    // land the haze would otherwise hide in one flat band). Far first, drawn before the far land.
+    void draw_outer(uint16_t *fb, const Camera &cam, const World &w, const View &v, float r0, float r1);
+    static constexpr float OUTER_EXTRA = 200, OUTER_MAX = 330;  // (the ring's reach past the far land, and at most)
     struct FarItem {
         float d;
         int16_t i, j;
