@@ -273,12 +273,12 @@ float World::river_z(int r, float x) const
     return float(r) * BAND + 200 + 40 * sinf(x * 0.011f + float(r) * 1.7f + float(seed_ % 7)) + 15 * sinf(x * 0.031f + float(r));
 }
 
-void World::add_trail(V3 a, V3 b, uint32_t seed)
+void World::add_trail(V3 a, V3 b, uint32_t seed, bool wiggle)
 {
     const float len = length(V3{b.x - a.x, 0, b.z - a.z});
     const int n = std::max(2, int(len / 10));
     const V3 d = norm(V3{b.x - a.x, 0, b.z - a.z}), side{d.z, 0, -d.x};
-    const float wig = std::min(16.f, len * 0.08f), ph = hash2(int(seed), 3, 9) * TAU, waves = 1 + float(int(len / 90));
+    const float wig = wiggle ? std::min(16.f, len * 0.08f) : 0, ph = hash2(int(seed), 3, 9) * TAU, waves = 1 + float(int(len / 90));
     for (int k = 0; k <= n && n_trail_ < MAX_TRAIL; ++k) {
         const float t = float(k) / float(n);
         const float off = wig * sinf(t * PI * waves + ph) * sinf(t * PI);
@@ -679,11 +679,11 @@ void World::make_landforms()
                 const float ang = lr.range(0, TAU);
                 f.ca = cosf(ang), f.sa = sinf(ang);
                 if (kind == 0) {  // a long forested ridge in the pines, rounder hills among the birches
-                    f.h = lr.range(24, 34), f.r = std::max(lr.range(46, 60), 1.9f * f.h), f.len = reg == PINE ? lr.range(85, 120) : std::max(f.r, lr.range(55, 72));
+                    f.h = lr.range(24, 34), f.r = std::max(lr.range(46, 60), (reg == SNOW ? 2.6f : 1.9f) * f.h), f.len = reg == PINE ? lr.range(85, 120) : std::max(f.r, lr.range(55, 72));
                 } else if (kind == 1) {  // a mesa: cliffs all round but its ramp
                     f.h = lr.range(24, 32), f.r = lr.range(38, 52), f.len = lr.range(50, 70);
                 } else {  // a broad snowy peak
-                    f.h = lr.range(32, 38), f.r = lr.range(100, 112), f.len = f.r;
+                    f.h = lr.range(24, 29), f.r = lr.range(104, 116), f.len = f.r;
                 }
                 const float shrink = tries < 60 ? 1.f : tries < 110 ? 0.82f : 0.68f;  // no room: a smaller one
                 f.r *= shrink, f.len *= shrink, f.h *= kind == 1 ? 0.5f + 0.5f * shrink : shrink;  // (a hill or a peak keeps its slope)
@@ -735,6 +735,30 @@ void World::make_landforms()
             }
         }
     }
+    // a track up to each summit from the nearest trail (up a mesa's ramp, straight up its middle)
+    const int network = n_trail_;
+    for (int i = 0; i < n_landforms_; ++i) {
+        const Landform &f = landforms_[i];
+        const V3 top{f.x, 0, f.z}, axis{f.ca, 0, f.sa};
+        V3 start = top;
+        if (f.kind == 1) {
+            const float L = std::max(2.6f * f.len, 5.2f * f.h);
+            start = top + axis * (L + 8);
+            add_trail(start, top + axis * (0.2f * f.len), seed_ + 900 + uint32_t(i), false);
+        }
+        int near = -1;
+        float nd = 1e18f;
+        for (int k = 0; k < network; ++k) {
+            const float d = sq(trail_[k].x - start.x) + sq(trail_[k].z - start.z);
+            if (d < nd && region_at(trail_[k].z) == f.region) {
+                nd = d, near = k;
+            }
+        }
+        if (near >= 0 && nd < 320.f * 320.f) {
+            add_trail(trail_[near], f.kind == 1 ? start : top, seed_ + 950 + uint32_t(i), f.kind == 1);
+        }
+    }
+    index_trails();
 }
 
 float World::landform_h(float x, float z) const
@@ -753,10 +777,10 @@ float World::landform_h(float x, float z) const
         } else if (f.kind == 1) {  // a mesa: a flat top, steep sides, and a ramp up its +u end
             const float q = sqrtf((u / f.len) * (u / f.len) + (v / f.r) * (v / f.r));
             float m = smoothstep(1.f, 0.82f, q);
-            if (u > 0 && fabsf(v) < f.r * 0.45f) {
+            const float wide = f.r * 0.5f;
+            if (u > 0 && fabsf(v) < wide + 22) {
                 const float L = std::max(2.6f * f.len, 5.2f * f.h);  // long enough for ~24 degrees at its steepest
-                const float qr = sqrtf((u / L) * (u / L) + (v / (f.r * 0.45f)) * (v / (f.r * 0.45f)) * 0.35f);
-                m = std::max(m, smoothstep(1.f, 0.36f, qr));
+                m = std::max(m, smoothstep(L, 0.36f * L, u) * smoothstep(wide + 22, wide, fabsf(v)));
             }
             add += f.h * m + (m > 0.98f ? 0.6f * vnoise(x / 9, z / 9, 37 + salt_) : 0);
         } else {  // a peak: a broad bell, a rounded top
@@ -837,11 +861,12 @@ const Tree *World::tree(int bi, int bj)
 float World::height_fn(float x, float z) const
 {
     const float big = landform_h(x, z);
-    float h = hills(x, z, true, salt_) + big;
+    const float calm = 1 - 0.55f * smoothstep(2, 12, big);  // (on a big one the small hills ease off: a climb, not a scramble)
+    float h = hills(x, z, true, salt_) * calm + big;
     const float d = trail_distance(x, z);
     const float bench = 1 - smoothstep(2.4f, 8.5f, d);
     if (bench > 0) {  // a trail: its roughness eased, its cross slope less (over a hill, not through it)
-        h = mixf(h, hills(x, z, false, salt_) + big + 0.3f * vnoise(x / 4.2f, z / 4.2f, 13 + salt_), bench * 0.8f);
+        h = mixf(h, hills(x, z, false, salt_) * calm + big + 0.3f * vnoise(x / 4.2f, z / 4.2f, 13 + salt_), bench * 0.8f);
     }
     const Blend B = blend_at(z);
     const float desert = (B.a == DESERT ? 1 - B.k : 0) + (B.b == DESERT ? B.k : 0);
@@ -1254,6 +1279,12 @@ float World::sink(uint8_t surface) const
 {
     static const float S[NREGIONS] = {0.26f, 0.24f, 0.16f, 0.2f};  // mud, mud, soft sand, deep snow
     return surface % NMATS == SOFT ? S[surface / NMATS % NREGIONS] : 0;
+}
+
+float World::sink_at(float x, float z, uint8_t surface) const
+{
+    const float base = sink(surface);
+    return base > 0 ? base * (1 + 1.4f * smoothstep(0.8f, 0.94f, softness(x, z))) : 0;
 }
 
 float World::drag(uint8_t surface) const

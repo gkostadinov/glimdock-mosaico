@@ -40,6 +40,11 @@ public:
     {
         return 0;
     }
+    // The same at a point (a world may have deeper bogs in its softest spots); by default as sink().
+    virtual float sink_at(float, float, uint8_t surface) const
+    {
+        return sink(surface);
+    }
     // The water's level at a point, if there is water.
     virtual bool water(float, float, float *) const
     {

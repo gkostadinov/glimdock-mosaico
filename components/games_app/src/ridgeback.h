@@ -106,6 +106,7 @@ public:
     float grip(uint8_t surface, bool aired) const override;
     float drag(uint8_t surface) const override;
     float sink(uint8_t surface) const override;
+    float sink_at(float x, float z, uint8_t surface) const override;  // the softest spots: a bog, axle deep
     bool water(float x, float z, float *level) const override;
     void land(const FxBit &b, bool wet) override;
     SurfaceLook surface_look(uint8_t surface) const override;
@@ -263,7 +264,7 @@ private:
     uint16_t bucket_items_[MAX_TRAIL * 2];
     CellCache<CellInfo> cells_;
     CellCache<TreeSlot, 32> trees_;
-    void add_trail(V3 a, V3 b, uint32_t seed);
+    void add_trail(V3 a, V3 b, uint32_t seed, bool wiggle = true);
     Challenge challenges_[MAX_CHALLENGES];
     Challenge scratch_;  // a trail being tried (World::make_challenges)
     static constexpr int RIVER_N = int(2 * HALF_W / 2) + 2;

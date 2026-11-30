@@ -1549,7 +1549,7 @@ private:
                     toast("Reached %s: the map shows what is near", site_name(site.name));
                     reveal(site.p, 130);
                 } else {
-                    const int pay = int(50 * REGION_PAY[site.region]);
+                    const int pay = int(150 * REGION_PAY[site.region]);  // (finding pays: as much as a short job)
                     earn(pay);
                     rep_ += 2;
                     events_ |= EV_PICKUP | EV_DISCOVER;
@@ -1601,7 +1601,7 @@ private:
             const V3 top = world_.summit(i);
             if (!(summits_ >> i & 1) && world_.landform(i).region < world_.open_regions && flat_dist(top, truck_.p) < 14 && truck_.p.y > top.y - 4) {
                 summits_ = uint16_t(summits_ | 1 << i);
-                const int pay = int(90 * REGION_PAY[world_.landform(i).region]);
+                const int pay = int(260 * REGION_PAY[world_.landform(i).region]);
                 earn(pay);
                 rep_ += 8;
                 reveal(top, 320);
@@ -1632,7 +1632,7 @@ private:
                     apply_parts();
                     toast("A crate of spares: %s fitted", PARTS[cheapest].what[tiers_[cheapest]]);
                 } else {
-                    const int pay = int(120 * REGION_PAY[region_at(world_.crate(i).z)]);
+                    const int pay = int(300 * REGION_PAY[region_at(world_.crate(i).z)]);
                     earn(pay);
                     toast("A crate! Inside: %d Marks of spares", pay);
                 }
@@ -1856,7 +1856,7 @@ private:
             }
             if (!(species_ >> a.kind & 1) && clear && !demo_) {
                 species_ = uint8_t(species_ | 1 << a.kind);
-                const int pay = int(30 * REGION_PAY[reg]);
+                const int pay = int(90 * REGION_PAY[reg]);
                 earn(pay);
                 int seen = 0;
                 for (int k = 0; k < NSPECIES; ++k) {
@@ -1960,12 +1960,20 @@ private:
     }
 
     // Trucks open up as challenge trails are done.
+    // A new truck comes with the first tier of each part fitted to the one driven (not bare stock).
+    void kit_out(int t)
+    {
+        for (int p = 0; p < NPARTS; ++p) {
+            stash_[t][p] = std::max<uint8_t>(stash_[t][p], std::min<uint8_t>(tiers_[p], 1));
+        }
+    }
     void unlock_trucks()
     {
         const int done = popcount(ch_done_);
         for (int t = 1; t < NBODIES; ++t) {
             if (!(vehicles_ >> t & 1) && done >= TRUCKS[t].trails) {
                 vehicles_ |= 1 << t;
+                kit_out(t);
                 toast("A new truck in the garage: the %s", TRUCKS[t].name);
                 events_ |= EV_FANFARE;
                 events_ |= EV_LEVEL;
@@ -2156,15 +2164,15 @@ private:
             case J_DELIVER:
                 j.crates = uint8_t(1 + r.below(std::min(4, crates_max())));
                 j.fragile = r.f() < 0.3f;
-                j.pay = int((60 + 0.9f * d) * (1 + 0.35f * float(j.crates - 1)) * mult * (j.fragile ? 1.3f : 1));
+                j.pay = int((50 + 0.78f * d) * (1 + 0.3f * float(j.crates - 1)) * mult * (j.fragile ? 1.3f : 1));
                 j.rep = int(6 + d / 40 + float(j.crates) * 2);
                 break;
             case J_RECOVER:
-                j.pay = int((110 + 1.0f * d) * mult);
+                j.pay = int((95 + 0.85f * d) * mult);
                 j.rep = int(9 + d / 40);
                 break;
             default:  // scout
-                j.pay = int((60 + 0.85f * d) * mult);
+                j.pay = int((50 + 0.72f * d) * mult);
                 j.rep = int(7 + d / 45);
             }
             offers_[k] = j;
@@ -2868,6 +2876,7 @@ private:
             if (c >= 0 && c < NBODIES && !(vehicles_ >> c & 1) && marks_ >= TRUCKS[c].price) {  // bought: in the garage, ready
                 marks_ -= TRUCKS[c].price;
                 vehicles_ = uint8_t(vehicles_ | 1 << c);
+                kit_out(c);
                 toast("Bought the %s: it waits in the garage", TRUCKS[c].name);
                 events_ |= EV_LEVEL | EV_SAVE;
                 open_menu(M_TRUCKS);

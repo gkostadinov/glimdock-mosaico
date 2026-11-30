@@ -91,7 +91,7 @@ void Vehicle::step(float dt, VehicleWorld &world)
         wh.rock = hit.rock, wh.ice = hit.ice, wh.surface = hit.surface;
         {
             // soft ground: a spinning tyre digs itself in, a rolling one climbs out (aired down, it floats more)
-            const float deep = world.sink(wh.surface) * (ctl.aired ? 0.6f : 1.f);
+            const float deep = world.sink_at(wh.cp.x, wh.cp.z, wh.surface) * (ctl.aired ? 0.6f : 1.f);
             const float want = deep * clampf(0.3f + 0.7f * (wh.slip_prev - 0.8f), 0.3f, 1.f);
             wh.sink += clampf(want - wh.sink, -0.35f * dt, (want > wh.sink ? 0.22f : 0.f) * dt);
         }
