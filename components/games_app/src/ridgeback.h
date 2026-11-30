@@ -449,6 +449,7 @@ public:
         sky_.us[0] = sky_.us[1] = 0;
     }
     static constexpr float DRAW = 38, NEAR = 14;  // how far the land goes; full detail within NEAR
+    static constexpr float OUTER_EXTRA = 200, OUTER_MAX = 330;  // the outer ring's reach past the far land, and at most
 
 private:
     Sky sky_;
@@ -515,7 +516,6 @@ private:
     // Past the far land, out to r1: 32 m blocks from the coarse heights, coloured by the region's ground (the
     // land the haze would otherwise hide in one flat band). Far first, drawn before the far land.
     void draw_outer(uint16_t *fb, const Camera &cam, const World &w, const View &v, float r0, float r1);
-    static constexpr float OUTER_EXTRA = 200, OUTER_MAX = 330;  // (the ring's reach past the far land, and at most)
     struct FarItem {
         float d;
         int16_t i, j;
