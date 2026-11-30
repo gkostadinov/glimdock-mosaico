@@ -12,6 +12,8 @@
 #include "games_terrain.h"
 #include "games_vehicle.h"
 
+#include <vector>
+
 namespace games {
 namespace rb {
 
@@ -174,7 +176,43 @@ public:
 
     mutable Heightfield hf;
 
+    // The far land (the vistas past the near land): an 8 m grid over the whole world, worked out a 64 m block
+    // at a time as it first comes into view: each corner's height (the woods' canopy on top, the water's
+    // surface over a river) and each cell's colour.
+    static constexpr float FAR_CELL = 8;
+    static constexpr int FAR_NX = int(2 * HALF_W / FAR_CELL), FAR_NZ = int(WORLD_Z / FAR_CELL), FAR_B = 8;
+    // Whether the block holding cell (i, j) is worked out (working it out if this frame's budget allows: one a
+    // frame, so new land coming into view never stalls a frame).
+    bool far_ready(int i, int j) const
+    {
+        const int b = (j / FAR_B) * FAR_BX + i / FAR_B;
+        if (!far_done_[size_t(b)]) {
+            if (far_budget <= 0) {
+                return false;
+            }
+            --far_budget;
+            far_block(i / FAR_B, j / FAR_B);
+        }
+        return true;
+    }
+    mutable int far_budget = 0;  // blocks that may still be worked out this frame (the draw sets it)
+    float far_h(int i, int j) const  // corner (i, j): 0..FAR_NX, 0..FAR_NZ
+    {
+        return float(far_h_[size_t(j * (FAR_NX + 1) + i)]) * 0.1f;
+    }
+    uint32_t far_col(int i, int j) const  // cell (i, j)
+    {
+        return far_col_[size_t(j * FAR_NX + i)];
+    }
+
 private:
+    static constexpr int FAR_BX = (FAR_NX + FAR_B - 1) / FAR_B, FAR_BZ = (FAR_NZ + FAR_B - 1) / FAR_B;
+    mutable std::vector<int16_t> far_h_;    // decimetres
+    mutable std::vector<uint32_t> far_col_;
+    mutable std::vector<uint8_t> far_done_;
+    mutable float far_raw_[(FAR_B + 1) * (FAR_B + 1)];  // a block's bare corner heights (far_block's scratch)
+    void far_block(int bi, int bj) const;
+    uint32_t ground_colour(float x, float z, V3 n, float y, float hv, Mat m) const;  // the land's own colour there (as a cell has it)
     uint32_t seed_ = 1;
     uint32_t salt_ = 0;  // the land's own noise (its ground, mud, rock fields and woods); the first land's is 0
     Site sites_[MAX_SITES];
@@ -318,6 +356,7 @@ struct View {
     V3 stranded{0, 0, 0};
     float stranded_yaw = 0;
     int trail = -1, trail_next = 0;  // the challenge trail under way and its next flag
+    float far = 0;  // how far the far land goes (the vistas, m; 0: none, the haze hides the near land's edge)
     const Meteorite *meteors = nullptr;  // MAX_METEORS of them
     uint32_t crates_found = 0;           // (by crate: World::CRATES)
     float streak = -1;                   // a falling star: 0..1 across the sky (-1: none)
@@ -398,6 +437,14 @@ private:
     void draw_flag(uint16_t *fb, const Camera &cam, World &w, const View &v, int trail, int flag, float dist);
     void draw_meteor(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist);
     void draw_crate(uint16_t *fb, const Camera &cam, World &w, const View &v, int i, float dist);
+    // The far land from r0 to r1 (m), far first, over the sky and under the near land.
+    void draw_far(uint16_t *fb, const Camera &cam, World &w, const View &v, float r0, float r1);
+    struct FarItem {
+        float d;
+        int16_t i, j;
+    };
+    static constexpr int MAX_FAR = 700;
+    FarItem far_[MAX_FAR];
     Model trailhead_;
     Model cabin_open_;  // a cabin put back in use
     Model stranded_;    // an old work truck stuck in the mud

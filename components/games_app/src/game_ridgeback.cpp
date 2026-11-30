@@ -447,8 +447,10 @@ public:
     void render(uint16_t *fb) override
     {
         prof_.start();
+        const int64_t render_t0 = clock_us ? clock_us() : 0;
         View v;
         set_light(&v);
+        v.far = far_;
         v.time = time_;
         v.dusk = dusk();
         v.wind = wind_now();
@@ -544,6 +546,14 @@ public:
             draw_tilt(fb);
         }
         prof_.mark(1);
+        if (clock_us) {  // the vistas as far as the frame time allows (none where frames are already slow)
+            render_avg_ += (float(clock_us() - render_t0) * 1e-3f - render_avg_) * 0.1f;
+            if (render_avg_ > FAR_SLOW_MS) {
+                far_ = far_ < Scenery::DRAW + 20 ? 0.f : far_ - 3;
+            } else if (render_avg_ < FAR_SLOW_MS - 3.5f) {
+                far_ = std::min(FAR_MAX, far_ + 0.5f);
+            }
+        }
     }
 
     void hud(Hud *out) const override
@@ -687,6 +697,10 @@ private:
     int jacks_ = 2;         // rights after a roll left on this trip (the camps refill them)
     bool pedals_used_ = false;  // the module's pedals drive: the tilt no longer does
     bool tilt_ = true;          // steering by tilt (a tap anywhere acts), else two thumbs (only the top band acts)
+    // the vistas: the far land's reach (m), grown while the frames have time to spare (with a clock), and
+    // the frame time it follows (a running average, ms)
+    static constexpr float FAR_MAX = 112, FAR_SLOW_MS = 28;
+    float far_ = clock_us ? 0.f : FAR_MAX, render_avg_ = 0;
     float ch_lost_wait_ = 0;
     int anchors_ = 2, vehicle_ = 0, vehicles_ = 1, meteors_got_ = 0, opened_ = 1, owed_ = 0;
     // meteorites: falling at night, glowing where they land, winched out for Marks
@@ -1054,10 +1068,16 @@ private:
         haze = mixhex(haze, 0x1C2440, night);
         l.haze = haze;
         const float lights = 0.55f + 0.12f * float(tiers_[P_LIGHTS]);
-        // the land is drawn to 38 m: the haze closes in before it
+        // the near land is drawn to 38 m: without the far land the haze closes in before it; with it, the
+        // haze thins out to the far land's edge (weather and night still pull it in)
+        const float clear = (1 - 0.3f * weather_.rain - 0.45f * weather_.dust - 0.3f * weather_.snow) * mixf(1, lights, night);
         l.fog0 = mixf(a.fog0, b.fog0, B.k) * 0.8f * (1 - 0.4f * weather_.rain - 0.5f * weather_.dust - 0.35f * weather_.snow) * mixf(1, lights, night);
-        l.fog1 = std::min(Scenery::DRAW - 2, mixf(a.fog1, b.fog1, B.k) * 0.82f) * (1 - 0.3f * weather_.rain - 0.45f * weather_.dust - 0.3f * weather_.snow) *
-                 mixf(1, lights, night);
+        l.fog1 = std::min(Scenery::DRAW - 2, mixf(a.fog1, b.fog1, B.k) * 0.82f) * clear;
+        const float vista = smoothstep(Scenery::DRAW + 8, FAR_MAX, far_);
+        if (vista > 0) {
+            l.fog0 = mixf(l.fog0, l.fog0 * 1.4f, vista);
+            l.fog1 = mixf(l.fog1, far_ * 1.05f * clear, vista);
+        }
         SkyStyle &s = v->sky;
         s.zenith = mixc(mixc(c3(mixp(a.zenith, b.zenith)), c3(0x8C96A2), overcast * 0.7f), c3(0x0A1024), night);
         s.haze = c3(haze);

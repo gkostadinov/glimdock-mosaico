@@ -315,6 +315,9 @@ void World::build(uint32_t seed)
 {
     seed_ = seed;
     salt_ = seed == FIRST_LAND ? 0 : (seed * 2654435761u) >> 4 | 1;
+    far_h_.assign(size_t((FAR_NX + 1) * (FAR_NZ + 1)), 0);
+    far_col_.assign(size_t(FAR_NX * FAR_NZ), 0);
+    far_done_.assign(size_t(FAR_BX * FAR_BZ), 0);
     Rng r(seed), nr(seed ^ 0x5EEDu);  // (the names and the places' order from their own stream: the layout's stays as it was)
     n_sites_ = n_trail_ = 0;
     for (int k = 0; k < NREGIONS; ++k) {
@@ -875,7 +878,6 @@ const CellInfo &World::cell(int i, int j)
                 c->water = ice;
             }
         }
-        const Blend B = blend_at(z0 + CELL / 2);
         const V3 tris[2][3] = {{p00, p10, p11}, {p00, p11, p01}};
         for (int k = 0; k < 2; ++k) {
             const V3 *v = tris[k];
@@ -888,46 +890,95 @@ const CellInfo &World::cell(int i, int j)
             c->mat[k] = m;
             c->n[k] = n;
             const float hv = hash2(ci * 2 + k, cj, 61);
-            auto pick = [&](const uint32_t *a, const uint32_t *b) {  // a region's colour, blended
-                const uint32_t ca = a[hv > 0.5f ? 0 : 1];
-                return B.k <= 0 ? ca : mixhex(ca, b[hv > 0.5f ? 0 : 1], B.k);
-            };
-            const Palette &pa = palette(B.a), &pb = palette(B.b);
-            uint32_t col;
-            switch (m) {
-            case TRAIL:
-                col = pick(pa.trail, pb.trail);
-                break;
-            case SOFT:
-                col = pick(pa.soft, pb.soft);
-                break;
-            case BANK:
-                col = pick(pa.bank, pb.bank);
-                break;
-            case STONE: {
-                col = pick(pa.stone, pb.stone);
-                const bool band = (int(floorf(ctr.y * 1.3f)) & 1) != 0;  // strata
-                const float desert = (B.a == DESERT ? 1 - B.k : 0) + (B.b == DESERT ? B.k : 0);
-                const float snow = (B.a == SNOW ? 1 - B.k : 0) + (B.b == SNOW ? B.k : 0);
-                if (desert > 0 && band) {
-                    col = mixhex(col, B.k <= 0 ? pa.strata : mixhex(pa.strata, pb.strata, B.k), desert);
-                }
-                if (snow > 0 && n.y > 0.62f) {
-                    col = mixhex(col, 0xF2F6FA, snow);
-                }
-                break;
-            }
-            default: {
-                const int g = hv > 0.66f ? 0 : hv > 0.33f ? 1 : 2;
-                const float high = smoothstep(9, 15, ctr.y);
-                col = high > 0.5f ? pick(pa.high, pb.high) : (B.k <= 0 ? pa.ground[g] : mixhex(pa.ground[g], pb.ground[g], B.k));
-            }
-            }
+            const uint32_t col = ground_colour(ctr.x, ctr.z, n, ctr.y, hv, m);
             c->col[k] = col;
         }
         c->rock = rock_in(ci, cj, &c->rk);
         c->lit_for = 0;
     });
+}
+
+uint32_t World::ground_colour(float x, float z, V3 n, float y, float hv, Mat m) const
+{
+    const Blend B = blend_at(z);
+    const V3 ctr{x, y, z};
+    auto pick = [&](const uint32_t *a, const uint32_t *b) {  // a region's colour, blended
+        const uint32_t ca = a[hv > 0.5f ? 0 : 1];
+        return B.k <= 0 ? ca : mixhex(ca, b[hv > 0.5f ? 0 : 1], B.k);
+    };
+    const Palette &pa = palette(B.a), &pb = palette(B.b);
+    uint32_t col;
+    switch (m) {
+    case TRAIL:
+        col = pick(pa.trail, pb.trail);
+        break;
+    case SOFT:
+        col = pick(pa.soft, pb.soft);
+        break;
+    case BANK:
+        col = pick(pa.bank, pb.bank);
+        break;
+    case STONE: {
+        col = pick(pa.stone, pb.stone);
+        const bool band = (int(floorf(ctr.y * 1.3f)) & 1) != 0;  // strata
+        const float desert = (B.a == DESERT ? 1 - B.k : 0) + (B.b == DESERT ? B.k : 0);
+        const float snow = (B.a == SNOW ? 1 - B.k : 0) + (B.b == SNOW ? B.k : 0);
+        if (desert > 0 && band) {
+            col = mixhex(col, B.k <= 0 ? pa.strata : mixhex(pa.strata, pb.strata, B.k), desert);
+        }
+        if (snow > 0 && n.y > 0.62f) {
+            col = mixhex(col, 0xF2F6FA, snow);
+        }
+        break;
+    }
+    default: {
+        const int g = hv > 0.66f ? 0 : hv > 0.33f ? 1 : 2;
+        const float high = smoothstep(9, 15, ctr.y);
+        col = high > 0.5f ? pick(pa.high, pb.high) : (B.k <= 0 ? pa.ground[g] : mixhex(pa.ground[g], pb.ground[g], B.k));
+    }
+    }
+    return col;
+}
+
+// The far land, a 64 m block of it: corner heights (canopy over the woods, the surface over water) and cell colours.
+void World::far_block(int bi, int bj) const
+{
+    far_done_[size_t(bj * FAR_BX + bi)] = 1;
+    const int i0 = bi * FAR_B, j0 = bj * FAR_B, i1 = std::min(FAR_NX, i0 + FAR_B), j1 = std::min(FAR_NZ, j0 + FAR_B);
+    for (int j = j0; j <= j1; ++j) {
+        for (int i = i0; i <= i1; ++i) {
+            const float x = float(i) * FAR_CELL - HALF_W, z = float(j) * FAR_CELL;
+            float h = height_fn(x, z), level;
+            far_raw_[(j - j0) * (FAR_B + 1) + (i - i0)] = h;
+            if (water(x, z, &level) && level > h) {
+                h = level;
+            } else if (region_at(z) != DESERT) {  // the woods: their canopy, so a far forest stands up off the land
+                h += 4.5f * smoothstep(0.55f, 0.68f, vnoise(x / 40, z / 40, 31 + salt_));
+            }
+            far_h_[size_t(j * (FAR_NX + 1) + i)] = int16_t(clampf(h * 10, -32000, 32000));
+        }
+    }
+    for (int j = j0; j < j1; ++j) {
+        for (int i = i0; i < i1; ++i) {
+            const float x = (float(i) + 0.5f) * FAR_CELL - HALF_W, z = (float(j) + 0.5f) * FAR_CELL;
+            const float *r = far_raw_ + (j - j0) * (FAR_B + 1) + (i - i0);
+            const float h00 = r[0], h10 = r[1], h01 = r[FAR_B + 1], h11 = r[FAR_B + 2];
+            const V3 n = norm(V3{(h00 + h01 - h10 - h11) * 0.5f, FAR_CELL, (h00 + h10 - h01 - h11) * 0.5f});
+            const float y = (h00 + h10 + h01 + h11) * 0.25f;
+            const int reg = region_at(z);
+            uint32_t col = ground_colour(x, z, n, y, hash2(i, j, 61), material(x, z, n.y, y));
+            float level;
+            if (water(x, z, &level) && level > y - 0.3f) {
+                col = reg == SNOW ? 0xD8ECF6 : palette(reg).water;
+            } else {
+                const float forest = reg == DESERT ? 0 : smoothstep(0.55f, 0.68f, vnoise(x / 40, z / 40, 31 + salt_));
+                static const uint32_t CANOPY[NREGIONS] = {0x34603A, 0xD08A36, 0x5E8A4A, 0x2E4E3C};
+                col = mixhex(col, CANOPY[reg], forest * 0.8f);
+                col = mixhex(col, palette(reg).stone[0], 0.35f * smoothstep(0.66f, 0.74f, rockiness(x, z)));
+            }
+            far_col_[size_t(j * FAR_NX + i)] = col;
+        }
+    }
 }
 
 // ---- touching ------------------------------------------------------------------------------------

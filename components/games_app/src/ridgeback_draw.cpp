@@ -4,6 +4,8 @@
 // ice, ruts, tracks, mud and ripples, tufts and flowers, rocks, trees, the
 // places to find and the camps, the gates between regions, a beam over where
 // a job leads, effects and weather, and the truck among them.
+#include <algorithm>
+
 #include "ridgeback.h"
 
 namespace games {
@@ -1086,6 +1088,46 @@ void Scenery::draw_stranded(uint16_t *fb, const Camera &cam, World &w, const Vie
 }
 
 // ---- the frame -----------------------------------------------------------------------------------
+// The far land: the 8 m grid's cells between r0 and r1 in view, far first, each a quad lit by its slope and
+// fogged by its distance (the near land draws over its inner edge). Costs a quad a cell: about 150 in view.
+void Scenery::draw_far(uint16_t *fb, const Camera &cam, World &w, const View &v, float r0, float r1)
+{
+    const Light &l = v.light;
+    constexpr float F = World::FAR_CELL;
+    const C3 haze = c3(l.haze);
+    const int i0 = std::max(0, int((cam.pos.x - r1 + HALF_W) / F)), i1 = std::min(World::FAR_NX - 1, int((cam.pos.x + r1 + HALF_W) / F));
+    const int j0 = std::max(0, int((cam.pos.z - r1) / F)), j1 = std::min(World::FAR_NZ - 1, int((cam.pos.z + r1) / F));
+    int n = 0;
+    for (int j = j0; j <= j1; ++j) {
+        const float cz = (float(j) + 0.5f) * F, dz = cz - cam.pos.z;
+        for (int i = i0; i <= i1 && n < MAX_FAR; ++i) {
+            const float cx = (float(i) + 0.5f) * F - HALF_W, dx = cx - cam.pos.x;
+            const float dd = sqrtf(dx * dx + dz * dz);
+            if (dd > r1 + F * 0.7f || dd < r0 - F * 0.7f) {
+                continue;
+            }
+            if (!w.far_ready(i, j)) {
+                continue;
+            }
+            const float hy = (w.far_h(i, j) + w.far_h(i + 1, j + 1)) * 0.5f;
+            float d;
+            if (in_view(cam, {cx, hy, cz}, F * 0.8f + 3, r1 + F, &d)) {
+                far_[n++] = {d, int16_t(i), int16_t(j)};
+            }
+        }
+    }
+    std::sort(far_, far_ + n, [](const FarItem &a, const FarItem &b) { return a.d > b.d; });
+    for (int k = 0; k < n; ++k) {
+        const int i = far_[k].i, j = far_[k].j;
+        const float x0 = float(i) * F - HALF_W, z0 = float(j) * F;
+        const float h00 = w.far_h(i, j), h10 = w.far_h(i + 1, j), h01 = w.far_h(i, j + 1), h11 = w.far_h(i + 1, j + 1);
+        const V3 q[4] = {{x0, h00, z0}, {x0 + F, h10, z0}, {x0 + F, h11, z0 + F}, {x0, h01, z0 + F}};
+        const V3 nrm = norm(V3{(h00 + h01 - h10 - h11) * 0.5f, F, (h00 + h10 - h01 - h11) * 0.5f});
+        const C3 lit = modulate(c3(w.far_col(i, j)), l.light_at(nrm));
+        cam.poly_world(fb, q, 4, to565(mixc(lit, haze, l.fog(far_[k].d))));
+    }
+}
+
 void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, DrawStats *st)
 {
     const Light &l = v.light;
@@ -1143,16 +1185,37 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
     }
     scene_.clear();
     const float reach = std::min(DRAW, l.fog1 + 4);
-    // beams far beyond the land: straight after the sky
-    if (v.beacon_on) {
-        const V3 bp = v.beacon_at;
-        if (length(V3{bp.x - cam.pos.x, 0, bp.z - cam.pos.z}) > reach) {
-            draw_beacon(fb, cam, w, v, bp);
+    // Things beyond the near land, drawn over the sky: tall places as silhouettes in the haze, trailheads not yet
+    // run (a marker pole with a pennant), meteorites (a faint pillar of light), the job's beam. Those past the far
+    // land go first; then the far land; then those on it, unless a far hill stands between.
+    const float far = v.far > reach + World::FAR_CELL ? v.far : 0;
+    auto hidden = [&](V3 top, float dxz) {  // behind the far land's own rise on the way there
+        if (far <= 0 || dxz <= reach) {
+            return false;
         }
-    }
-    {  // tall places beyond the land, as silhouettes in the haze: something to head for
-        View far = v;
-        far.light.fog0 = reach - 6, far.light.fog1 = 210;
+        const float ux = (top.x - cam.pos.x) / dxz, uz = (top.z - cam.pos.z) / dxz, slope = (top.y - cam.pos.y) / dxz;
+        for (float s = reach + 4; s < std::min(dxz, far) - 6; s += 10) {
+            const int i = int((cam.pos.x + ux * s + HALF_W) / World::FAR_CELL), j = int((cam.pos.z + uz * s) / World::FAR_CELL);
+            if (i >= 0 && j >= 0 && i < World::FAR_NX && j < World::FAR_NZ && w.far_ready(i, j)) {
+                if ((w.far_h(i, j) - cam.pos.y) / s > slope) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    auto beyond = [&](float lo, float hi) {  // those between lo and hi (m, across the ground)
+        auto band = [&](float dxz) {
+            return dxz > lo && dxz <= hi;
+        };
+        if (v.beacon_on) {
+            const V3 bp = v.beacon_at;
+            if (band(length(V3{bp.x - cam.pos.x, 0, bp.z - cam.pos.z}))) {
+                draw_beacon(fb, cam, w, v, bp);
+            }
+        }
+        View hazy = v;
+        hazy.light.fog0 = reach - 6, hazy.light.fog1 = std::max(210.f, far * 1.6f);
         for (int s = 0; s < w.site_count(); ++s) {
             const Site &site = w.site(s);
             if (site.kind != TOWER && site.kind != GIANT && site.kind != ARCH && site.kind != FALLS) {
@@ -1160,17 +1223,17 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             }
             const float dxz = length(V3{site.p.x - cam.pos.x, 0, site.p.z - cam.pos.z});
             float d;
-            if (dxz > reach && dxz < 170 && in_view(cam, site.p + V3{0, 5, 0}, 10, 180, &d)) {
-                draw_site(fb, cam, w, far, s);
+            if (band(dxz) && dxz < 170 && in_view(cam, site.p + V3{0, 5, 0}, 10, 180, &d) && !hidden(site.p + V3{0, 7, 0}, dxz)) {
+                draw_site(fb, cam, w, hazy, s);
             }
         }
-        for (int t = 0; t < w.challenge_count(); ++t) {  // trailheads not yet run: a tall marker pole with a pennant, hazy with distance
+        for (int t = 0; t < w.challenge_count(); ++t) {
             const Challenge &ch = w.challenge(t);
             const V3 b = ch.flag[0];
             const float dxz = length(V3{b.x - cam.pos.x, 0, b.z - cam.pos.z});
             float d;
-            if (ch.region >= w.open_regions || (v.trails_done >> t & 1) || v.trail == t || dxz <= reach || dxz > 150 ||
-                !in_view(cam, b + V3{0, 3, 0}, 4, 160, &d)) {
+            if (ch.region >= w.open_regions || (v.trails_done >> t & 1) || v.trail == t || !band(dxz) || dxz > 150 ||
+                !in_view(cam, b + V3{0, 3, 0}, 4, 160, &d) || hidden(b + V3{0, 6, 0}, dxz)) {
                 continue;
             }
             const int k = int(20 * (1 - (dxz - reach) / (150 - reach))) + 4;
@@ -1180,6 +1243,39 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             const V3 pennant[3] = {top, top + side * 2.2f + V3{0, -0.6f, 0}, top + V3{0, -1.3f, 0}};
             cam.tint_world(fb, pennant, 3, rgb(255, 120, 40), k + 4);
         }
+        for (int i = 0; v.meteors && i < MAX_METEORS; ++i) {  // a column a few pixels wide, a brighter core, a glow where it stands
+            const Meteorite &m = v.meteors[i];
+            const float dxz = m.on ? length(V3{m.p.x - cam.pos.x, 0, m.p.z - cam.pos.z}) : 0;
+            if (!m.on || !band(dxz) || dxz >= 420 || hidden(m.p + V3{0, 20, 0}, dxz)) {
+                continue;
+            }
+            const V3 across = norm(cross(V3{0, 1, 0}, cam.fwd));
+            const V3 side = across * std::max(0.9f, 0.012f * dxz), core = across * std::max(0.3f, 0.004f * dxz);
+            const int k = int((10 + 14 * v.dusk) * (1 - dxz / 420));
+            for (int sg = 0; sg < 8 && k > 0; ++sg) {
+                const float y0 = float(sg) * 8, y1 = y0 + 8;
+                const V3 q[4] = {m.p - side + V3{0, y0, 0}, m.p + side + V3{0, y0, 0}, m.p + side * 0.8f + V3{0, y1, 0}, m.p - side * 0.8f + V3{0, y1, 0}};
+                cam.tint_world(fb, q, 4, rgb(150, 130, 255), std::max(1, k - 2 * sg));
+                const V3 c[4] = {m.p - core + V3{0, y0, 0}, m.p + core + V3{0, y0, 0}, m.p + core + V3{0, y1, 0}, m.p - core + V3{0, y1, 0}};
+                cam.tint_world(fb, c, 4, rgb(225, 215, 255), std::max(1, k - 3 * sg));
+            }
+            if (v.dusk > 0.3f) {
+                cam.glow_at(fb, m.p + V3{0, 1, 0}, std::max(1.5f, 0.02f * dxz), rgb(90, 75, 170), 0.3f, 16);
+            }
+        }
+    };
+    if (far > 0) {
+        w.far_budget = 1;
+        beyond(far, 1e9f);
+        draw_far(fb, cam, w, v, reach - 2, far);
+        beyond(reach, far);
+    } else {
+        beyond(reach, 1e9f);
+    }
+    if (timing) {
+        const int64_t t = clock_us();
+        stats.us[10] += t - t_mark;  // (with the sky)
+        t_mark = t;
     }
     // the land: 4 m cells far out, the four 2 m cells they hold near the camera
     const int ci = int(floorf(cam.pos.x / (2 * CELL))), cj = int(floorf(cam.pos.z / (2 * CELL)));
@@ -1307,7 +1403,7 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             scene_.add(d, K_STRANDED, 0);
         }
     }
-    if (v.meteors) {  // meteorites: near ones in the scene, far ones a faint pillar of light (seen from afar at night)
+    if (v.meteors) {  // meteorites: near ones in the scene (far ones: their pillars, above)
         for (int i = 0; i < MAX_METEORS; ++i) {
             const Meteorite &m = v.meteors[i];
             if (!m.on) {
@@ -1317,20 +1413,6 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
             float d;
             if (dxz <= reach && in_view(cam, m.p, 1.5f, reach, &d)) {
                 scene_.add(d, K_METEOR, i);
-            } else if (dxz > reach && dxz < 420) {  // a column a few pixels wide, a brighter core, a glow where it stands
-                const V3 across = norm(cross(V3{0, 1, 0}, cam.fwd));
-                const V3 side = across * std::max(0.9f, 0.012f * dxz), core = across * std::max(0.3f, 0.004f * dxz);
-                const int k = int((10 + 14 * v.dusk) * (1 - dxz / 420));
-                for (int s = 0; s < 8 && k > 0; ++s) {
-                    const float y0 = float(s) * 8, y1 = y0 + 8;
-                    const V3 q[4] = {m.p - side + V3{0, y0, 0}, m.p + side + V3{0, y0, 0}, m.p + side * 0.8f + V3{0, y1, 0}, m.p - side * 0.8f + V3{0, y1, 0}};
-                    cam.tint_world(fb, q, 4, rgb(150, 130, 255), std::max(1, k - 2 * s));
-                    const V3 c[4] = {m.p - core + V3{0, y0, 0}, m.p + core + V3{0, y0, 0}, m.p + core + V3{0, y1, 0}, m.p - core + V3{0, y1, 0}};
-                    cam.tint_world(fb, c, 4, rgb(225, 215, 255), std::max(1, k - 3 * s));
-                }
-                if (v.dusk > 0.3f) {
-                    cam.glow_at(fb, m.p + V3{0, 1, 0}, std::max(1.5f, 0.02f * dxz), rgb(90, 75, 170), 0.3f, 16);
-                }
             }
         }
     }
