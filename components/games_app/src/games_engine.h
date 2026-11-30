@@ -102,7 +102,7 @@ struct Hud {
     int stage = 0;                 // how far into its difficulty a run is (0: the game has no stages)
     char line[64] = "";            // a short status: "Depth 2 · 3 of 6 shards"
     HudButton button[HUD_BUTTONS];  // the game's own buttons (Input::button)
-    char toast[64] = "";            // a short message shown for a moment when toast_seq changes
+    char toast[96] = "";            // a short message shown for a moment when toast_seq changes (two lines at most)
     uint32_t toast_seq = 0;
     // A running engine (Ridgeback's truck): its revs and load, 0..1, which the
     // app hums on the speaker while the game is played (-1: none); with a

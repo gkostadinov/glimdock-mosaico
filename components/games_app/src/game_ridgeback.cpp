@@ -410,7 +410,7 @@ public:
                 // a place on the map: its name said, the map stays
             } else if (map_open_ && (input.action || tapped)) {  // any other tap closes the map
                 map_open_ = false;
-            } else if (tapped && !menu_.open && mx * mx + my * my < float((MINI_R + 6) * (MINI_R + 6)) && (tilt_ || fabsf(truck_.speed()) < 1.5f)) {
+            } else if (tapped && !menu_.open && mx * mx + my * my < float((MINI_R + 6) * (MINI_R + 6)) && (tilt_ || pad_ || fabsf(truck_.speed()) < 1.5f)) {
                 open_map();  // a tap on the minimap: the whole map (with two thumbs only when stopped: the steering thumb rests there)
             } else if (tapped && !menu_.open && abs(input.tap_x - W / 2) < 24 && abs(input.tap_y - COMPASS_Y) < 13 && (look_yaw_goal_ != 0 || look_pitch_goal_ != 0)) {
                 look_yaw_goal_ = look_pitch_goal_ = 0;  // a tap on the compass: the view back behind the truck
@@ -757,7 +757,7 @@ private:
     MoteKind mote_ = MOTE_LEAF;
     int motes_ = 0;
     char line_[64] = "";
-    char toast_[64] = "", queued_[4][64] = {};
+    char toast_[96] = "", queued_[4][96] = {};
     uint32_t toast_seq_ = 0;
     int n_queued_ = 0;
     float toast_left_ = 0;
@@ -807,7 +807,8 @@ private:
     V3 aim_{0, 0, 0}, stake_{0, -1000, 0};
     // the pilot
     int pilot_i_ = -1, pilot_dir_ = 1;
-    float pilot_stuck_ = 0, pilot_back_ = 0;
+    float pilot_stuck_ = 0, pilot_back_ = 0, pilot_watch_ = 0;
+    V3 pilot_from_{0, 0, 0};  // where it was when the watch began (no headway: on along the trail)
     int16_t line_of_[MAX_TRAIL] = {};
     Rng rng_{5};
 
@@ -1820,9 +1821,16 @@ private:
                 a.p.y = world_.ground(a.p.x, a.p.z);
             }
             a.phase += dt * (2 + a.speed * 2.2f);
-            // seen: near, in front of the camera
-            const V3 to = norm(a.p + V3{0, 0.5f, 0} - cam_.pos);
-            if (!(species_ >> a.kind & 1) && d < 34 && dot(to, cam_.fwd) > 0.82f && !demo_) {
+            // seen: in front of the camera, big enough to make out (6 px or more), nothing of the land between
+            static const float LEN[NSPECIES] = {1.24f, 0.68f, 0.96f, 0.38f, 0.88f, 0.96f, 0.34f};
+            const V3 eye = a.p + V3{0, 0.5f, 0}, to = norm(eye - cam_.pos);
+            const float cd = length(eye - cam_.pos);
+            bool clear = LEN[a.kind] * cam_.focal / std::max(cd, 1.f) >= 6 && dot(to, cam_.fwd) > 0.82f;
+            for (int k = 1; k < 6 && clear; ++k) {
+                const V3 q = cam_.pos + (eye - cam_.pos) * (float(k) / 6);
+                clear = world_.ground(q.x, q.z) < q.y - 0.15f;
+            }
+            if (!(species_ >> a.kind & 1) && clear && !demo_) {
                 species_ = uint8_t(species_ | 1 << a.kind);
                 const int pay = int(30 * REGION_PAY[reg]);
                 earn(pay);
@@ -2217,7 +2225,11 @@ private:
             map_open_ = false;
             return;
         }
-        if (truck_.by.y < 0.4f && fabsf(truck_.speed()) < 2) {  // right it where it lies: a jack, if one is left
+        if (truck_.by.y < 0.4f && fabsf(truck_.speed()) >= 2) {
+            toast("Wait till it stops sliding, then right it");
+            return;
+        }
+        if (truck_.by.y < 0.4f) {  // right it near where it lies (on ground it can stand on): a jack, if one is left
             if (jacks_ <= 0) {
                 toast("No jack left: a tow, or the winch to a tree");
                 open_menu(M_FIELD);
@@ -2225,7 +2237,20 @@ private:
             }
             --jacks_;
             const float yaw = atan2f(truck_.bz.x, truck_.bz.z);
-            truck_.place({truck_.p.x, world_.ground(truck_.p.x, truck_.p.z) + 1.4f, truck_.p.z}, yaw);
+            V3 at = truck_.p;
+            if (world_.terrain(at.x, at.z).n.y < 0.81f) {  // too steep to stand: the nearest level enough ground, within 6 m
+                float best = 1e9f;
+                for (int a = 0; a < 16; ++a) {
+                    for (float r = 1.5f; r <= 6; r += 1.5f) {
+                        const float x = truck_.p.x + sinf(float(a) * TAU / 16) * r, z = truck_.p.z + cosf(float(a) * TAU / 16) * r;
+                        float lv;
+                        if (world_.terrain(x, z).n.y >= 0.81f && !world_.water(x, z, &lv) && r < best) {
+                            best = r, at = {x, 0, z};
+                        }
+                    }
+                }
+            }
+            truck_.place({at.x, world_.ground(at.x, at.z) + 1.4f, at.z}, yaw);
             condition_ = std::max(0.f, condition_ - 0.05f * armour());
             rolled_ = false;
             ch_clean_ = false;
@@ -2325,8 +2350,8 @@ private:
                 best -= 10;
             }
         }
-        for (const Meteorite &m : meteors_) {  // a meteorite in view wins (one this winch can pull)
-            if (m.on && m.size <= float(tiers_[P_WINCH] + 1)) {
+        for (const Meteorite &m : meteors_) {  // a meteorite in view wins (one too heavy says so when hooked)
+            if (m.on) {
                 const float before = best;
                 consider(m.p + V3{0, 0.3f, 0});
                 if (best < before) {
@@ -2678,7 +2703,7 @@ private:
         }
         case M_TRAVEL: {
             snprintf(menu_.title, sizeof(menu_.title), "Travel");
-            const bool cargo = job_.kind == J_DELIVER;
+            const bool cargo = job_.kind != J_NONE;  // (no shortcut to a job's end: it pays for the drive)
             snprintf(menu_.body, sizeof(menu_.body), "%s", cargo ? "Not with a job under way: drive it there." : "To a camp or cabin you have found. A couple of hours pass on the way.");
             n_travel_ = 0;
             for (int s = 0; s < world_.site_count() && n_travel_ < MENU_ROWS; ++s) {
@@ -2841,7 +2866,7 @@ private:
             open_menu(M_TRUCKS);
             return;
         case M_TRAVEL:
-            if (c >= 0 && c < n_travel_ && job_.kind != J_DELIVER && marks_ >= int(20 + 0.1f * flat_dist(world_.site(travel_[c]).p, world_.site(camp_).p))) {
+            if (c >= 0 && c < n_travel_ && job_.kind == J_NONE && marks_ >= int(20 + 0.1f * flat_dist(world_.site(travel_[c]).p, world_.site(camp_).p))) {
                 marks_ -= int(20 + 0.1f * flat_dist(world_.site(travel_[c]).p, world_.site(camp_).p));  // paid up front: no slate for travel
                 camp_ = travel_[c];
                 tod_ = fmodf(tod_ + 0.08f, 1.f);
@@ -2944,7 +2969,7 @@ private:
     // A message: shown now, or after the ones before it (each for a moment).
     void toast(const char *fmt, ...) __attribute__((format(printf, 2, 3)))
     {
-        char text[64];
+        char text[96];
         va_list ap;
         va_start(ap, fmt);
         vsnprintf(text, sizeof(text), fmt, ap);
@@ -3126,6 +3151,21 @@ private:
         if (pilot_stuck_ > 3) {
             pilot_stuck_ = 0;
             pilot_back_ = 1.6f;
+        }
+        // no headway for 25 s (a bowl it can't climb out of): on along the trail, as if it had found the way
+        pilot_watch_ += dt;
+        if (flat_dist(truck_.p, pilot_from_) > 15) {
+            pilot_from_ = truck_.p, pilot_watch_ = 0;
+        } else if (pilot_watch_ > 25) {
+            for (int k = 0; k < 4; ++k) {
+                const int n = trail_step(pilot_i_, pilot_dir_);
+                if (n >= 0) {
+                    pilot_i_ = n;
+                }
+            }
+            const V3 p = pts[pilot_i_], q = pts[std::max(0, trail_step(pilot_i_, pilot_dir_))];
+            truck_.place({p.x, world_.ground(p.x, p.z) + 1.2f, p.z}, atan2f(q.x - p.x, q.z - p.z));
+            pilot_from_ = truck_.p, pilot_watch_ = 0, pilot_stuck_ = 0;
         }
         if (truck_.by.y < 0.3f) {  // rolled: right it (as a player's tap does)
             flipped_for_ += dt;
