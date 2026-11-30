@@ -46,6 +46,11 @@ class Mixer {
 public:
     // amp: the effects' peak (0 silent .. 20000); the rest sits under it.
     void init(int amp);
+    // The level (as init()'s amp, 0..20000) changed while it plays: the next block on is at it.
+    void set_level(int amp)
+    {
+        amp_ = amp < 0 ? 0 : amp > 20000 ? 20000 : amp;
+    }
     void play(Sound s);  // an effect: two at once, a third waits its turn
     void set(const AudioState &s);
     // Anything still sounding or fading out (the app may close the speaker when not).

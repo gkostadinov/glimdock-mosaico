@@ -153,6 +153,7 @@ public:
         V3 way[4];                      // its track, roughly: the foot, a third and two thirds of the way, the top
         int16_t track = -1;             // its track's first point (World::trail_points, on to the top by trail_next)
         uint8_t kind, region;           // 0 a ridge or hill, 1 a mesa (a ramp up its +long end), 2 a peak
+        bool landmark = false;          // its region's landmark (a mesa's has a butte at its far end)
     };
     static constexpr int MAX_LANDFORMS = 3 * NREGIONS;
     int landform_count() const

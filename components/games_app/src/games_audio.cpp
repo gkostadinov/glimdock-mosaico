@@ -120,11 +120,12 @@ void Mixer::control()
         float idle, red, cyl, res, decay;
         int32_t breath, clatter, turbo;
     } KIND[5] = {
-        {750, 5200, 6, 165, 0.55f, 2600, 0, 0},     // a straight six: smooth, even
-        {900, 6200, 4, 215, 0.5f, 3400, 0, 0},      // a four: buzzier, higher
-        {650, 4800, 8, 118, 0.62f, 2400, 0, 0},     // a V8: low, its uneven burble
-        {850, 6000, 4, 200, 0.5f, 3600, 0, 3200},   // a turbo four: and its whistle
-        {600, 3600, 6, 105, 0.45f, 2000, 9000, 0},  // a diesel: slow, its clatter
+        // (the exhaust's ring sits where a small speaker gives it back: 200-400 Hz and its harmonics, not the bass under it)
+        {750, 5200, 6, 300, 0.55f, 2600, 0, 0},     // a straight six: smooth, even
+        {900, 6200, 4, 380, 0.5f, 3400, 0, 0},      // a four: buzzier, higher
+        {650, 4800, 8, 220, 0.62f, 2400, 0, 0},     // a V8: low, its uneven burble
+        {850, 6000, 4, 360, 0.5f, 3600, 0, 3200},   // a turbo four: and its whistle
+        {600, 3600, 6, 200, 0.45f, 2000, 9000, 0},  // a diesel: slow, its clatter
     };
     const auto &K = KIND[std::min<int>(s.engine_kind, 4)];
     const float rpm = K.idle + (K.red - K.idle) * float(revs_) / 255, fire = rpm / 60 * K.cyl / 2;
@@ -132,7 +133,7 @@ void Mixer::control()
     g_.e_res_step = uint32_t(K.res * (1 + 0.35f * float(revs_) / 255) * float(HZ));
     // each pulse rings for about half a firing interval (it overlaps the next at high revs)
     g_.e_decay = int32_t(65536.f * expf(-1.f / (K.decay / fire * float(RATE) * 0.45f)));
-    g_.e_pulse = 15000 + 17000 * load / 255;
+    g_.e_pulse = 19000 + 13000 * load / 255;  // (idling it is still heard: under a card or the map it must not seem cut)
     g_.e_breath = K.breath * (60 + 195 * load / 255) / 255;
     g_.e_clatter = K.clatter * (90 + 165 * load / 255) / 255;
     boost_ += ((K.turbo ? load * revs_ / 255 : 0) - boost_) / 12;  // (the turbo spools up and down slowly)
@@ -142,7 +143,7 @@ void Mixer::control()
     // (idling it sits back: the land's sounds come through; cruising under a phrase of music, or in a moment, it sits back further)
     const bool phrase = s.music && (phrase_left_ > 0 || s.music == 4);
     duck_ += ((phrase ? (s.music == 4 ? 140 : 90) * (255 - std::min<int32_t>(255, load * 3 / 2)) / 255 : 0) - duck_) / 8;
-    g_.e_amp = amp_ * (290 + 190 * load / 255) / 1000 * (140 + 115 * revs_ / 255) / 255 * (255 - duck_) / 255;
+    g_.e_amp = amp_ * (290 + 250 * load / 255) / 1000 * (140 + 115 * revs_ / 255) / 255 * (255 - duck_) / 255;
     g_.e_amp = g_.e_amp * (1075 - 742 * revs_ / 255) / 256;  // (the pulses' energy is low at low revs: as loud as the old hum at each)
     g_.grit = 1500 + 3500 * load / 255 + 9000 * slip / 255;
     // the bed
@@ -305,7 +306,8 @@ int32_t Mixer::sample()
         e_env_ = int32_t((int64_t(e_env_) * g_.e_decay) >> 16);
         e_res_phase_ += g_.e_res_step;
         // the pulse rings the exhaust (its second harmonic brightens it), the firing's own beat under it
-        int32_t x = (int32_t(sine_[e_res_phase_ >> 24]) * e_env_ >> 15) + (int32_t(sine_[(e_res_phase_ * 2) >> 24]) * e_env_ >> 17);
+        int32_t x = (int32_t(sine_[e_res_phase_ >> 24]) * e_env_ >> 15) + (int32_t(sine_[(e_res_phase_ * 2) >> 24]) * e_env_ >> 16) +
+                    (int32_t(sine_[(e_res_phase_ * 3) >> 24]) * e_env_ >> 18);
         x += e_phase_ < 0x60000000u ? e_env_ / 3 : -e_env_ / 8;
         // breath (intake and exhaust hiss, low-passed noise), grit when the tyres spin, a diesel's clatter (bright noise, short)
         e_breath_lp_ += ((n * g_.e_breath >> 15) - e_breath_lp_) >> 3;

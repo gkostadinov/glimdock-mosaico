@@ -770,13 +770,16 @@ void World::make_landforms()
                     f.h = lr.range(24, 29), f.r = lr.range(104, 116), f.len = f.r;
                 }
                 if (k == 0) {  // the region's landmark: half as high again and more, seen from all over (a mesa's ramp would run too long)
+                    f.landmark = true;
                     f.h *= kind == 1 ? 1.35f : 1.8f;
                     if (kind == 0) {
-                        f.r = std::max(f.r, 1.9f * f.h), f.len = reg == PINE ? std::max(f.len, 1.3f * f.r) : std::max(f.len, f.r);
+                        f.r = std::max(f.r, 1.9f * f.h), f.len = reg == PINE ? std::max(f.len, 1.12f * f.r) : std::max(f.len, f.r);
                     }  // (a peak keeps its breadth: taller is steeper, and it finds room)
                 }
                 const float shrink = tries < (k == 0 ? 110 : 60) ? 1.f : tries < (k == 0 ? 140 : 110) ? 0.82f : 0.68f;  // no room: a smaller one (a landmark tries longer)
-                f.r *= shrink, f.len *= shrink, f.h *= kind == 1 ? 0.5f + 0.5f * shrink : shrink;  // (a hill or a peak keeps its slope)
+                // (a hill or a peak keeps its slope; a landmark peak keeps most of its height, steeper: the land's crown
+                // whatever room it finds, its track a spiral at a steady grade all the same)
+                f.r *= shrink, f.len *= shrink, f.h *= kind == 1 ? 0.5f + 0.5f * shrink : k == 0 && kind == 2 ? std::max(shrink, 0.92f) : shrink;
                 f.x = lr.range(-HALF_W + 120, HALF_W - 120), f.z = z0 + lr.range(75, BAND - 75);
                 if (k == 0) {  // (a landmark well inside its region: clear of the ridges and gates between)
                     const float reach = (kind == 2 ? 0.85f : 0.7f) * std::max(f.r, f.len) + 20;
@@ -1154,6 +1157,12 @@ float World::landform_h(float x, float z) const
                 m = std::max(m, smoothstep(L, 0.36f * L, u) * smoothstep(wide + 22, wide, fabsf(v)));
             }
             add += f.h * m + (m > 0.98f ? 0.6f * vnoise(x / 9, z / 9, 37 + salt_) : 0);
+            if (f.landmark) {  // (a butte at the back of the top: its outline known from across the desert)
+                const float su = u + 0.55f * f.len, d2 = su * su + v * v;
+                if (d2 < 17 * 17) {
+                    add += 0.5f * f.h * smoothstep(17, 8.5f, sqrtf(d2));
+                }
+            }
         } else {  // a peak: a broad bell, a rounded top
             const float q2 = (u * u + v * v) / (f.r * f.r);
             if (q2 < 1) {

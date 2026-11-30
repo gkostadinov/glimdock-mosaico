@@ -82,6 +82,7 @@ struct VehicleWheel {
     V3 anchor{0, 0, 0};             // where it stands while held still (static friction), and whether it is
     bool held = false;
     uint8_t surface = 0;
+    float hit = 0;  // the fastest its travel has closed (m/s, in contact) since a game last read it and set it to 0
 };
 
 class Vehicle {

@@ -385,7 +385,7 @@ void Scenery::solid(uint16_t *fb, const Camera &cam, const Light &l, float gloss
         const uint16_t haze = to565(c3(l.haze));
         for (int i = 0; i < n; ++i) {
             const F3 &f = f3_[i];
-            const uint16_t c = to565(gloss > 0 ? l.lit(f.col, f.nrm, f.c, cam.pos, gloss, glow) : mixc(modulate(c3(f.col), l.light_at(f.nrm)), c3(f.col), glow));
+            const uint16_t c = to565(l.lit(f.col, f.nrm, f.c, cam.pos, gloss, glow));  // (the headlamps on rocks, trunks and walls too)
             cam.poly_world(fb, f.v, f.n, fog > 0 ? mix565(c, haze, fog) : c);
         }
     }
@@ -1284,14 +1284,13 @@ void Scenery::draw_far(uint16_t *fb, const Camera &cam, World &w, const View &v,
         return a.d > b.d;
     });
     for (int k = 0; k < n; ++k) {
-        if (far_[k].j & 0x2000) {  // a block not worked out yet: from the coarse heights, in the region's ground colours
+        if (far_[k].j & 0x2000) {  // a block not worked out yet: from the coarse heights, coloured as the land past it is
             const int i = far_[k].i, j = far_[k].j & 0x1FFF;
             const float x0 = float(i) * F - HALF_W, z0 = float(j) * F, S = 2 * F;
             const float h00 = w.coarse_h(x0, z0), h10 = w.coarse_h(x0 + S, z0), h01 = w.coarse_h(x0, z0 + S), h11 = w.coarse_h(x0 + S, z0 + S);
             const V3 q[4] = {{x0, h00, z0}, {x0 + S, h10, z0}, {x0 + S, h11, z0 + S}, {x0, h01, z0 + S}};
             const V3 nrm = norm(V3{(h00 + h01 - h10 - h11) * 0.5f, S, (h00 + h10 - h01 - h11) * 0.5f});
-            const Palette &p = palette(region_at(z0 + S / 2));
-            const uint32_t base = mixhex(p.ground[0], p.ground[1], hash2(i, j, 91) * 0.8f);
+            const uint32_t base = w.outer_colour(x0 + S / 2, z0 + S / 2, (h00 + h10 + h01 + h11) * 0.25f, uint32_t(hash2(i, j, 91) * 255));
             cam.poly_world(fb, q, 4, to565(mixc(modulate(c3(base), l.light_at(nrm)), haze, l.fog(far_[k].d))));
             continue;
         }

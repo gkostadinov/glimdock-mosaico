@@ -122,6 +122,8 @@ struct Hud {
     // subtitle under it, when given.
     float cinematic = 0;
     char title[32] = "", subtitle[48] = "";
+    // A full-screen map is up: every finger drags it (Input::look, even with two thumbs), the buttons are its own.
+    bool map = false;
 };
 
 class Game {

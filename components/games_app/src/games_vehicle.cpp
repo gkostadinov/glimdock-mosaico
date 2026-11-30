@@ -108,6 +108,7 @@ void Vehicle::step(float dt, VehicleWorld &world)
         }
         const float bump = std::max(0.f, s.ext_min - wh.best);
         fs[k] = clampf(s.spring * (s.free_len - wh.ext) + s.damper * (wh.ext_prev - wh.ext) / dt, 0, 24000);
+        wh.hit = std::max(wh.hit, (wh.ext_prev - wh.ext) / dt);
         if (bump > 0) {
             fs[k] += 150000 * bump + 6000 * std::max(0.f, (bump - wh.bump_prev) / dt);
         }

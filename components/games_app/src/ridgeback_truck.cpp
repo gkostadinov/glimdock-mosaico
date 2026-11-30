@@ -721,26 +721,6 @@ void TruckModel::draw(uint16_t *fb, const Camera &cam, const Light &light, const
         }
         cam.tint_world(fb, s, 10, 0, std::max(2, int(12 - lift * 4)));
     }
-    // the headlamps' pool on the ground ahead, at dusk
-    if (false && look.dusk > 0.3f) {  // (the lamps light the land now: Light::lamp; no painted pool over it)
-        const V3 f = norm(V3{v.bz.x, 0, v.bz.z}), r = norm(cross(V3{0, 1, 0}, f));
-        const float reach_k = kit_.lightbar ? 1.35f : 1;
-        for (int layer = 0; layer < 3; ++layer) {  // nested, so the pool fades out
-            const float sc = (1.f - 0.27f * float(layer)) * reach_k;
-            V3 q[10];
-            for (int k = 0; k < 10; ++k) {
-                const float u = float(k) / 9, ang = (u - 0.5f) * 1.1f;
-                const float reach = (3.f + 12.f * cosf(ang * 1.3f)) * sc;
-                const V3 w = v.p + f * (2.3f + reach * cosf(ang)) + r * (reach * sinf(ang));
-                q[k] = {w.x, world.ground(w.x, w.z) + 0.05f + 0.01f * float(layer), w.z};
-            }
-            q[0] = v.p + f * 2.4f - r * 0.7f;
-            q[9] = v.p + f * 2.4f + r * 0.7f;
-            q[0].y = world.ground(q[0].x, q[0].z) + 0.05f;
-            q[9].y = world.ground(q[9].x, q[9].z) + 0.05f;
-            cam.tint_world(fb, q, 10, to565(c3(0xFFEFC8)), int(4.5f * look.dusk));
-        }
-    }
     lap(0);
     // the suspension under it: arms, the drive shaft, the coil-over
     for (int k = 0; k < 4; ++k) {

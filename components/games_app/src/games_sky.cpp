@@ -43,8 +43,8 @@ void Sky::draw_night(uint16_t *fb, const Camera &cam, const SkyStyle &st, float 
                 continue;
             }
             const int x = int(p.x), y = int(p.y);
-            if (x < 0 || y < 0 || x >= W || y >= H) {
-                continue;
+            if (x < 0 || y < 0 || x >= W || y >= H || float(s.y) * (1 / 127.f) < std::max(pf_[x >> 1], pn_[x >> 1]) + 0.004f) {
+                continue;  // (off the frame, or behind the ridges)
             }
             // (a twinkle: a triangle wave, 0.75..1)
             const uint32_t ph = (uint32_t(time * float(s.rate) * 2.6f) + uint32_t(k) * 37u) & 255u;
@@ -56,7 +56,8 @@ void Sky::draw_night(uint16_t *fb, const Camera &cam, const SkyStyle &st, float 
     }
     if (st.moon > 0.02f && st.moon_dir.y > -0.02f) {
         P2 c;
-        if (cam.screen(cam.pos + st.moon_dir * 1000, &c)) {
+        if (cam.screen(cam.pos + st.moon_dir * 1000, &c) &&
+                !(c.x >= 0 && c.x < W && st.moon_dir.y < std::max(pf_[int(c.x) >> 1], pn_[int(c.x) >> 1]))) {  // (not behind the ridges)
             const float r = 0.032f * cam.focal;
             cam.glow_at(fb, cam.pos + st.moon_dir * 1000, 1000 * 0.11f, to565(C3{120, 130, 165} * st.moon), 0.2f, 26);
             for (int y = int(c.y - r) - 1; y <= int(c.y + r) + 1; ++y) {

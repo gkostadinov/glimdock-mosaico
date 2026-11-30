@@ -55,7 +55,7 @@ constexpr uint32_t SAVE_MAGIC = 0x52444742;  // "RDGB"
 constexpr uint16_t SAVE_VERSION = 8;  // 2: trails, crates, tools, vehicles; 3: cabins; 4: jacks, roll, fuel; 5: summits; 6: parts per truck; 7: five trucks; 8: world gen
 // How the lands are laid out (World::build's rules): a save from other rules keeps its progress, but not where the
 // truck was left or the pin (the ground there may be a hill now): it starts at its camp.
-constexpr uint16_t WORLD_GEN = 17;
+constexpr uint16_t WORLD_GEN = 18;
 constexpr int CABIN_LOADS = 3;        // loads of supplies that put a cabin back in use
 constexpr int DEBT_MAX = 600;         // the most the camps will put on the slate
 constexpr int COMPASS_Y = 78;  // the compass's row (a tap on it turns the view back behind the truck)
@@ -79,13 +79,16 @@ struct TruckInfo {
     float tyre;   // its tyres' size, times the garage's
     float winch;  // its winch's pull, times the garage's
     float bias;   // its open diffs' bias (VehicleSpec::diff_bias): the Burro's limited slips pass most
+    float grip;   // its tyres' grip, times the garage's (the Burro's soft, light-loaded ones bite)
+    float low;    // its low range's pull, times the garage's (the Ox's crawler gears)
+    float com;    // its weight's height, added (m: the Burro's low, the Jackal's high on its tall tyres)
 };
 const TruckInfo TRUCKS[NTRUCKS] = {
-    {"Ridgeback", "The pickup: a bit of everything", 0, 0, 1650, 1, 1, 1, 0.6f, 1, 1, PICKUP, 1, 1, 0.22f},
-    {"Burro", "Short and nimble, with limited-slip diffs: the best climber, carries little", 2, 8000, 1350, 0.9f, 1.f, 0.95f, 0.7f, 0.75f, 1, BURRO, 1, 0.9f, 0.4f},
-    {"Bison", "A big wagon: strong and steady, three crates under its canopy", 5, 18000, 2050, 1.25f, 1.25f, 0.9f, 0.52f, 1.35f, 3, BISON, 1, 1.15f, 0.15f},
-    {"Jackal", "A light pickup on tall tyres: quick, and a climber", 7, 24000, 1480, 1.08f, 1.02f, 1.08f, 0.66f, 0.9f, 1, PICKUP, 1.12f, 1, 0.2f},
-    {"Ox", "An old workhorse geared like a crawler, its winch half again as strong", 9, 32000, 2300, 1.4f, 1.5f, 0.78f, 0.5f, 1.5f, 3, BISON, 1.08f, 1.5f, 0.25f},
+    {"Ridgeback", "The pickup: a bit of everything", 0, 0, 1650, 1, 1, 1, 0.6f, 1, 1, PICKUP, 1, 1, 0.22f, 1, 1, 0},
+    {"Burro", "Short, light and low, soft tyres and limited slips: the best climber, carries little", 2, 8000, 1350, 0.9f, 1.f, 0.95f, 0.7f, 0.75f, 1, BURRO, 1, 0.9f, 0.4f, 1.14f, 1.12f, -0.07f},
+    {"Bison", "A big wagon: strong and steady, slow to rear up, three crates under its canopy", 5, 18000, 2050, 1.25f, 1.25f, 0.9f, 0.52f, 1.35f, 3, BISON, 1, 1.15f, 0.15f, 1.02f, 1.05f, 0},
+    {"Jackal", "A light pickup on tall tyres: the quickest, it rides over rock", 7, 24000, 1480, 1.08f, 1.02f, 1.08f, 0.66f, 0.9f, 1, PICKUP, 1.12f, 1, 0.2f, 1.04f, 1, 0.03f},
+    {"Ox", "An old workhorse geared like a crawler: it creeps up what stops others, its winch half again as strong", 9, 32000, 2300, 1.4f, 1.5f, 0.78f, 0.5f, 1.5f, 3, BISON, 1.08f, 1.5f, 0.3f, 1.06f, 1.3f, -0.02f},
 };
 
 const char *const SPECIES_SHORT[NSPECIES] = {"Red deer", "Fox", "Wild boar", "Jackrabbit", "Coyote", "Mountain goat", "Snow hare"};
@@ -686,24 +689,29 @@ public:
         out->stage = world_.open_regions;
         snprintf(out->line, sizeof(out->line), "%s", map_open_ ? "" : line_);
         const char *labels[HUD_BUTTONS] = {"Low", "Lock", "Air", !truck_.winch_on ? "Winch" : pulling() ? "Pull" : truck_.reeling ? "Reel" : "Hold"};
+        static const char *const MAP_LABELS[HUD_BUTTONS] = {"Zoom in", "Zoom out", "Truck", "Close"};  // (over the map: its own)
         const bool on[HUD_BUTTONS] = {low_, lock_, aired_, truck_.winch_on};
+        out->map = map_open_;
         for (int i = 0; i < HUD_BUTTONS; ++i) {
-            snprintf(out->button[i].label, sizeof(out->button[i].label), "%s", map_open_ ? "" : labels[i]);  // (none over the map)
-            out->button[i].on = on[i];
+            snprintf(out->button[i].label, sizeof(out->button[i].label), "%s", map_open_ ? MAP_LABELS[i] : labels[i]);
+            out->button[i].on = !map_open_ && on[i];
         }
         snprintf(out->toast, sizeof(out->toast), "%s", toast_);
         out->toast_seq = toast_seq_;
         out->engine = demo_ || fuel_ <= 0 || condition_ <= 0 ? -1.f : map_open_ ? std::min(revs_, 0.12f) : revs_;  // (the map up: idling)
-        out->engine_load = fabsf(truck_.ctl.throttle);
+        out->engine_load = map_open_ ? 0.f : fabsf(truck_.ctl.throttle);
         out->engine_kind = uint8_t(vehicle_);  // (the Ridgeback a six, the Burro a four, the Bison a V8, the Jackal a turbo four, the Ox a diesel)
         out->engine_whine = truck_.winch_on && truck_.reeling ? clampf(0.35f + 0.65f * truck_.tension / std::max(1.f, truck_.winch_force), 0, 1) : 0.f;
         float slip = 0;
         for (const VehicleWheel &wh : truck_.wheel) {  // tyres spinning under power: grit in the hum
             slip += wh.contact && truck_.ctl.throttle != 0 ? clampf(wh.slip - 1, 0, 1) : 0;
         }
-        out->engine_slip = slip / 4;
+        out->engine_slip = map_open_ ? 0.f : slip / 4;
         // the sound bed: wind (stronger on the heights, in dust and snow), rain, birds by day in the woods, crickets at night
-        if (!demo_ && !map_open_) {
+        // (the map up: the world waits, still heard; nothing rolls)
+        out->crunch = out->wade = out->reel = out->strain = 0;
+        out->ground = 0;
+        if (!demo_) {
             const int reg = region_at(truck_.p.z);
             const float night = dusk(), height = clampf((truck_.p.y - 6) / 30, 0, 1);
             out->ambient_wind = clampf(0.36f + 0.35f * height + 0.6f * weather_.dust + 0.45f * weather_.snow + 0.3f * weather_.rain, 0, 1);
@@ -720,14 +728,16 @@ public:
                     ++on;
                 }
             }
-            const float roll = clampf(fabsf(truck_.speed()) / 9, 0, 1), spin = out->engine_slip;
-            out->crunch = clampf((roll * 0.85f + spin * 0.6f) * float(on) / 4, 0, 1);
-            out->ground = uint8_t(on ? best : 0);
-            float level;
-            const float depth = world_.water(truck_.p.x, truck_.p.z, &level) ? level - world_.ground(truck_.p.x, truck_.p.z) : 0;
-            out->wade = depth > 0.05f ? clampf(depth / 0.8f, 0.2f, 1) * clampf(fabsf(truck_.speed()) / 3, 0.25f, 1) : 0;
-            out->reel = truck_.winch_on && truck_.reeling ? clampf(1 - 0.6f * truck_.tension / std::max(1.f, truck_.winch_force), 0.2f, 1) : 0;
-            out->strain = truck_.winch_on ? clampf(truck_.tension / std::max(1.f, truck_.winch_force), 0, 1) : 0;
+            if (!map_open_) {
+                const float roll = clampf(fabsf(truck_.speed()) / 9, 0, 1), spin = out->engine_slip;
+                out->crunch = clampf((roll * 0.85f + spin * 0.6f) * float(on) / 4, 0, 1);
+                out->ground = uint8_t(on ? best : 0);
+                float level;
+                const float depth = world_.water(truck_.p.x, truck_.p.z, &level) ? level - world_.ground(truck_.p.x, truck_.p.z) : 0;
+                out->wade = depth > 0.05f ? clampf(depth / 0.8f, 0.2f, 1) * clampf(fabsf(truck_.speed()) / 3, 0.25f, 1) : 0;
+                out->reel = truck_.winch_on && truck_.reeling ? clampf(1 - 0.6f * truck_.tension / std::max(1.f, truck_.winch_force), 0.2f, 1) : 0;
+                out->strain = truck_.winch_on ? clampf(truck_.tension / std::max(1.f, truck_.winch_force), 0, 1) : 0;
+            }
             const int base = nearest_base(truck_.p);
             out->music = uint8_t(vista_cam_ > 0.5f || moment_t_ > 0 ? 4 : night > 0.6f ? 3 : base >= 0 && flat_dist(world_.site(base).p, truck_.p) < 30 ? 2 : 1);
             out->key = uint8_t(reg);
@@ -853,7 +863,8 @@ private:
     float time_ = 0, tod_ = 0.3f, fuel_ = 40, condition_ = 1;
     bool low_ = false, lock_ = false, aired_ = false, map_open_ = false;
     float map_zoom_ = 2, map_cx_ = 0, map_cz_ = 0, map_drag_x_ = 0, map_drag_z_ = 0;  // the map's view; where a drag began
-    bool map_dragging_ = false;
+    bool map_dragging_ = false, map_neutral_ = false;
+    float map_x0_ = 0, map_y0_ = 0;  // the tilt as the map opened
     int map_hints_ = 0;
     uint16_t relief_[EXX * EXZ] = {};  // the map's cells, shaded when it opens
     int region_ = 0, last_region_ = 0;
@@ -872,10 +883,11 @@ private:
     int boards_ = 2, kits_ = 1;           // traction boards (back in the truck at a base) and repair kits (bought at camps)
     float boards_t_ = 0, stuck_t_ = 0;    // the boards under the wheels (s left); how long it has been stuck
     float off_pedal_t_ = 0;               // how long since the pedal was last down
-    float strike_ext_[4] = {0.4f, 0.4f, 0.4f, 0.4f}, strike_wait_[4] = {};  // each wheel's travel a step ago; until it can strike again
+    float strike_wait_[4] = {};  // until each wheel can strike again
+    int drive_dir_ = 1;          // which way the pedal last drove it (1 forward, -1 back)
     int hit_tip_ = 0;                     // "hit hard" said (twice a session at most)
     float power_base_ = 0;                // the engine's power as fitted (damage takes some of it)
-    static constexpr float STRIKE = 4.4f; // a wheel's travel closing faster than this (m/s): a strike
+    static constexpr float STRIKE = 4.4f, STRIKE_K = 0.7f; // a wheel's travel closing faster than this (m/s): a strike
     float air_t_ = 0;  // how long all four wheels have been off the ground
     Weather weather_, weather_goal_;
     float weather_wait_ = 60;
@@ -1065,12 +1077,12 @@ private:
         s.diff_bias = T.bias;                         // (its open diffs: a little of the better wheel's grip gets through)
         base_mass_ = T.mass;
         s.inertia = V3{3500, 2970, 760} * (T.mass / 1650 * T.inertia);  // (pitch: a long, heavy truck is slow to rear up)
-        s.com = V3{0, 0.2f + 0.3f * (RADIUS[tiers_[P_TYRES]] * TRUCKS[vehicle_].tyre - 0.5f), -0.05f};  // (low: the axles, the engine; big tyres lift it)
+        s.com = V3{0, 0.2f + 0.3f * (RADIUS[tiers_[P_TYRES]] * T.tyre - 0.5f) + T.com, -0.05f};  // (low: the axles, the engine; big tyres lift it)
         s.radius = RADIUS[tiers_[P_TYRES]] * TRUCKS[vehicle_].tyre;
         s.ext_max = EXT[tiers_[P_SUSPENSION]], s.free_len = 0.54f + 0.35f * (s.ext_max - 0.5f), s.spring = SPRING[tiers_[P_SUSPENSION]], s.arb = ARB[tiers_[P_SUSPENSION]];
-        s.low_pull = LOW[tiers_[P_LOCKERS]], s.low_speed = LOWV[tiers_[P_LOCKERS]];
+        s.low_pull = LOW[tiers_[P_LOCKERS]] * T.low, s.low_speed = LOWV[tiers_[P_LOCKERS]] / sqrtf(T.low);  // (lower gears: more pull, slower)
         truck_.winch_force = WFORCE[tiers_[P_WINCH]] * T.winch;
-        grip_base_ = GRIP[tiers_[P_TYRES]];
+        grip_base_ = GRIP[tiers_[P_TYRES]] * T.grip;
         if (tiers_[P_LOCKERS] == 0) {
             lock_ = false;
         }
@@ -1410,17 +1422,19 @@ private:
                 brk = 1;  // both: stand on the brake
             }
         }
+        // (the other way to how it was driven: the brake first, then that way; but a truck sliding back down a climb
+        // it was driving up keeps its drive, so it claws on up rather than stopping dead)
         if (y > 0.05f) {
-            if (v < -0.6f) {
+            if (v < -0.6f && drive_dir_ < 0) {
                 brk = y;
             } else {
-                thr = y;
+                thr = y, drive_dir_ = 1;
             }
         } else if (y < -0.05f) {
-            if (v > 0.6f) {
+            if (v > 0.6f && drive_dir_ > 0) {
                 brk = -y;
             } else {
-                thr = y;  // reverse
+                thr = y, drive_dir_ = -1;  // reverse
             }
         } else if (fabsf(v) < 1.5f) {
             brk = std::max(brk, fabsf(v) < 0.6f ? 1.f : 0.6f);  // holds it on a slope (stopped: the full brake, past 35 degrees)
@@ -1445,14 +1459,18 @@ private:
         truck_.spec.mass = base_mass_ + (job_.kind == J_DELIVER ? 70.f * float(job_.crates) : 0.f);
         truck_.spec.top_speed = top_base_ * (condition_ < 0.3f ? 0.5f : 1) * (aired_ ? 0.9f : 1);
         truck_.spec.power = power_base_ * (0.6f + 0.4f * std::min(1.f, condition_ / 0.6f));
-        // (rearing up a steep climb, the front wheels light: the throttle eased as a driver would, not flipped over)
-        float light = 0;
-        for (int k = 0; k < 2; ++k) {  // (the front pair)
-            light += truck_.wheel[k].contact ? 0.f : 0.5f;
-        }
-        const float rear = truck_.bz.y * (thr > 0 ? 1.f : -1.f);  // (how far the nose is up, going forward; the tail, going back)
-        if (rear > 0.5f) {
-            thr *= clampf(1 - (rear - 0.5f) / 0.2f * (0.5f + light), 0.25f, 1);
+        // (rearing up: the leading wheels going light, or the nose coming up fast: the throttle eased as a driver would,
+        // not flipped over; a steady steep climb with its wheels down keeps all of it)
+        const float way = thr > 0 ? 1.f : -1.f, rear = truck_.bz.y * way;  // (how far the nose is up, going forward; the tail, going back)
+        if (rear > 0.3f) {
+            const float share = truck_.spec.mass * 9.81f / 4;
+            float light = 1;
+            for (int k = 0; k < 2; ++k) {  // (the leading pair, both: one wheel up is the axle flexing over a rock, not rearing)
+                const VehicleWheel &wh = truck_.wheel[way > 0 ? k : k + 2];
+                light = std::min(light, wh.contact ? clampf(1 - wh.load / (0.3f * share), 0, 1) : 1.f);
+            }
+            const float rising = clampf((cross(truck_.w, truck_.bz).y * way - 0.15f) / 0.5f, 0, 1);  // (the nose coming up, rad/s)
+            thr *= 1 - 0.75f * std::max(light, rising) * smoothstep(0.3f, 0.45f, rear);
         }
         c.throttle = thr;
         c.brake = brk;
@@ -1621,7 +1639,9 @@ private:
             }
             if (truck_.speed() > 2 && truck_.p.y - near_ring > 2.5f && truck_.p.y - ahead > 6 && crest_wait_ <= 0 && vista_cam_ < 0.1f) {
                 crest_t_ = 4.f, crest_wait_ = 30;
-                moment_t_ = std::max(moment_t_, 7.f);  // (the music's moment: a valley opening)
+                if (truck_.p.y - ahead > 12) {
+                    moment_t_ = std::max(moment_t_, 7.f);  // (the music's moment: a real valley opening, not every dip)
+                }
             }
         }
         crest_t_ = std::max(0.f, crest_t_ - dt), crest_wait_ = std::max(0.f, crest_wait_ - dt);
@@ -1732,9 +1752,10 @@ private:
         // wheels struck hard: a rock or a hole taken fast slams a wheel's travel shut, and the truck takes it
         // (on rock, more); a gentle crawl over the same rock does nothing
         for (int k = 0; k < 4; ++k) {
-            const VehicleWheel &wh = truck_.wheel[k];
-            const float closing = (strike_ext_[k] - wh.ext) / std::max(dt, 1e-3f);
-            strike_ext_[k] = wh.ext, strike_wait_[k] = std::max(0.f, strike_wait_[k] - dt);
+            VehicleWheel &wh = truck_.wheel[k];
+            // (the fastest its travel closed in any physics step since the last frame: the same at any frame rate)
+            const float closing = wh.hit * STRIKE_K;
+            wh.hit = 0, strike_wait_[k] = std::max(0.f, strike_wait_[k] - dt);
             const float strike = STRIKE + 0.7f * float(tiers_[P_SUSPENSION]);  // (long travel soaks up more of a hit)
             if (wh.contact && closing > strike && strike_wait_[k] <= 0 && !demo_ && length(truck_.v) > 2.f) {  // (moving: not set down)
                 const float dmg = std::min(0.07f, (closing - strike) * 0.016f * (wh.rock ? 1.7f : 1.f) * armour());
@@ -2795,6 +2816,17 @@ private:
 
     void button(int b)
     {
+        if (map_open_) {  // the map's own: zoom, back to the truck, close
+            if (b == 0 || b == 1) {
+                map_zoom_ = clampf(map_zoom_ * (b == 0 ? 1.6f : 1 / 1.6f), 1.f, 5.f);
+            } else if (b == 2) {
+                map_cx_ = truck_.p.x, map_cz_ = truck_.p.z;
+            } else {
+                map_open_ = false;
+            }
+            map_clamp();
+            return;
+        }
         switch (b) {
         case 0:
             low_ = !low_;
@@ -4068,10 +4100,11 @@ private:
         }
         map_open_ = true;
         map_zoom_ = 2, map_cx_ = truck_.p.x, map_cz_ = truck_.p.z;  // (opened zoomed in on the truck)
+        map_neutral_ = false;  // (the tilt as the map opens is its rest: only a lean from it zooms or moves it)
         map_clamp();
         if (map_hints_ < 2) {
             ++map_hints_;
-            toast("%s to zoom, drag to move the map, tap a place for its name", pad_ ? "Stick up and down" : tilt_ ? "Tilt forward and back" : "Up and down");
+            toast("Zoom with the buttons%s; drag to move the map, tap a place for its name", pad_ ? " or the stick" : tilt_ ? " or a lean forward and back" : "");
         }
     }
 
@@ -4095,8 +4128,22 @@ private:
     // (the land follows the finger), and steering pans it across.
     void map_move(float dt, const Input &in)
     {
-        map_zoom_ = clampf(map_zoom_ * expf(in.y * dt * 1.6f), 1.f, 5.f);
-        if (in.look) {
+        if (!map_neutral_) {
+            map_neutral_ = true, map_x0_ = in.x, map_y0_ = in.y;
+        }
+        auto lean = [](float v, float zone) {
+            const float a = fabsf(v);
+            return a < zone ? 0.f : std::min(1.f, (a - zone) / (1 - zone)) * (v < 0 ? -1.f : 1.f);
+        };
+        // a tilted board leans from where it was as the map opened, past a wide rest (so a hand's sway does nothing);
+        // pedals and a stick come straight
+        const float zone = in.absolute ? 0.3f : 0.12f;
+        const float zy = lean(in.y - (in.absolute ? map_y0_ : 0.f), zone), zx = lean(in.x - (in.absolute ? map_x0_ : 0.f), zone);
+        map_zoom_ = clampf(map_zoom_ * expf(zy * dt * 1.4f), 1.f, 5.f);
+        if (in.look && in.pad) {  // a controller's stick: it moves the map while held (and stays where it is let go)
+            map_dragging_ = false;
+            map_cx_ += in.look_x * dt * 150 * map_scale(), map_cz_ += in.look_y * dt * 150 * map_scale();
+        } else if (in.look) {  // a finger: the map follows it
             if (!map_dragging_) {
                 map_dragging_ = true, map_drag_x_ = map_cx_, map_drag_z_ = map_cz_;
             }
@@ -4104,7 +4151,9 @@ private:
             map_cx_ = map_drag_x_ - in.look_x * float(W) * 0.5f * map_scale(), map_cz_ = map_drag_z_ - in.look_y * float(H) * 0.5f * map_scale();
         } else {
             map_dragging_ = false;
-            map_cx_ += in.x * dt * 120 * map_scale();
+            if (in.absolute || in.pad) {  // (with two thumbs a finger drags, it never steers the map)
+                map_cx_ += zx * dt * 120 * map_scale();
+            }
         }
         map_clamp();
     }
@@ -4173,7 +4222,6 @@ private:
 
     void draw_map(uint16_t *fb) const
     {
-        const float SCALE = map_scale();  // metres a pixel (as zoomed)
         auto to_px = [&](float x, float z, float * sx, float * sy) {
             map_to_px(x, z, sx, sy);
         };
