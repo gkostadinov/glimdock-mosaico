@@ -159,7 +159,7 @@ void Vehicle::step(float dt, VehicleWorld &world)
                 const int o = k ^ 1;
                 // (a little of the gripping wheel's pull still gets through: s.diff_bias, a worn limited slip)
                 const float lo = std::max(0.f, std::min(cap[k], cap[o])), hi = std::max(0.f, std::max(cap[k], cap[o]));
-                const float lim = lo * 0.9f + (hi - lo) * s.diff_bias;
+                const float lim = lo * 0.9f + (hi - lo) * (ctl.low_range ? std::max(s.diff_bias, s.low_bias) : s.diff_bias);
                 if (d > lim && cap[k] <= cap[o]) {
                     wh.free_spin = clampf((d - lim) / std::max(d, 1.f) * 1.5f, 0, 1);
                 }

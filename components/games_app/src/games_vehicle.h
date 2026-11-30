@@ -61,6 +61,7 @@ struct VehicleSpec {
     float drive = 2300, power = 26000, brake = 3800, steer_max = 0.6f;  // per wheel: N; W; N; rad
     float steer_rate = 2.5f, steer_return = 2.5f;                       // how fast the wheels turn, and turn back (rad/s)
     float diff_bias = 0;  // an open axle: the share of the gripping wheel's spare grip that still drives (0 open, 1 locked)
+    float low_bias = 0;   // in low range, at least this much (brakes on a spinning wheel: traction control)
     float top_speed = 22, reverse_speed = 6;                             // m/s, in high range
     float low_pull = 1.8f, low_speed = 0.42f;                            // low range: drive times, top speed times
     const V3 *hull = nullptr;                                            // points of the body that hit the ground

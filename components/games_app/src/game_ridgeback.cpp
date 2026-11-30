@@ -85,10 +85,10 @@ struct TruckInfo {
 };
 const TruckInfo TRUCKS[NTRUCKS] = {
     {"Ridgeback", "The pickup: a bit of everything", 0, 0, 1650, 1, 1, 1, 0.6f, 1, 1, PICKUP, 1, 1, 0.22f, 1, 1, 0},
-    {"Burro", "Short, light and low, soft tyres and limited slips: the best climber, carries little", 2, 8000, 1350, 0.9f, 1.f, 0.95f, 0.7f, 0.75f, 1, BURRO, 1, 0.9f, 0.4f, 1.14f, 1.12f, -0.07f},
-    {"Bison", "A big wagon: strong and steady, slow to rear up, three crates under its canopy", 5, 18000, 2050, 1.25f, 1.25f, 0.9f, 0.52f, 1.35f, 3, BISON, 1, 1.15f, 0.15f, 1.02f, 1.05f, 0},
-    {"Jackal", "A light pickup on tall tyres: the quickest, it rides over rock", 7, 24000, 1480, 1.08f, 1.02f, 1.08f, 0.66f, 0.9f, 1, PICKUP, 1.12f, 1, 0.2f, 1.04f, 1, 0.03f},
-    {"Ox", "An old workhorse geared like a crawler: it creeps up what stops others, its winch half again as strong", 9, 32000, 2300, 1.4f, 1.5f, 0.78f, 0.5f, 1.5f, 3, BISON, 1.08f, 1.5f, 0.3f, 1.06f, 1.3f, -0.02f},
+    {"Burro", "Short, light and low, soft tyres and limited slips: climbs well for its price, carries little", 2, 8000, 1350, 0.9f, 1.f, 0.95f, 0.7f, 0.75f, 1, BURRO, 1, 0.9f, 0.55f, 1.14f, 1.12f, -0.07f},
+    {"Bison", "A big wagon: strong, steady and low, slow to rear up, three crates under its canopy", 5, 18000, 2050, 1.25f, 1.25f, 0.9f, 0.52f, 1.35f, 3, BISON, 1, 1.15f, 0.15f, 1.02f, 1.05f, -0.06f},
+    {"Jackal", "A light pickup on tall tyres: the quickest, with the clearance to roll over rock", 7, 24000, 1480, 1.08f, 1.02f, 1.08f, 0.66f, 0.9f, 1, PICKUP, 1.12f, 1, 0.2f, 1.04f, 1, 0.03f},
+    {"Ox", "An old workhorse on crawler gears and strong limited slips: it creeps up what stops others, its winch half again as strong", 9, 32000, 2300, 1.4f, 1.5f, 0.78f, 0.5f, 1.5f, 3, BISON, 1.08f, 1.5f, 0.65f, 1.06f, 1.3f, -0.02f},
 };
 
 const char *const SPECIES_SHORT[NSPECIES] = {"Red deer", "Fox", "Wild boar", "Jackrabbit", "Coyote", "Mountain goat", "Snow hare"};
@@ -474,6 +474,11 @@ public:
         Input in = input;
         if (demo_ || bot_) {
             in = autopilot(dt);
+        }
+        if (demo_) {
+            for (VehicleWheel &wh : truck_.wheel) {
+                wh.hit = 0;  // (the title's pilot: nothing saved up for the first frame played)
+            }
         }
         prof_step_.start();
         drive(dt, in);
@@ -885,6 +890,8 @@ private:
     float off_pedal_t_ = 0;               // how long since the pedal was last down
     float strike_wait_[4] = {};  // until each wheel can strike again
     int drive_dir_ = 1;          // which way the pedal last drove it (1 forward, -1 back)
+    int rattle_tip_ = 0;         // how often the rocks' warning was given (a few times, then the jolt alone)
+    float rattle_wait_ = 0;
     int hit_tip_ = 0;                     // "hit hard" said (twice a session at most)
     float power_base_ = 0;                // the engine's power as fitted (damage takes some of it)
     static constexpr float STRIKE = 4.4f, STRIKE_K = 0.7f; // a wheel's travel closing faster than this (m/s): a strike
@@ -1075,6 +1082,7 @@ private:
         s.mass = T.mass, s.steer_max = T.steer;
         s.steer_rate = 1.4f, s.steer_return = 2.4f;  // a crawler's steering: in gently, back quickly
         s.diff_bias = T.bias;                         // (its open diffs: a little of the better wheel's grip gets through)
+        s.low_bias = 0.45f;                           // (in low range the brakes check a spinning wheel: a stock truck climbs on)
         base_mass_ = T.mass;
         s.inertia = V3{3500, 2970, 760} * (T.mass / 1650 * T.inertia);  // (pitch: a long, heavy truck is slow to rear up)
         s.com = V3{0, 0.2f + 0.3f * (RADIUS[tiers_[P_TYRES]] * T.tyre - 0.5f) + T.com, -0.05f};  // (low: the axles, the engine; big tyres lift it)
@@ -1425,13 +1433,13 @@ private:
         // (the other way to how it was driven: the brake first, then that way; but a truck sliding back down a climb
         // it was driving up keeps its drive, so it claws on up rather than stopping dead)
         if (y > 0.05f) {
-            if (v < -0.6f && drive_dir_ < 0) {
+            if (v < -0.6f && (drive_dir_ < 0 || v < -2.5f)) {  // (rolling back fast: the brake, whichever way it was driven)
                 brk = y;
             } else {
                 thr = y, drive_dir_ = 1;
             }
         } else if (y < -0.05f) {
-            if (v > 0.6f && drive_dir_ > 0) {
+            if (v > 0.6f && (drive_dir_ > 0 || v > 2.5f)) {
                 brk = -y;
             } else {
                 thr = y, drive_dir_ = -1;  // reverse
@@ -1745,6 +1753,7 @@ private:
     void progress(float dt)
     {
         knock_wait_ = std::max(0.f, knock_wait_ - dt);
+        rattle_wait_ = std::max(0.f, rattle_wait_ - dt);
         moment_t_ = std::max(0.f, moment_t_ - dt);
         gate_wait_ = std::max(0.f, gate_wait_ - dt);
         deep_wait_ = std::max(0.f, deep_wait_ - dt);
@@ -1757,8 +1766,17 @@ private:
             const float closing = wh.hit * STRIKE_K;
             wh.hit = 0, strike_wait_[k] = std::max(0.f, strike_wait_[k] - dt);
             const float strike = STRIKE + 0.7f * float(tiers_[P_SUSPENSION]);  // (long travel soaks up more of a hit)
+            if (wh.contact && closing > strike * 0.75f && closing <= strike && strike_wait_[k] <= 0 && !demo_ && length(truck_.v) > 2.f) {
+                // (a hard jolt that did no harm yet: the warning, before one does)
+                events_ |= EV_HIT;
+                strike_wait_[k] = 0.3f;
+                if (rattle_tip_ < 3 && rattle_wait_ <= 0) {
+                    toast("Easy: the rocks are rattling the truck. Slower, or it breaks");
+                    ++rattle_tip_, rattle_wait_ = 60;
+                }
+            }
             if (wh.contact && closing > strike && strike_wait_[k] <= 0 && !demo_ && length(truck_.v) > 2.f) {  // (moving: not set down)
-                const float dmg = std::min(0.07f, (closing - strike) * 0.016f * (wh.rock ? 1.7f : 1.f) * armour());
+                const float dmg = std::min(0.06f, (closing - strike) * 0.012f * (wh.rock ? 1.6f : 1.f) * armour());
                 condition_ = std::max(0.f, condition_ - dmg);
                 strike_wait_[k] = 0.3f;
                 if (dmg > 0.012f) {
