@@ -187,7 +187,7 @@ void Fx::draw(uint16_t *fb, const Camera &cam, const Light &light, int i, const 
         float cover = smoothstep(1.2f, 4.5f, c.z);  // thin near the lens, never a wall in front of it
         if (c.z < view.avoid_depth) {               // between the camera and the player: smaller over them
             const float ex = s.x - view.avoid_x, ey = s.y - view.avoid_y, dd = sqrtf(ex * ex + ey * ey);
-            cover *= 0.35f + 0.65f * smoothstep(view.avoid_r * 0.6f, view.avoid_r * 1.2f + r, dd);
+            cover *= 0.12f + 0.88f * smoothstep(view.avoid_r * 0.6f, view.avoid_r * 1.4f + r, dd);  // (the truck stays in sight)
         }
         if (q.kind == FX_SMOKE) {
             cover *= q.alpha;
