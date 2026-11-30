@@ -52,7 +52,7 @@ constexpr int EXX = 46, EXZ = 72;  // the explored map: 20 m cells
 constexpr float EXC = 20;
 constexpr int EXPLORED_BYTES = (EXX * EXZ + 7) / 8;
 constexpr uint32_t SAVE_MAGIC = 0x52444742;  // "RDGB"
-constexpr uint16_t SAVE_VERSION = 6;  // 2: trails, crates, tools, vehicles; 3: cabins; 4: jacks, a roll, exact fuel; 5: summits; 6: parts per truck (all load)
+constexpr uint16_t SAVE_VERSION = 7;  // 2: trails, crates, tools, vehicles; 3: cabins; 4: jacks, roll, fuel; 5: summits; 6: parts per truck; 7: five trucks
 constexpr int CABIN_LOADS = 3;        // loads of supplies that put a cabin back in use
 constexpr int DEBT_MAX = 600;         // the most the camps will put on the slate
 constexpr int COMPASS_Y = 78;  // the compass's row (a tap on it turns the view back behind the truck)
@@ -66,16 +66,21 @@ const V3 HULL[] = {
 };
 
 // The trucks: what they are like, and how many challenge trails unlock each.
+constexpr int NTRUCKS = 5;  // (each on one of the bodies, NTRUCKS)
 struct TruckInfo {
     const char *name, *what;
     int trails, price;  // challenge trails that unlock it, or Marks that buy it
     float mass, power, drive, top, steer, inertia;
     int crates;  // carried without the rack
+    uint8_t body;
+    float tyre;  // its tyres' size, times the garage's
 };
-const TruckInfo TRUCKS[NBODIES] = {
-    {"Ridgeback", "The pickup: a bit of everything", 0, 0, 1650, 1, 1, 1, 0.6f, 1, 1},
-    {"Burro", "Short and nimble: the best climber, carries little", 2, 8000, 1350, 0.9f, 1.f, 0.95f, 0.7f, 0.75f, 1},
-    {"Bison", "A big wagon: strong and steady, three crates under its canopy", 5, 18000, 2050, 1.25f, 1.25f, 0.9f, 0.52f, 1.35f, 3},
+const TruckInfo TRUCKS[NTRUCKS] = {
+    {"Ridgeback", "The pickup: a bit of everything", 0, 0, 1650, 1, 1, 1, 0.6f, 1, 1, PICKUP, 1},
+    {"Burro", "Short and nimble: the best climber, carries little", 2, 8000, 1350, 0.9f, 1.f, 0.95f, 0.7f, 0.75f, 1, BURRO, 1},
+    {"Bison", "A big wagon: strong and steady, three crates under its canopy", 5, 18000, 2050, 1.25f, 1.25f, 0.9f, 0.52f, 1.35f, 3, BISON, 1},
+    {"Jackal", "A light pickup on tall tyres: quick, and a climber", 7, 24000, 1480, 1.08f, 1.02f, 1.08f, 0.66f, 0.9f, 1, PICKUP, 1.12f},
+    {"Ox", "An old workhorse geared like a crawler: slow, and it pulls anything", 9, 32000, 2300, 1.4f, 1.5f, 0.78f, 0.5f, 1.5f, 3, BISON, 1.08f},
 };
 
 enum JobKind : uint8_t { J_NONE, J_DELIVER, J_SCOUT, J_OLD_TRIAL, J_RECOVER };  // (a trial in an old save is dropped)
@@ -238,13 +243,13 @@ public:
         if (version >= 5) {
             summits = r.get<uint16_t>();
         }
-        uint8_t stash[NBODIES][NPARTS];
-        for (int t = 0; t < NBODIES; ++t) {  // (before 6, parts fitted every truck: each keeps what it had)
+        uint8_t stash[NTRUCKS][NPARTS];
+        for (int t = 0; t < NTRUCKS; ++t) {  // (before 6, parts fitted every truck: each keeps what it had)
             memcpy(stash[t], tiers, NPARTS);
         }
         uint8_t species = 0;
         if (version >= 6) {
-            for (int t = 0; t < NBODIES; ++t) {
+            for (int t = 0; t < (version >= 7 ? NTRUCKS : 3); ++t) {  // (6: three trucks)
                 r.bytes(stash[t], NPARTS);
             }
             species = r.get<uint8_t>();
@@ -254,8 +259,8 @@ public:
             return false;
         }
         ch_found_ = uint16_t(ch_found & 0xFFF), ch_done_ = uint16_t(ch_done & 0xFFF), crates_ = uint16_t(crates), anchors_ = std::min<int>(anchors, 9), meteors_got_ = meteors_got;
-        vehicles_ = uint8_t((vehicles | 1) & ((1 << NBODIES) - 1));
-        vehicle_ = vehicle < NBODIES && (vehicles_ >> vehicle & 1) ? vehicle : 0;
+        vehicles_ = uint8_t((vehicles | 1) & ((1 << NTRUCKS) - 1));
+        vehicle_ = vehicle < NTRUCKS && (vehicles_ >> vehicle & 1) ? vehicle : 0;
         if (seed != world_.seed()) {
             world_.build(seed);
             scenery_.build(world_);
@@ -289,7 +294,7 @@ public:
         spawn_at_camp(camp_);
         jacks_ = std::min<int>(jacks, 2);
         summits_ = summits;
-        for (int t = 0; t < NBODIES; ++t) {
+        for (int t = 0; t < NTRUCKS; ++t) {
             for (int i = 0; i < NPARTS; ++i) {
                 stash_[t][i] = std::min<uint8_t>(stash[t][i], 3);
             }
@@ -385,7 +390,7 @@ public:
         w.put(uint8_t(jacks_));
         w.put(uint8_t(rolled_ || truck_.by.y < 0.25f));  // (a steep moment is not a roll)
         w.put(summits_);
-        for (int t = 0; t < NBODIES; ++t) {
+        for (int t = 0; t < NTRUCKS; ++t) {
             w.bytes(t == vehicle_ ? tiers_ : stash_[t], NPARTS);
         }
         w.put(species_);
@@ -741,7 +746,7 @@ private:
     // progress
     int marks_ = 0, lifetime_ = 0, rep_ = 0, livery_ = 0, owned_ = 1, cans_ = 1, camp_ = 0, jobs_done_ = 0;
     uint8_t tiers_[NPARTS] = {};           // the parts on the truck driven
-    uint8_t stash_[NBODIES][NPARTS] = {};  // each truck's own (tiers_ is copied back when it is parked)
+    uint8_t stash_[NTRUCKS][NPARTS] = {};  // each truck's own (tiers_ is copied back when it is parked)
     uint64_t found_ = 0;
     uint8_t explored_[EXPLORED_BYTES] = {};
     float distance_ = 0;
@@ -916,7 +921,7 @@ private:
         s.steer_rate = 1.4f, s.steer_return = 2.4f;  // a crawler's steering: in gently, back quickly
         base_mass_ = T.mass;
         s.inertia = V3{2780, 2970, 760} * (T.mass / 1650 * T.inertia);
-        s.radius = RADIUS[tiers_[P_TYRES]];
+        s.radius = RADIUS[tiers_[P_TYRES]] * TRUCKS[vehicle_].tyre;
         s.ext_max = EXT[tiers_[P_SUSPENSION]], s.free_len = s.ext_max + 0.04f, s.spring = SPRING[tiers_[P_SUSPENSION]], s.arb = ARB[tiers_[P_SUSPENSION]];
         s.low_pull = LOW[tiers_[P_LOCKERS]], s.low_speed = LOWV[tiers_[P_LOCKERS]];
         truck_.winch_force = WFORCE[tiers_[P_WINCH]];
@@ -926,7 +931,7 @@ private:
         }
         Kit kit;
         kit.livery = livery_;
-        kit.body = vehicle_;
+        kit.body = TRUCKS[vehicle_].body;
         kit.winch = true;  // a hand winch at least
         kit.snorkel = tiers_[P_SNORKEL] > 0;
         kit.lightbar = tiers_[P_LIGHTS] > 0;
@@ -941,9 +946,9 @@ private:
         s.mounts[2].z = s.mounts[3].z = model_.rear_axle();
         hull_n_ = 0;
         for (const V3 &h : HULL) {
-            hull_[hull_n_++] = {h.x, h.y, h.z < -0.6f ? -0.6f + (h.z + 0.6f) * (vehicle_ == BURRO ? 0.6f : 1.f) : h.z};
+            hull_[hull_n_++] = {h.x, h.y, h.z < -0.6f ? -0.6f + (h.z + 0.6f) * (TRUCKS[vehicle_].body == BURRO ? 0.6f : 1.f) : h.z};
         }
-        if (vehicle_ == BISON) {
+        if (TRUCKS[vehicle_].body == BISON) {
             hull_[hull_n_++] = {-0.69f, 1.31f, -1.8f};
             hull_[hull_n_++] = {0.69f, 1.31f, -1.8f};
         }
@@ -980,7 +985,7 @@ private:
     }
     int crates_max() const
     {
-        return std::min(vehicle_ == BURRO ? 2 : 4, TRUCKS[vehicle_].crates + tiers_[P_RACK]);
+        return std::min(TRUCKS[vehicle_].body == BURRO ? 2 : 4, TRUCKS[vehicle_].crates + tiers_[P_RACK]);
     }
     // Regions open: by reputation, and a deed done in the region before (a cabin open again, or one of its
     // challenge trails run); never closing again once open.
@@ -2038,7 +2043,7 @@ private:
     void unlock_trucks()
     {
         const int done = popcount(ch_done_);
-        for (int t = 1; t < NBODIES; ++t) {
+        for (int t = 1; t < NTRUCKS; ++t) {
             if (!(vehicles_ >> t & 1) && done >= TRUCKS[t].trails) {
                 vehicles_ |= 1 << t;
                 kit_out(t);
@@ -2788,7 +2793,7 @@ private:
         case M_TRUCKS: {
             snprintf(menu_.title, sizeof(menu_.title), "Trucks");
             snprintf(menu_.body, sizeof(menu_.body), "Driving the %s. %s.", TRUCKS[vehicle_].name, TRUCKS[vehicle_].what);
-            for (int t = 0; t < NBODIES; ++t) {
+            for (int t = 0; t < NTRUCKS; ++t) {
                 const bool have = vehicles_ >> t & 1;
                 if (t == vehicle_) {
                     snprintf(note, sizeof(note), "driving");
@@ -2944,7 +2949,7 @@ private:
             open_menu(c == 0 ? M_GARAGE : c == 1 ? M_GARAGE2 : c == 2 ? M_PAINT : c == 3 ? M_TRUCKS : M_HUB);
             return;
         case M_TRUCKS:
-            if (c >= 0 && c < NBODIES && !(vehicles_ >> c & 1) && marks_ >= TRUCKS[c].price) {  // bought: in the garage, ready
+            if (c >= 0 && c < NTRUCKS && !(vehicles_ >> c & 1) && marks_ >= TRUCKS[c].price) {  // bought: in the garage, ready
                 marks_ -= TRUCKS[c].price;
                 vehicles_ = uint8_t(vehicles_ | 1 << c);
                 kit_out(c);
@@ -2953,7 +2958,7 @@ private:
                 open_menu(M_TRUCKS);
                 return;
             }
-            if (c >= 0 && c < NBODIES && c != vehicle_ && (vehicles_ >> c & 1) && job_.kind != J_DELIVER) {
+            if (c >= 0 && c < NTRUCKS && c != vehicle_ && (vehicles_ >> c & 1) && job_.kind != J_DELIVER) {
                 memcpy(stash_[vehicle_], tiers_, NPARTS);  // the parts stay on the truck parked
                 vehicle_ = c;
                 memcpy(tiers_, stash_[vehicle_], NPARTS);
