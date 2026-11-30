@@ -1594,7 +1594,9 @@ private:
                     climbed += int(summits_ >> i & 1);
                 }
                 snprintf(view_title_, sizeof(view_title_), "%s", world_.summit_name(on_summit));
-                snprintf(view_sub_, sizeof(view_sub_), "%d m above the land  ·  summit %d of %d", std::clamp(below, 0, 999), std::min(climbed, 99), std::min(world_.landform_count(), 99));
+                char sub[96];  // (formatted wide, then fitted)
+                snprintf(sub, sizeof(sub), "%d m above the land  ·  summit %d of %d", std::clamp(below, 0, 999), std::min(climbed, 99), std::min(world_.landform_count(), 99));
+                snprintf(view_sub_, sizeof(view_sub_), "%.47s", sub);
             } else if (on_site >= 0) {
                 snprintf(view_title_, sizeof(view_title_), "%s", site_name(world_.site(on_site).name));
                 const bool tower = world_.site(on_site).kind == TOWER;
