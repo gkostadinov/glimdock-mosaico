@@ -158,6 +158,26 @@ void Vehicle::step(float dt, VehicleWorld &world)
         if (ctl.brake > 0) {
             flon -= clampf(vlon * 9000, -ctl.brake * s.brake, ctl.brake * s.brake);
         }
+        // Standing still, a tyre holds where it stands (static friction): a spring to that spot, sideways always
+        // and along it as far as the brake holds; without it the forces above only resist motion, and a parked
+        // truck crept down a slope. A slip past the spring (or moving off) lets go.
+        if (ctl.throttle == 0 && fabsf(vlon) < 0.3f && fabsf(vlat) < 0.3f) {
+            if (!wh.held) {
+                wh.anchor = wh.cp, wh.held = true;
+            }
+            const V3 off = wh.cp - wh.anchor;
+            const float olon = dot(off, lon), olat = dot(off, lat);
+            if (olon * olon + olat * olat > 0.2f * 0.2f) {
+                wh.anchor = wh.cp;  // it slipped: hold from here
+            } else {
+                flat += -olat * 60000 - vlat * 4000;
+                if (ctl.brake > 0) {
+                    flon += clampf(-olon * 60000 - vlon * 4000, -ctl.brake * s.brake, ctl.brake * s.brake);
+                }
+            }
+        } else {
+            wh.held = false;
+        }
         flon -= vlon * (60 + world.drag(wh.surface) + (wh.water ? 600 : 0) + (ctl.aired ? 40 : 0) + 5000 * wh.sink);  // (a rut holds it back)
         const float dem = sqrtf(flat * flat + flon * flon);
         wh.slip = cap[k] > 0 ? dem / cap[k] : 0;
