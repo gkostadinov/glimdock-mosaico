@@ -117,7 +117,7 @@ void Mixer::control()
     const int32_t load = lvl(s.load), slip = lvl(s.slip);
     g_.e_step = uint32_t(70 * 16 + 150 * 16 * revs_ / 255) * (HZ / 16);
     g_.w_step = uint32_t(330 * 16 + 300 * 16 * whine_ / 255) * (HZ / 16);
-    g_.e_amp = amp_ * (290 + 190 * load / 255) / 1000;
+    g_.e_amp = amp_ * (290 + 190 * load / 255) / 1000 * (140 + 115 * revs_ / 255) / 255;  // (idling it sits back: the land's sounds come through)
     g_.grit = 1500 + 3500 * load / 255 + 9000 * slip / 255;
     // the bed
     wind_ += (lvl(s.bed ? s.wind : 0) - wind_) / 4, rain_ += (lvl(s.bed ? s.rain : 0) - rain_) / 4;
@@ -164,7 +164,12 @@ void Mixer::control()
         if (phrase_left_ > 0) {
             if ((phrase_gap_ -= CHUNK) <= 0) {
                 static const int STEP[6] = {-2, -1, -1, 1, 1, 2};
-                degree_ = std::clamp(degree_ + STEP[next() % 6], 0, 9);
+                static const int MOTIF[4][4] = {{2, 4, 5, 4}, {5, 4, 2, 0}, {0, 1, 3, 2}, {7, 5, 4, 2}};  // (each region's: a phrase it comes back to)
+                if (motif_ >= 0 && motif_ < 4) {
+                    degree_ = MOTIF[s.key & 3][motif_++];
+                } else {
+                    degree_ = std::clamp(degree_ + STEP[next() % 6], 0, 9);
+                }
                 pluck(hz_of(degree_, night ? 0 : 1), ((60 + int(next() % 41)) << 20) / 100, night ? 2.6f : 1.4f + float(next() % 8) * 0.1f);
                 phrase_gap_ = RATE * (night ? 600 + int(next() % 300) : 280 + int(next() % 240)) / 1000;
                 if (--phrase_left_ == 0) {
@@ -174,6 +179,7 @@ void Mixer::control()
         } else if (music_wait_ <= 0) {
             phrase_left_ = 3 + int(next() % 4);
             degree_ = int(next() % 3) * 2;  // from the root, the third or the fifth
+            motif_ = next() % 2 == 0 ? 0 : -1;  // half the phrases open with the region's own motif
             phrase_gap_ = 0;
             if (camp || night) {  // a low root under it, ringing long
                 pluck(hz_of(0, -1), ((night ? 55 : 70) << 20) / 100, 3.2f);

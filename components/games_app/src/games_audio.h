@@ -105,7 +105,7 @@ private:
     int32_t drone_gain_ = 0;
     static constexpr int PLUCKS = 4;
     Pluck pluck_[PLUCKS];
-    int music_wait_ = 48000 * 6, phrase_left_ = 0, phrase_gap_ = 0, degree_ = 0;
+    int music_wait_ = 48000 * 6, phrase_left_ = 0, phrase_gap_ = 0, degree_ = 0, motif_ = -1;
     int chunk_ = 0;  // samples into the current 512-sample control chunk
 
     uint32_t next()

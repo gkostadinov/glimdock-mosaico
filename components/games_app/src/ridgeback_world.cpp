@@ -1284,7 +1284,7 @@ float World::sink(uint8_t surface) const
 float World::sink_at(float x, float z, uint8_t surface) const
 {
     const float base = sink(surface);
-    return base > 0 ? base * (1 + 1.4f * smoothstep(0.8f, 0.94f, softness(x, z))) : 0;
+    return base > 0 ? std::min(0.6f, base * (1 + 2.2f * smoothstep(0.78f, 0.92f, softness(x, z)))) : 0;
 }
 
 float World::drag(uint8_t surface) const

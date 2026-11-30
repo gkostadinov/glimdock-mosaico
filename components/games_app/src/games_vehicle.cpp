@@ -183,6 +183,9 @@ void Vehicle::step(float dt, VehicleWorld &world)
             wh.held = false;
         }
         flon -= vlon * (60 + world.drag(wh.surface) + (wh.water ? 600 : 0) + (ctl.aired ? 40 : 0) + 5000 * wh.sink);  // (a rut holds it back)
+        // dug in past a fifth of a metre: the bog's suck, however slowly it creeps (a weak drive stays put); the
+        // ground's, not the tyre's, so past the grip's limit below
+        const float bog_max = 7000 * std::max(0.f, wh.sink - 0.2f), bog = -clampf(vlon * 20000, -bog_max, bog_max);
         const float dem = sqrtf(flat * flat + flon * flon);
         wh.slip = cap[k] > 0 ? dem / cap[k] : 0;
         if (dem > cap[k] && dem > 0) {
@@ -190,7 +193,7 @@ void Vehicle::step(float dt, VehicleWorld &world)
             flat *= cap[k] * kinetic / dem;
             flon *= cap[k] * kinetic / dem;
         }
-        apply(wh.cp, wh.n * load[k] + lon * flon + lat * flat);
+        apply(wh.cp, wh.n * load[k] + lon * (flon + bog) + lat * flat);
     }
     // the hull against the ground
     impact = std::max(0.f, impact - dt * 4);
