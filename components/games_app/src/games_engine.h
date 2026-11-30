@@ -48,6 +48,7 @@ struct Input {
     bool module = false, module_left = false, module_right = false;
     bool look = false;
     float look_x = 0, look_y = 0;
+    int tap_x = -1, tap_y = -1;  // with a tap's action: where it was, in the frame's pixels (-1: not a tap)
 };
 
 // What a game asks of the controls (Game::wants()).
@@ -96,8 +97,9 @@ struct Hud {
     char toast[64] = "";            // a short message shown for a moment when toast_seq changes
     uint32_t toast_seq = 0;
     // A running engine (Ridgeback's truck): its revs and load, 0..1, which the
-    // app hums on the speaker while the game is played; -1: none.
-    float engine = -1, engine_load = 0;
+    // app hums on the speaker while the game is played (-1: none); with a
+    // winch motor's whine and the grit of spinning tyres, 0..1.
+    float engine = -1, engine_load = 0, engine_whine = 0, engine_slip = 0;
 };
 
 class Game {

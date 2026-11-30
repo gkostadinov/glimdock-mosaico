@@ -133,6 +133,11 @@ public:
 
 private:
     Splat s_[MAX];
+    struct Shape {  // a splat's outline on the ground, worked out when first drawn (not every frame)
+        V3 poly[7];
+        bool ok;
+    };
+    mutable Shape shape_[MAX] = {};
     int n_ = 0, head_ = 0;
     CellIndex cells_;
 };
@@ -205,7 +210,7 @@ public:
 private:
     struct M {
         V3 p;
-        float phase;
+        float phase, sp, cp;  // its phase, and the phase's sine and cosine (the sway without trig per mote)
     } m_[MAX];
 };
 

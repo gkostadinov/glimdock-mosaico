@@ -119,13 +119,15 @@ const Info INFO[games::GAME_COUNT] = {
     },
     {
         "Ridgeback", "Haul cargo through four wild regions, find what's out there, kit out the truck.",
-        "Left thumb steers; right thumb up drives, down brakes or backs up  ·  tap for the menu  ·  the module's buttons: brake and drive",
-        "Tilt to steer, back to drive (or the module's right button)  ·  drag to look around  ·  tap for the menu",
-        "Tilt to steer, away to drive (or the module's right button)  ·  drag to look around  ·  tap for the menu",
+        "Left thumb steers, right thumb drives (down brakes, backs up)  ·  drag along the top to turn the view, tap it for the menu",
+        "Tilt to steer, back to drive (or the module's pedals)  ·  drag to turn the view (it stays)  ·  tap for the menu, the minimap for the map",
+        "Tilt to steer, away to drive (or the module's pedals)  ·  drag to turn the view (it stays)  ·  tap for the menu, the minimap for the map",
         {0xF2E2A8, 0x5E8E2E, 0xE8B048, 0x14200A, 0x26381A, 0x0E180A}
     },
 };
 constexpr int THUMB = 104, FRAME_MS = 33, SAVE_CAP = 2048, LOG_CAP = 384;
+constexpr float LOOK_REACH = 150;  // px of drag to look right round the vehicle
+constexpr int TOP_BAND = 130;      // with two thumbs: above this, a drag looks round and a tap is the action
 #ifndef ESP_PLATFORM
 bool preview_autoplay = false;  // the host preview: played games steer themselves
 #endif
@@ -159,7 +161,11 @@ struct Shared {
     bool down = false;  // a finger steers
     bool hold_left = false, hold_right = false;  // fingers on the screen's halves (flippers)
     float pad_x = 0, pad_y = 0;
+    float drag_x = 0, drag_y = 0;  // the finger's drag from where it went down, px
     int taps = 0;
+    int tap_x = -1, tap_y = -1;    // where the last tap was, screen px
+    bool look = false;             // two thumbs: a drag along the top looks around
+    float look_x = 0, look_y = 0;
     int button = -1, choice = -1;  // a game's button, a row of its menu, tapped (-2: the menu closed)
     uint32_t wants = 0;             // what the game asks of the controls (from the task)
     uint8_t *load = nullptr;        // the saved progress for a new run of load_game (load_len bytes)
@@ -228,6 +234,7 @@ struct {
     lv_obj_t *h_btn[games::HUD_BUTTONS] = {}, *h_toast = nullptr;  // the game's own buttons, its messages
     bool two_thumbs = false;  // the game takes two thumbs (WANT_TWO_THUMBS) and Tilt is off
     Thumb finger[2] = {};
+    Thumb look_finger = {};  // two thumbs: a finger along the top, looking around
     char shown_btn[games::HUD_BUTTONS][12] = {};
     bool shown_on[games::HUD_BUTTONS] = {};
     uint32_t shown_toast = 0;
@@ -452,7 +459,9 @@ bool frame_once()
     int game, taps, button, choice;
     bool demo, run, tilt, flip, down, thumbs_wanted, hold_left, hold_right;
     int64_t hold_until;
-    float pad_x, pad_y;
+    float pad_x, pad_y, drag_x, drag_y, look_x, look_y;
+    int tap_x, tap_y;
+    bool look;
     uint32_t reset_seq, level_seq;
     {
         std::lock_guard<std::mutex> l(T.s.m);
@@ -461,6 +470,8 @@ bool frame_once()
         hold_left = T.s.hold_left, hold_right = T.s.hold_right;
         reset_seq = T.s.reset_seq, level_seq = T.s.level_seq;
         down = T.s.down, pad_x = T.s.pad_x, pad_y = T.s.pad_y, taps = T.s.taps;
+        drag_x = T.s.drag_x, drag_y = T.s.drag_y, tap_x = T.s.tap_x, tap_y = T.s.tap_y;
+        look = T.s.look, look_x = T.s.look_x, look_y = T.s.look_y;
         T.s.taps = 0;
         button = T.s.button, choice = T.s.choice;
         T.s.button = T.s.choice = -1;
@@ -515,6 +526,14 @@ bool frame_once()
     const bool live = !demo && !holding;
     games::Input in = read_input(dt, tilt && !demo, down && !demo, pad_x, pad_y, live ? taps : 0, flip, live && hold_left,
                                  live && hold_right, g.wants());
+    if (live && down && in.look) {  // looking: a long drag for a full turn (the steering's reach is short)
+        in.look_x = std::clamp(drag_x / LOOK_REACH, -1.0f, 1.0f), in.look_y = std::clamp(-drag_y / LOOK_REACH, -1.0f, 1.0f);
+    } else if (live && look) {  // two thumbs: the drag along the top
+        in.look = true, in.look_x = look_x, in.look_y = look_y;
+    }
+    if (in.action && taps > 0 && tap_x >= 0) {  // where it was tapped, in the frame's pixels
+        in.tap_x = tap_x * games::W / PANEL, in.tap_y = tap_y * games::H / PANEL;
+    }
     in.button = live ? button : -1;
     in.choice = live ? choice : -1;
     if (!holding) {
@@ -974,8 +993,29 @@ void track_thumbs()
             t.now = pts[best];
         }
     }
-    for (int i = 0; i < n; ++i) {  // new fingers (not on the buttons' row)
-        if (used[i] || game_button_at(pts[i]) >= 0 || pts[i].y < 90) {
+    if (G.look_finger.on) {  // the finger looking round, along the top
+        int best = -1, bd = 90 * 90;
+        for (int i = 0; i < n; ++i) {
+            const int d = (pts[i].x - G.look_finger.now.x) * (pts[i].x - G.look_finger.now.x) + (pts[i].y - G.look_finger.now.y) * (pts[i].y - G.look_finger.now.y);
+            if (!used[i] && d < bd) {
+                bd = d, best = i;
+            }
+        }
+        G.look_finger.on = best >= 0;
+        if (best >= 0) {
+            used[best] = true;
+            G.look_finger.now = pts[best];
+        }
+    }
+    for (int i = 0; i < n; ++i) {  // new fingers (not on the buttons' row): along the top they look, below they're thumbs
+        if (used[i] || game_button_at(pts[i]) >= 0) {
+            continue;
+        }
+        if (pts[i].y < TOP_BAND) {
+            if (!G.look_finger.on) {
+                G.look_finger = {true, pts[i], pts[i]};
+                used[i] = true;
+            }
             continue;
         }
         for (Thumb &t : G.finger) {
@@ -1002,6 +1042,11 @@ void track_thumbs()
     std::lock_guard<std::mutex> l(T.s.m);
     T.s.down = any;
     T.s.pad_x = steer, T.s.pad_y = pedal;
+    T.s.look = G.look_finger.on;
+    if (G.look_finger.on) {
+        T.s.look_x = std::clamp(float(G.look_finger.now.x - G.look_finger.start.x) / LOOK_REACH, -1.0f, 1.0f);
+        T.s.look_y = std::clamp(float(G.look_finger.start.y - G.look_finger.now.y) / LOOK_REACH, -1.0f, 1.0f);
+    }
 }
 
 // The frame takes the fingers while playing: a drag steers from where it
@@ -1034,6 +1079,7 @@ void frame_touch_cb(lv_event_t *e)
             T.s.pad_x = std::clamp(float(p.x - G.press.x) / REACH, -1.0f, 1.0f);
             T.s.pad_y = std::clamp(float(G.press.y - p.y) / REACH, -1.0f, 1.0f);
         }
+        T.s.drag_x = float(p.x - G.press.x), T.s.drag_y = float(p.y - G.press.y);
         lv_point_t two[2];
         static bool second = false;
         const bool now_two = touches(two) >= 2;
@@ -1054,8 +1100,10 @@ void frame_touch_cb(lv_event_t *e)
             T.s.pad_x = T.s.pad_y = 0;
         }
         const int moved = abs(int(p.x - G.press.x)) + abs(int(p.y - G.press.y));
-        if (code == LV_EVENT_RELEASED && now_us() - G.press_at < 260000 && moved < 18) {
+        // a quick tap is the action (with two thumbs, only along the top: a thumb's dab on a pedal isn't)
+        if (code == LV_EVENT_RELEASED && now_us() - G.press_at < 260000 && moved < 18 && (!thumbs || G.press.y < TOP_BAND)) {
             ++T.s.taps;
+            T.s.tap_x = G.press.x, T.s.tap_y = G.press.y;
         }
     }
 }
@@ -1192,6 +1240,10 @@ void tick(lv_timer_t *)
             holds_from_fingers(false, pts[0]);
         }
         G.two_thumbs = (T.s.wants & games::WANT_TWO_THUMBS) && !G.tilt && !G.menu_up;
+        if (!G.two_thumbs && G.look_finger.on) {  // (a menu came up: the look lets go)
+            G.look_finger.on = false;
+            T.s.look = false;
+        }
     }
     if (G.two_thumbs) {
         track_thumbs();
@@ -1285,7 +1337,7 @@ void tick(lv_timer_t *)
     }
     // a running engine (Hud::engine): a hum that follows its revs, in play with the sound on
     if (hud.engine >= 0 && G.sound && G.hooks.engine && G.mode == Mode::Play && !G.menu_up) {
-        G.hooks.engine(hud.engine, hud.engine_load);
+        G.hooks.engine(hud.engine, hud.engine_load, hud.engine_whine, hud.engine_slip);
     }
     if (over) {
         const int score = std::max(0, hud.score);

@@ -33,9 +33,9 @@ bool is_game(AudioCue cue)
 {
     return uint8_t(cue) >= GAME && uint8_t(cue) < GAME + GAME_SOUNDS;
 }
-// A game's engine (glimdock_app_game_engine): its revs and load (0..1000
-// each, packed), until when it runs (esp_timer us), and whether the worker is
-// humming it or has been asked to.
+// A game's engine (glimdock_app_game_engine): its revs, load, winch whine and
+// tyre slip (0..255 each, packed), until when it runs (esp_timer us), and
+// whether the worker is humming it or has been asked to.
 constexpr uint8_t ENGINE = 0x60;
 std::atomic<uint32_t> engine_state{0};
 std::atomic<int64_t> engine_until{0};
@@ -45,93 +45,125 @@ bool engine_running()
     return esp_timer_get_time() < engine_until.load();
 }
 
-// About 10 ms of the engine: a pulse for each cylinder's firing, from about
-// 30 Hz at idle to 110 Hz flat out, through a soft low-pass, with some grit
-// under load; faded in and out (on) so it never clicks. Integer maths.
-bool engine_hum(int amplitude, bool on)
+// ---- the Games app's sounds: a game's engine and its effects, mixed ------------------------------
+// One mixer, 512 frames (about 10 ms) at a time while the speaker is open:
+// the engine's hum (a firing pulse with grit, a winch's whine over it) under
+// the effects (short tunes of gliding notes), summed and softly limited so
+// nothing wraps; every voice fades in and out, so nothing clicks, and the
+// speaker stays open (silent) a moment between sounds rather than popping
+// open and shut for each. Integer maths and a sine table: cheap per sample.
+struct Note {
+    uint16_t f0, f1, ms;  // a glide from f0 to f1 Hz over ms
+    uint8_t level;        // % of the effects' level (0: a rest)
+    bool noise;
+};
+constexpr Note FX_PICKUP[] = {{880, 1320, 55, 100, false}, {1760, 1760, 45, 100, false}};  // two bright blips up
+constexpr Note FX_HIT[] = {{0, 0, 90, 100, true}, {300, 90, 140, 100, false}};             // a crunch over a falling thud
+constexpr Note FX_LEVEL[] = {{523, 523, 70, 100, false}, {659, 659, 70, 100, false}, {784, 784, 70, 100, false}, {1047, 1047, 160, 100, false}};
+constexpr Note FX_OVER[] = {{660, 640, 150, 100, false}, {494, 480, 150, 100, false}, {392, 380, 150, 100, false}, {262, 200, 320, 100, false}};
+constexpr Note FX_POWER[] = {{260, 1300, 200, 100, false}};  // a rising whoosh
+constexpr Note FX_WARN[] = {{440, 440, 80, 50, false}, {440, 440, 50, 0, false}, {440, 440, 80, 50, false}};
+constexpr Note FX_START[] = {{523, 523, 60, 100, false}, {784, 784, 60, 100, false}, {1047, 1047, 110, 100, false}};
+struct Effect {
+    const Note *notes;
+    int count;
+};
+constexpr Effect EFFECTS[GAME_SOUNDS] = {{FX_PICKUP, 2}, {FX_HIT, 2}, {FX_LEVEL, 4}, {FX_OVER, 4}, {FX_POWER, 1}, {FX_WARN, 3}, {FX_START, 3}};
+
+int16_t sine[256];  // one turn (filled at start-up)
+struct GameMix {
+    const Effect *fx = nullptr;  // the effect playing, its note, how far in, how long
+    int note = 0, pending = -1;
+    uint32_t done = 0, frames = 0, phase = 0, step = 0, lfsr = 0xACE1u;
+    uint32_t e_phase = 0, w_phase = 0, e_lfsr = 0xBEEFu;  // the engine
+    int32_t low = 0, revs = 0, whine = 0, gain = 0;       // revs, whine 0..255; gain 0..4096
+};
+GameMix mix;
+int16_t mix_pcm[256];  // (static: off the worker's stack)
+
+void start_note()
 {
-    static int16_t pcm[256];  // (static: off the worker's stack)
-    static uint32_t phase = 0, lfsr = 0xBEEFu;
-    static int32_t low = 0, revs = 0, gain = 0;  // gain 0..4096
+    const Note &n = mix.fx->notes[mix.note];
+    mix.done = 0, mix.frames = std::max<uint32_t>(1, RATE * n.ms / 1000);
+}
+void start_effect(int sound)
+{
+    if (mix.fx) {  // one at a time: the newest waits for the one playing
+        mix.pending = sound;
+        return;
+    }
+    mix.fx = &EFFECTS[sound], mix.note = 0, mix.pending = -1;
+    start_note();
+}
+
+bool mix_chunk(int amp, bool engine_on)
+{
     const uint32_t q = engine_state.load();
-    revs += (int32_t(q >> 16) - revs) / 4;  // eased: a jump in revs slides
-    const int32_t load = int32_t(q & 0xFFFF);
-    const uint32_t step = uint32_t(30 * 16 + 80 * 16 * revs / 1000) * 5592u;  // Hz x16 -> phase per sample (2^32 / 48000 / 16)
-    const int32_t amp = amplitude * (300 + 500 * load / 1000) / 1000, grit = 1500 + 4000 * load / 1000;
-    const int32_t target = on ? 4096 : 0;
+    mix.revs += (int32_t(q >> 24) - mix.revs) / 4;  // eased: a jump in revs slides
+    mix.whine += (int32_t(q >> 8 & 0xFF) - mix.whine) / 3;
+    const int32_t load = int32_t(q >> 16 & 0xFF), slip = int32_t(q & 0xFF);
+    // the hum: firing 70-220 Hz, its buzz up to about 2 kHz (what a small speaker carries)
+    const uint32_t e_step = uint32_t(70 * 16 + 150 * 16 * mix.revs / 255) * 5592u;  // Hz x16 -> phase per sample (2^32 / 48000 / 16)
+    const uint32_t w_step = uint32_t(330 * 16 + 300 * 16 * mix.whine / 255) * 5592u;
+    const int32_t e_amp = amp * (450 + 300 * load / 255) / 1000, grit = 1500 + 3500 * load / 255 + 9000 * slip / 255;
+    const int32_t target = engine_on ? 4096 : 0;
     for (int chunk = 0; chunk < 4; ++chunk) {
         for (int i = 0; i < 128; ++i) {
-            phase += step;
-            int32_t x = phase < 0x50000000u ? 26000 : -11800;  // the firing pulse (no DC)
-            lfsr = (lfsr >> 1) ^ (-(lfsr & 1u) & 0xB400u);
-            x += (lfsr & 1) ? grit : -grit;
-            low += (x - low) >> 4;  // about 480 Hz
-            gain += gain < target ? 2 : gain > target ? -2 : 0;  // about 40 ms to full
-            const int16_t sample = int16_t(((low * amp) >> 15) * gain >> 12);
-            pcm[2 * i] = pcm[2 * i + 1] = sample;
-        }
-        if (esp_codec_dev_write(speaker, pcm, int(sizeof(pcm))) != ESP_CODEC_DEV_OK) {
-            return false;
-        }
-    }
-    return true;
-}
-
-// A retro voice: a soft square (or noise) gliding from f0 to f1 over ms, with
-// a short attack and release so it doesn't click.
-bool voice(float f0, float f1, unsigned ms, int amplitude, bool noise = false)
-{
-    int16_t pcm[256];
-    const unsigned frames = RATE * ms / 1000, fade = RATE * 4 / 1000;
-    static float phase = 0;
-    static uint32_t lfsr = 0xACE1u;
-    for (unsigned offset = 0; offset < frames; offset += 128) {
-        const unsigned count = std::min(128u, frames - offset);
-        for (unsigned i = 0; i < count; i++) {
-            const unsigned at = offset + i;
-            const float t = float(at) / float(frames);
-            const float hz = f0 + (f1 - f0) * t;
-            phase += hz / RATE;
-            phase -= floorf(phase);
-            float v;
-            if (noise) {
-                lfsr = (lfsr >> 1) ^ (-(lfsr & 1u) & 0xB400u);
-                v = (lfsr & 1) ? 0.7f : -0.7f;
-            } else {
-                // square with its edges rounded: the fundamental and a third
-                v = std::sin(6.28318530718f * phase) + 0.33f * std::sin(3 * 6.28318530718f * phase);
+            int32_t out = 0;
+            if (mix.gain > 0 || target > 0) {
+                mix.e_phase += e_step;
+                mix.w_phase += w_step;
+                int32_t x = mix.e_phase < 0x50000000u ? 26000 : -11800;  // the firing pulse (no DC)
+                mix.e_lfsr = (mix.e_lfsr >> 1) ^ (-(mix.e_lfsr & 1u) & 0xB400u);
+                x += (mix.e_lfsr & 1) ? grit : -grit;
+                mix.low += (x - mix.low) >> 2;
+                const int32_t saw = int32_t(mix.w_phase >> 16) - 32768, tri = 2 * (saw < 0 ? -saw : saw) - 32768;
+                const int32_t e = ((mix.low * e_amp) >> 15) + ((tri * mix.whine) >> 8) / 2 * e_amp / 32768;
+                mix.gain += mix.gain < target ? 2 : mix.gain > target ? -2 : 0;  // about 40 ms in or out
+                out = e * mix.gain >> 12;
             }
-            const float envelope = std::min(1.0f, float(std::min(at, frames - 1 - at)) / fade) * (1 - 0.5f * t);
-            const int16_t sample = int16_t(amplitude * envelope * v);
-            pcm[2 * i] = pcm[2 * i + 1] = sample;
+            if (mix.fx) {
+                const Note &n = mix.fx->notes[mix.note];
+                if ((mix.done & 31) == 0) {
+                    const uint32_t hz = n.f0 + uint32_t((int32_t(n.f1) - int32_t(n.f0)) * int32_t(mix.done) / int32_t(mix.frames));
+                    mix.step = hz * 89478u;  // 2^32 / 48000
+                }
+                mix.phase += mix.step;
+                int32_t v;
+                if (n.noise) {
+                    mix.lfsr = (mix.lfsr >> 1) ^ (-(mix.lfsr & 1u) & 0xB400u);
+                    v = (mix.lfsr & 1) ? 22000 : -22000;
+                } else {  // a soft square: the fundamental and a third of its third
+                    v = sine[mix.phase >> 24] + sine[(mix.phase * 3) >> 24] / 3;
+                }
+                const uint32_t fade = RATE * 4 / 1000, edge = std::min(mix.done, mix.frames - 1 - mix.done);
+                const int32_t env = int32_t(std::min<uint32_t>(4096, edge * 4096 / fade)) * int32_t(2 * mix.frames - mix.done) / int32_t(2 * mix.frames);
+                out += ((v * (amp * n.level / 100)) >> 15) * env >> 12;
+                if (++mix.done >= mix.frames) {
+                    if (++mix.note >= mix.fx->count) {
+                        mix.fx = nullptr;
+                        if (mix.pending >= 0) {
+                            const int next = mix.pending;
+                            mix.pending = -1;
+                            start_effect(next);
+                        }
+                    } else {
+                        start_note();
+                    }
+                }
+            }
+            const int32_t a = out < 0 ? -out : out;  // a soft limit: never wraps, never squares off hard
+            if (a > 20000) {
+                const int32_t c = std::min<int32_t>(32000, 20000 + (a - 20000) / 3);
+                out = out < 0 ? -c : c;
+            }
+            mix_pcm[2 * i] = mix_pcm[2 * i + 1] = int16_t(out);
         }
-        if (esp_codec_dev_write(speaker, pcm, int(count * 2 * sizeof(int16_t))) != ESP_CODEC_DEV_OK) {
+        if (esp_codec_dev_write(speaker, mix_pcm, int(sizeof(mix_pcm))) != ESP_CODEC_DEV_OK) {
             return false;
         }
     }
     return true;
-}
-
-bool game_sound(uint8_t sound, int a)
-{
-    switch (sound) {
-    case 0:  // a pickup: two bright blips up
-        return voice(880, 1320, 55, a) && voice(1760, 1760, 45, a);
-    case 1:  // a hit: a crunch over a falling thud
-        return voice(0, 0, 90, a, true) && voice(300, 90, 140, a);
-    case 2:  // a level: up the major chord
-        return voice(523, 523, 70, a) && voice(659, 659, 70, a) && voice(784, 784, 70, a) && voice(1047, 1047, 160, a);
-    case 3:  // game over: down and down
-        return voice(660, 640, 150, a) && voice(494, 480, 150, a) && voice(392, 380, 150, a) && voice(262, 200, 320, a);
-    case 4:  // the action: a rising whoosh
-        return voice(260, 1300, 200, a);
-    case 5:  // running low: two low beeps
-        return voice(440, 440, 80, a / 2) && voice(0, 0, 50, 0) && voice(440, 440, 80, a / 2);
-    case 6:  // start
-        return voice(523, 523, 60, a) && voice(784, 784, 60, a) && voice(1047, 1047, 110, a);
-    default:
-        return true;
-    }
 }
 
 bool tone(float hz, unsigned duration_ms, int amplitude_override = -1)
@@ -165,8 +197,8 @@ void worker(void *)
         have = false;
         if (is_game(cue) || uint8_t(cue) == ENGINE) {
             // Games: louder than the chimes, still by the volume; the speaker
-            // stays open while effects follow each other closely, and while a
-            // game's engine hums (between its effects).
+            // stays open while sounds follow each other closely, and while a
+            // game's engine hums under its effects.
             if (uint8_t(cue) == ENGINE) {
                 engine_asked.store(false);
             }
@@ -182,37 +214,43 @@ void worker(void *)
                 continue;
             }
             esp_codec_dev_set_out_vol(speaker, 80);
-            const int amp = std::min(32767, 2 * soundAmplitude(volume.load()));
-            bool ok = !is_game(cue) || game_sound(uint8_t(cue) - GAME, amp), hummed = false;
+            const int amp = std::min(20000, 6 * soundAmplitude(volume.load()));
+            mix.fx = nullptr, mix.pending = -1, mix.gain = 0;
+            if (is_game(cue)) {
+                start_effect(uint8_t(cue) - GAME);
+            }
             engine_live.store(true);
+            bool ok = true, hummed = false;
+            int idle = 0;  // chunks with nothing to play
             while (ok) {
-                const bool engine = engine_running();
-                if (xQueueReceive(queue, &cue, engine ? 0 : pdMS_TO_TICKS(250)) == pdTRUE) {
-                    if (uint8_t(cue) == ENGINE) {
+                AudioCue next;
+                while (xQueueReceive(queue, &next, 0) == pdTRUE) {
+                    if (uint8_t(next) == ENGINE) {
                         engine_asked.store(false);
-                    } else if (is_game(cue)) {
-                        ok = game_sound(uint8_t(cue) - GAME, amp);
+                    } else if (is_game(next)) {
+                        start_effect(uint8_t(next) - GAME);
                     } else {
-                        have = true;  // a chime: after the speaker closes
+                        cue = next, have = true;  // a chime: after the speaker closes
                         break;
                     }
-                    continue;
                 }
-                if (!engine) {
+                const bool engine = engine_running();
+                if (engine != hummed) {
+                    ESP_LOGI(TAG, "a game's engine: %s", engine ? "humming" : "quiet");
+                    hummed = engine;
+                }
+                idle = engine || mix.fx || mix.gain > 0 ? 0 : idle + 1;
+                if (have || idle > 60) {  // a chime waiting, or about 0.6 s of quiet: close
                     break;
                 }
-                if (!hummed) {
-                    ESP_LOGI(TAG, "a game's engine: humming");
-                }
-                ok = engine_hum(amp / 4, true);  // paced by the speaker's DMA: about 10 ms a call
-                hummed = true;
+                ok = mix_chunk(amp, engine);  // paced by the speaker's DMA: about 10 ms a call
             }
             engine_live.store(false);
-            ok = ok && (!hummed || engine_hum(amp / 4, false));  // faded out
-            if (hummed) {
-                ESP_LOGI(TAG, "a game's engine: quiet");
+            mix.fx = nullptr;
+            while (ok && mix.gain > 0) {  // the hum faded out (about 40 ms)
+                ok = mix_chunk(amp, false);
             }
-            ok = ok && tone(0, 60, 0);  // let the DMA tail drain as silence
+            ok = ok && tone(0, 60, 0);  // the DMA tail drains as silence
             esp_codec_dev_close(speaker);
             if (!ok) {
                 ESP_LOGW(TAG, "speaker write failed; game sound stopped");
@@ -264,6 +302,9 @@ bool boardAudioInit(bool sound_enabled)
     if (ready) {
         return true;
     }
+    for (int i = 0; i < 256; ++i) {
+        sine[i] = int16_t(lroundf(32767 * sinf(float(i) * 6.28318530718f / 256)));
+    }
     speaker = bsp_audio_codec_speaker_init();
     queue = speaker ? xQueueCreate(4, sizeof(AudioCue)) : nullptr;
     if (!queue || xTaskCreate(worker, "glim-audio", 4096, nullptr, 2, nullptr) != pdPASS) {
@@ -305,13 +346,20 @@ extern "C" bool glimdock_app_play_reminder(void)
     return ready && xQueueSend(queue, &cue, 0) == pdTRUE;
 }
 
-extern "C" void glimdock_app_game_engine(float revs, float load)
+extern "C" void glimdock_app_game_engine(float revs, float load, float whine, float slip)
 {
+    static bool told = false;  // once a boot: that a game asked, and whether it can be heard
+    if (!told) {
+        told = true;
+        ESP_LOGI(TAG, "a game's engine asks for its hum (speaker %s, volume %u)", ready ? "ready" : "missing", unsigned(volume.load()));
+    }
     if (!ready || !volume.load()) {
         return;
     }
-    const uint32_t r = uint32_t(std::clamp(revs, 0.f, 1.f) * 1000), l = uint32_t(std::clamp(load, 0.f, 1.f) * 1000);
-    engine_state.store(r << 16 | l);
+    auto byte = [](float v) {
+        return uint32_t(std::clamp(v, 0.f, 1.f) * 255);
+    };
+    engine_state.store(byte(revs) << 24 | byte(load) << 16 | byte(whine) << 8 | byte(slip));
     engine_until.store(esp_timer_get_time() + 300000);
     if (!engine_live.load() && !engine_asked.exchange(true)) {  // wake the worker (once)
         const AudioCue cue = static_cast<AudioCue>(ENGINE);

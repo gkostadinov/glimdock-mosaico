@@ -92,10 +92,11 @@ bool glimdock_app_play_reminder(void);
 // A Games app effect (games_sound_t) on the speaker, at Glimdock's sound
 // volume (silent at 0); false when the speaker is busy or missing.
 bool glimdock_app_play_game_sound(int sound);
-// A game's engine (revs and load, 0..1): a low hum on the speaker that follows
-// them, at Glimdock's sound volume. Call it about every frame while the engine
-// runs; the hum stops by itself about 0.3 s after the last call.
-void glimdock_app_game_engine(float revs, float load);
+// A game's engine (revs and load, a winch motor's whine, tyres' slip; 0..1):
+// a hum on the speaker that follows them, at Glimdock's sound volume. Call it
+// about every frame while the engine runs; the hum stops by itself about
+// 0.3 s after the last call.
+void glimdock_app_game_engine(float revs, float load, float whine, float slip);
 
 #ifdef __cplusplus
 }

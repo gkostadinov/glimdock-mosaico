@@ -88,7 +88,7 @@ void VehicleFx::wheel_fx(int k, float dt, const Vehicle &v, WheelFxWorld &world,
     switch (s.kind) {
     case SURF_MUD: {  // a rooster tail of wet clods, and some sticks to the body
         const uint32_t wetmud = mixhex(s.soil, 0x3C2819, 0.55f);
-        emit(rng, 200 * spin, dt, [&] {
+        emit(rng, (fx.count() > Fx::MAX / 2 ? 50.f : 110.f) * spin, dt, [&] {  // (fewer once the air is full of them: each costs a polygon)
             const bool small = rng.f() < 0.7f;
             fx.emit(FX_MUD, patch, thrown(3.f + spin, 5.f + 1.5f * spin, 0.95f, 1.35f), small ? rng.range(0.02f, 0.04f) : rng.range(0.05f, 0.1f), 2.f,
                     vary(rng, wetmud, 0.2f));

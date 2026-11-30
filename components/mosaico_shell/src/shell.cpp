@@ -1912,8 +1912,8 @@ extern "C" esp_err_t mosaico_shell_start(void)
         gh.sound = [](games_sound_t sound) {
             glimdock_app_play_game_sound(int(sound));
         };
-        gh.engine = [](float revs, float load) {
-            glimdock_app_game_engine(revs, load);
+        gh.engine = [](float revs, float load, float whine, float slip) {
+            glimdock_app_game_engine(revs, load, whine, slip);
         };
         gh.board_link = tools_board_game;
         gh.board_buttons = tools_board_buttons;

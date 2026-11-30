@@ -315,6 +315,7 @@ void CellIndex::range(int i, int j, int *first, int *last) const
 void Splats::add(const Splat &s)
 {
     s_[head_] = s;
+    shape_[head_].ok = false;
     head_ = (head_ + 1) % MAX;
     n_ = std::min(n_ + 1, MAX);
 }
@@ -372,14 +373,17 @@ void Splats::draw_cell(uint16_t *fb, const Camera &cam, const Light &light, cons
             }
             continue;
         }
-        V3 poly[7];
-        for (int e = 0; e < 7; ++e) {
-            const float an = q.turn + float(e) * TAU / 7;
-            const float jr = q.r * (0.7f + 0.3f * hash2(idx, e, 91));
-            const float x = q.p.x + jr * cosf(an), z = q.p.z + jr * sinf(an);
-            poly[e] = {x, world.ground(x, z) + 0.03f, z};
+        Shape &sh = shape_[idx];
+        if (!sh.ok) {  // its ragged outline, laid on the ground: once
+            for (int e = 0; e < 7; ++e) {
+                const float an = q.turn + float(e) * TAU / 7;
+                const float jr = q.r * (0.7f + 0.3f * hash2(idx, e, 91));
+                const float x = q.p.x + jr * cosf(an), z = q.p.z + jr * sinf(an);
+                sh.poly[e] = {x, world.ground(x, z) + 0.03f, z};
+            }
+            sh.ok = true;
         }
-        cam.tint_world(fb, poly, 7, to565(light.lit(q.col, {0, 1, 0}, q.p, cam.pos, 0.4f)), int(float(q.k) * (1 - age) + 0.5f));
+        cam.tint_world(fb, sh.poly, 7, to565(light.lit(q.col, {0, 1, 0}, q.p, cam.pos, 0.4f)), int(float(q.k) * (1 - age) + 0.5f));
     }
 }
 
@@ -473,15 +477,18 @@ void Motes::reset(V3 eye, uint32_t seed)
 {
     Rng r(seed);
     for (M &m : m_) {
-        m = {eye + V3{r.range(-14, 14), r.range(-2, 10), r.range(-4, 24)}, r.range(0, TAU)};
+        const float ph = r.range(0, TAU);
+        m = {eye + V3{r.range(-14, 14), r.range(-2, 10), r.range(-4, 24)}, ph, sinf(ph), cosf(ph)};
     }
 }
 
 void Motes::step(float dt, V3 eye, float fall, V3 wind, float now, int count)
 {
+    const float s1 = sinf(now * 1.3f), c1 = cosf(now * 1.3f), s2 = sinf(now), c2 = cosf(now);  // the sway's clocks, once a step
     for (int i = 0; i < std::min(count, MAX); ++i) {
         M &m = m_[i];
-        m.p = m.p + (wind + V3{0.4f * sinf(now * 1.3f + m.phase), -fall, 0.3f * cosf(now + m.phase)}) * dt;
+        // sin(now 1.3 + phase) and cos(now + phase) by the angle sums
+        m.p = m.p + (wind + V3{0.4f * (s1 * m.cp + c1 * m.sp), -fall, 0.3f * (c2 * m.cp - s2 * m.sp)}) * dt;
         const V3 d = m.p - eye;  // wrap round the camera
         if (d.x < -14) {
             m.p.x += 28;

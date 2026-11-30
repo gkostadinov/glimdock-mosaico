@@ -46,10 +46,10 @@ typedef struct {
     void (*hold)(bool playing);
     void (*haptic)(bool strong);
     void (*sound)(games_sound_t sound);  // only called while the app's sound is on
-    // A game's engine hum: revs and load 0..1, about every frame while it runs
-    // (it fades out by itself soon after the last call); only while the app's
-    // sound is on. May be null.
-    void (*engine)(float revs, float load);
+    // A game's engine hum: revs and load, a winch's whine and tyres' slip, all
+    // 0..1, about every frame while it runs (it fades out by itself soon after
+    // the last call); only while the app's sound is on. May be null.
+    void (*engine)(float revs, float load, float whine, float slip);
     // The Interaction sub-board, when fitted (any task): look for it while
     // on, its two buttons, and a colour flash on its lights.
     void (*board_link)(bool on);

@@ -156,8 +156,9 @@ void Vehicle::step(float dt, VehicleWorld &world)
         const float dem = sqrtf(flat * flat + flon * flon);
         wh.slip = cap[k] > 0 ? dem / cap[k] : 0;
         if (dem > cap[k] && dem > 0) {
-            flat *= cap[k] / dem;
-            flon *= cap[k] / dem;
+            const float kinetic = 1 - 0.15f * clampf((dem / cap[k] - 1) * 2, 0, 1);  // sliding grips a little less than rolling: a slide stays loose
+            flat *= cap[k] * kinetic / dem;
+            flon *= cap[k] * kinetic / dem;
         }
         apply(wh.cp, wh.n * load[k] + lon * flon + lat * flat);
     }
