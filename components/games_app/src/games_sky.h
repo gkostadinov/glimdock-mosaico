@@ -56,7 +56,14 @@ private:
     int n_clouds_ = 0;
     float pf_[W / 2 + 1], pn_[W / 2 + 1];
     float warm_[W / 2 + 1];  // per block column: how much of the low sun's glow (0..1)
-    uint16_t lut_[128 + 32 + 32 + 128 + 3 * 128];  // this frame's colours: the sky, the near and far ridges, the sky half a step up (dither), the sky in a third, two thirds and all of the sun's glow
+    static constexpr int WARM_LV = 6;  // the low sun's glow in sixths (dithered between neighbours: no bands, no dots)
+    uint16_t lut_[128 + 32 + 32 + 128 + WARM_LV * 128];  // this frame's colours: the sky, the near and far ridges, the sky half a step up (dither), the sky in each level of the sun's glow
+    struct Star {
+        int8_t x, y, z;  // its direction (x127)
+        uint8_t b, col, rate;  // brightness, colour (0 white, 1 warm, 2 blue), twinkle rate
+    } stars_[220];
+    bool stars_made_ = false;
+    void make_stars();
     void draw_night(uint16_t *fb, const Camera &cam, const SkyStyle &st, float time) const;
 };
 

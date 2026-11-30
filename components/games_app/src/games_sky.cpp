@@ -4,39 +4,54 @@
 
 namespace games {
 
-// The night sky over the gradient (the land is drawn over it later): stars by their own light, twinkling, a
-// band of faint ones across the sky; the moon, a disc with darker seas and a halo.
+// The night sky's stars, worked out once: all over the sky, and a band of faint ones close together along a
+// great circle tilted across it.
+void Sky::make_stars()
+{
+    for (int k = 0; k < 220; ++k) {
+        V3 d;
+        if (k < 150) {
+            const float az = hash2(k, 1, 501) * TAU, el = asinf(0.08f + 0.92f * hash2(k, 2, 502));
+            d = {cosf(el) * sinf(az), sinf(el), cosf(el) * cosf(az)};
+        } else {
+            const float t = hash2(k, 3, 503) * TAU, off = (hash2(k, 4, 504) - 0.5f) * 0.18f;
+            d = norm(V3{cosf(t), 0.55f * sinf(t) + off, 0.83f * sinf(t) - off});
+        }
+        const float b = k < 150 ? 0.35f + 0.65f * hash2(k, 5, 505) * hash2(k, 6, 506) : 0.22f + 0.2f * hash2(k, 7, 507);
+        const float h = hash2(k, 9, 509);
+        stars_[k] = {int8_t(d.x * 127), int8_t(d.y * 127), int8_t(d.z * 127), uint8_t(b * 255), uint8_t(h < 0.2f ? 1 : h > 0.85f ? 2 : 0),
+                     uint8_t(20 + 60 * hash2(k, 8, 508))
+                    };
+    }
+    stars_made_ = true;
+}
+
+// The night sky over the gradient (the land is drawn over it later): the stars by their own light, twinkling;
+// the moon, a disc with darker seas and a halo.
 void Sky::draw_night(uint16_t *fb, const Camera &cam, const SkyStyle &st, float time) const
 {
-    auto put = [&](const V3 & d, float k, C3 col) {
-        P2 s;
-        if (!cam.screen(cam.pos + d * 1000, &s)) {
-            return;
-        }
-        const int x = int(s.x), y = int(s.y);
-        if (x < 0 || y < 0 || x >= W || y >= H) {
-            return;
-        }
-        uint16_t &p = fb[y * W + x];
-        p = mix565(p, to565(col), std::clamp(int(k * 32), 0, 32));
-    };
     if (st.stars > 0.02f) {
+        static const uint16_t COL[3] = {to565(C3{245, 245, 255}), to565(C3{255, 226, 190}), to565(C3{200, 215, 255})};
+        const int k32 = int(st.stars * 32 * 256);
         for (int k = 0; k < 220; ++k) {
-            V3 d;
-            if (k < 150) {  // all over the sky
-                const float az = hash2(k, 1, 501) * TAU, el = asinf(0.08f + 0.92f * hash2(k, 2, 502));
-                d = {cosf(el) * sinf(az), sinf(el), cosf(el) * cosf(az)};
-            } else {  // the band: along a great circle tilted across the sky, faint and close
-                const float t = hash2(k, 3, 503) * TAU, off = (hash2(k, 4, 504) - 0.5f) * 0.18f;
-                d = norm(V3{cosf(t), 0.55f * sinf(t) + off, 0.83f * sinf(t) - off});
-                if (d.y < 0.08f) {
-                    continue;
-                }
+            const Star &s = stars_[k];
+            if (s.y < 10) {  // (under the horizon's haze)
+                continue;
             }
-            const float b = k < 150 ? 0.35f + 0.65f * hash2(k, 5, 505) * hash2(k, 6, 506) : 0.22f + 0.2f * hash2(k, 7, 507);
-            const float tw = 0.75f + 0.25f * sinf(time * (2.f + 3.f * hash2(k, 8, 508)) + float(k));
-            const C3 col = hash2(k, 9, 509) < 0.2f ? C3{255, 226, 190} : hash2(k, 9, 509) > 0.85f ? C3{200, 215, 255} : C3{245, 245, 255};
-            put(d, st.stars * b * tw, col);
+            P2 p;
+            if (!cam.screen(cam.pos + V3{float(s.x), float(s.y), float(s.z)} * 8, &p)) {
+                continue;
+            }
+            const int x = int(p.x), y = int(p.y);
+            if (x < 0 || y < 0 || x >= W || y >= H) {
+                continue;
+            }
+            // (a twinkle: a triangle wave, 0.75..1)
+            const uint32_t ph = (uint32_t(time * float(s.rate) * 2.6f) + uint32_t(k) * 37u) & 255u;
+            const int tw = 192 + int(ph < 128 ? ph : 255 - ph) / 2;
+            const int a = (k32 >> 8) * s.b * tw >> 16;
+            uint16_t &px = fb[y * W + x];
+            px = mix565(px, COL[s.col], std::min(a, 32));
         }
     }
     if (st.moon > 0.02f && st.moon_dir.y > -0.02f) {
@@ -98,17 +113,25 @@ void Sky::draw(uint16_t *fb, const Camera &cam, const Light &light, const SkySty
     constexpr int SKY_N = 128, RIDGE_N = 32;
     constexpr float E0 = -0.25f, E1 = 0.75f, NEAR_D = 0.08f, FAR_D = 0.1f;
     uint16_t *sky = lut_, *nearc = lut_ + SKY_N, *farc = lut_ + SKY_N + RIDGE_N, *sky_up = lut_ + SKY_N + 2 * RIDGE_N;
-    uint16_t *sky_warm = lut_ + 2 * SKY_N + 2 * RIDGE_N;  // (three levels of the glow, SKY_N apart)
+    uint16_t *sky_warm = lut_ + 2 * SKY_N + 2 * RIDGE_N;  // (the glow's levels, SKY_N apart)
+    bool warm = false;
+    for (int bx = 0; bx < BW && !warm; ++bx) {
+        warm = warm_[bx] > 0.02f;
+    }
+    // (the rose above the glow as bright as the glow itself: dim in the last of the dusk)
+    const float glow_l = std::max(st.dusk_glow.r, std::max(st.dusk_glow.g, st.dusk_glow.b)) / 255.f;
+    const C3 pink = C3{232, 128, 150} * glow_l;
     for (int i = 0; i < SKY_N; ++i) {  // (and each half a 565 step up: a 2x2-block ordered dither between them, no bands)
         const float e = E0 + (E1 - E0) * float(i) / float(SKY_N - 1);
         const C3 c = mixc(st.haze, st.zenith, smoothstep(0.0f, 0.55f, e));
         sky[i] = rgb(int(c.r), int(c.g), int(c.b));
         sky_up[i] = rgb(std::min(255, int(c.r) + 4), std::min(255, int(c.g) + 2), std::min(255, int(c.b) + 4));
-        // the sky in a low sun's glow: orange at the horizon, rose above it, into the blue
-        const float g = 1 - smoothstep(-0.04f, 0.42f, e);
-        const C3 rose = mixc(st.dusk_glow, C3{232, 128, 150}, smoothstep(0.02f, 0.25f, e));
-        for (int lv = 0; lv < 3; ++lv) {
-            sky_warm[lv * SKY_N + i] = to565(mixc(c, rose, 0.85f * g * float(lv + 1) / 3));
+        if (warm) {  // the sky in a low sun's glow: orange at the horizon, rose above it, into the blue
+            const float g = 1 - smoothstep(-0.04f, 0.42f, e);
+            const C3 rose = mixc(st.dusk_glow, pink, smoothstep(0.02f, 0.25f, e));
+            for (int lv = 0; lv < WARM_LV; ++lv) {
+                sky_warm[lv * SKY_N + i] = to565(mixc(c, rose, 0.85f * g * float(lv + 1) / WARM_LV));
+            }
         }
     }
     for (int i = 0; i < RIDGE_N; ++i) {
@@ -159,8 +182,8 @@ void Sky::draw(uint16_t *fb, const Camera &cam, const Light &light, const SkySty
                 const int si = std::clamp(int((e - E0) * sky_k), 0, SKY_N - 1);
                 px = ((bx ^ by) & 1) ? sky_up[si] : sky[si];  // (a checker of the two: the level between them)
                 if (warm_[bx] > 0.02f) {  // (the low sun's glow: the nearest of its levels, dithered only to the next)
-                    const float wl = warm_[bx] * 3;
-                    const int lv = std::min(2, int(wl + bayer(bx, by)));  // 0..3: none, a third, two thirds, all
+                    const float wl = warm_[bx] * WARM_LV;
+                    const int lv = std::min(WARM_LV, int(wl + bayer(bx, by)));  // 0..WARM_LV: none .. all
                     if (lv > 0) {
                         px = sky_warm[(lv - 1) * SKY_N + si];
                     }
@@ -184,6 +207,9 @@ void Sky::draw(uint16_t *fb, const Camera &cam, const Light &light, const SkySty
         }
     }
     if (st.stars > 0.02f || st.moon > 0.02f) {
+        if (!stars_made_) {
+            make_stars();
+        }
         draw_night(fb, cam, st, time);
     }
     const int64_t t1 = clock_us ? clock_us() : 0;

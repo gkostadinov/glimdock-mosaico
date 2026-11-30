@@ -750,6 +750,10 @@ public:
                      double(truck_.by.y), double(high_), double(last_x_), double(last_y_), int(last_look_), int(view_off_), int(truck_.winch_on), double(stuck_t_));
             return true;
         }
+        if (op == 3) {  // the time of day, in hundredths (25 sunrise, 50 noon, 75 sunset, 0 midnight)
+            tod_ = float(std::clamp(arg, 0, 99)) / 100;
+            return true;
+        }
         if (op != 1 || world_.landform_count() == 0) {
             return false;
         }
@@ -1348,9 +1352,10 @@ private:
         s.far_hills = mixc(c3(mixp(a.far_hills, b.far_hills)), c3(0x283252), night * 0.85f);
         s.near_hills = mixc(c3(mixp(a.near_hills, b.near_hills)), c3(0x1E2640), night * 0.85f);
         // golden hour: the sky round a low sun warms, the clouds catch it; the night: stars and the moon
-        const float dusk_k = smoothstep(0.36f, 0.03f, e) * smoothstep(-0.18f, -0.01f, e) * (1 - 0.8f * overcast);
+        const float dusk_k = smoothstep(0.36f, 0.03f, e) * smoothstep(-0.13f, -0.01f, e) * (1 - 0.8f * overcast);
         s.dusk_k = dusk_k;
-        s.dusk_glow = mixc(C3{255, 150, 78}, C3{250, 96, 70}, smoothstep(0.12f, -0.06f, e));  // (redder as it sets)
+        // (redder as it sets, and dimmer: the last of it a low ember under the stars)
+        s.dusk_glow = mixc(C3{255, 150, 78}, C3{250, 96, 70}, smoothstep(0.12f, -0.06f, e)) * (1 - 0.7f * smoothstep(0.02f, -0.11f, e));
         s.cloud = mixc(mixc(mixc(c3(mixp(a.cloud, b.cloud)), c3(0xB8BEC6), overcast * 0.5f), C3{255, 168, 122}, dusk_k * 0.6f), c3(0x3A4462), night);
         s.stars = smoothstep(0.55f, 0.95f, night) * (1 - overcast);
         s.moon = smoothstep(0.35f, 0.8f, night) * (1 - 0.7f * overcast);
