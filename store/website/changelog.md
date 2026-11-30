@@ -14,10 +14,12 @@
     farther out), repairs, paint and a garage of ten parts in four tiers, fitted
     to each truck.
   - **Summits:** big hills, ridges, mesas and peaks in every region, a track
-    up to each; reach a summit's cairn and the land below goes on the map, and
-    the camera draws back for the view.
+    up to each; reach a summit's cairn and the land below goes on the map. Stop
+    on top and the camera swings out over the drop, the HUD gives way to the
+    summit's name, and the music swells.
   - **Wildlife:** deer, foxes, boar, jackrabbits, coyotes, goats and hares that
-    bolt as you come; each kind seen (or photographed) goes in the logbook.
+    bolt as you come; each kind seen (or photographed) goes in the logbook's
+    album, which says where each one lives.
   - **Challenge trails** marked by flags unlock four more trucks, which you can
     also buy.
   - **Pins:** tap a place, trail or summit on the map, and the compass and a
