@@ -55,7 +55,7 @@ constexpr uint32_t SAVE_MAGIC = 0x52444742;  // "RDGB"
 constexpr uint16_t SAVE_VERSION = 8;  // 2: trails, crates, tools, vehicles; 3: cabins; 4: jacks, roll, fuel; 5: summits; 6: parts per truck; 7: five trucks; 8: world gen
 // How the lands are laid out (World::build's rules): a save from other rules keeps its progress, but not where the
 // truck was left or the pin (the ground there may be a hill now): it starts at its camp.
-constexpr uint16_t WORLD_GEN = 13;
+constexpr uint16_t WORLD_GEN = 14;
 constexpr int CABIN_LOADS = 3;        // loads of supplies that put a cabin back in use
 constexpr int DEBT_MAX = 600;         // the most the camps will put on the slate
 constexpr int COMPASS_Y = 78;  // the compass's row (a tap on it turns the view back behind the truck)
@@ -81,7 +81,7 @@ struct TruckInfo {
     float bias;   // its open diffs' bias (VehicleSpec::diff_bias): the Burro's limited slips pass most
 };
 const TruckInfo TRUCKS[NTRUCKS] = {
-    {"Ridgeback", "The pickup: a bit of everything", 0, 0, 1650, 1, 1, 1, 0.6f, 1, 1, PICKUP, 1, 1, 0.15f},
+    {"Ridgeback", "The pickup: a bit of everything", 0, 0, 1650, 1, 1, 1, 0.6f, 1, 1, PICKUP, 1, 1, 0.22f},
     {"Burro", "Short and nimble, with limited-slip diffs: the best climber, carries little", 2, 8000, 1350, 0.9f, 1.f, 0.95f, 0.7f, 0.75f, 1, BURRO, 1, 0.9f, 0.4f},
     {"Bison", "A big wagon: strong and steady, three crates under its canopy", 5, 18000, 2050, 1.25f, 1.25f, 0.9f, 0.52f, 1.35f, 3, BISON, 1, 1.15f, 0.15f},
     {"Jackal", "A light pickup on tall tyres: quick, and a climber", 7, 24000, 1480, 1.08f, 1.02f, 1.08f, 0.66f, 0.9f, 1, PICKUP, 1.12f, 1, 0.2f},
@@ -614,7 +614,7 @@ public:
             const V3 at = marks_at_[k] + V3{0, world_.ground(marks_at_[k].x, marks_at_[k].z) - marks_at_[k].y + 6, 0};
             if (cam_.screen(at, &sp, &dist) && dist > 20 && sp.x > 4 && sp.x < W - 8 && sp.y > 28 && sp.y < H - 30) {
                 const float bob = 1.5f * sinf(time_ * 2 + float(k));
-                const uint16_t pole = rgb(240, 236, 220), flag = rgb(255, 176, 64);
+                const uint16_t pole = rgb(240, 236, 220), flag = marks_kind_[k] == 1 ? rgb(70, 140, 255) : marks_kind_[k] == 2 ? rgb(90, 210, 110) : rgb(255, 176, 64);
                 line(fb, sp.x, sp.y + 10, sp.x, sp.y - 6 + bob, pole);
                 for (int r = 0; r < 4; ++r) {
                     line(fb, sp.x + 1, sp.y - 6 + bob + float(r), sp.x + 6 - float(r) * 1.5f, sp.y - 6 + bob + float(r), flag);
@@ -895,6 +895,7 @@ private:
     float view_tower_ = 0;               // 1: the view is from a fire lookout's cab
     float insight_wait_ = 0;             // until the view says what is in sight
     V3 marks_at_[4];                     // what it named, marked in the frame while the view lasts
+    uint8_t marks_kind_[4] = {};         // (0 a place to find, 1 a summit, 2 a camp: the pennant's colour)
     int n_marks_ = 0;
     float last_x_ = 0, last_y_ = 0;      // the last input (for debug's report)
     bool last_look_ = false;
@@ -1593,7 +1594,7 @@ private:
                     climbed += int(summits_ >> i & 1);
                 }
                 snprintf(view_title_, sizeof(view_title_), "%s", world_.summit_name(on_summit));
-                snprintf(view_sub_, sizeof(view_sub_), "%d m up  ·  summit %d of %d", int(world_.landform(on_summit).h + 0.5f), climbed, world_.landform_count());
+                snprintf(view_sub_, sizeof(view_sub_), "%d m above the land  ·  summit %d of %d", std::clamp(below, 0, 999), std::min(climbed, 99), std::min(world_.landform_count(), 99));
             } else if (on_site >= 0) {
                 snprintf(view_title_, sizeof(view_title_), "%s", site_name(world_.site(on_site).name));
                 const bool tower = world_.site(on_site).kind == TOWER;
@@ -1812,13 +1813,13 @@ private:
                     if (site.kind == TOWER || site.kind == OVERLOOK) {
                         reveal(site.p, 200);  // from up there you see far
                     }
+                    region_complete(site.region);  // (said first: a card coming up keeps it for after)
                     if (!bot_ && !menu_.open && fabsf(truck_.speed()) < 3) {  // a card: what it is, a line of its story (driving on: a toast)
                         found_site_ = s, found_pay_ = pay;
                         open_menu(M_FOUND);
                     } else {
                         toast("Found %s: +%d Marks", site_name(site.name), pay);
                     }
-                    region_complete(site.region);
                 }
                 events_ |= EV_SAVE;
             }
@@ -2268,8 +2269,7 @@ private:
                 world_.open_regions = open_regions();
                 return;
             }
-            toast("Flag %d of %d", ch_next_, c.n - 1);
-            events_ |= EV_PICKUP;
+            events_ |= EV_PICKUP;  // (the flag's count is on the status line: a chime, no message)
         } else if (d > 70 && ch_lost_wait_ <= 0) {
             toast("Off the trail: flag %d is %d m away", ch_next_, int(d));
             ch_lost_wait_ = 10;
@@ -2810,8 +2810,8 @@ private:
 
     void open_menu(MenuKind k)
     {
-        if (!menu_.open && k != M_NONE && toast_frame_ == steps_ && toast_left_ > 0 && toast_[0] && n_queued_ < 4) {
-            // a message from the moment a card comes up: it waits for the card to go (the card is read first)
+        if (!menu_.open && k != M_NONE && toast_left_ > 1.f && toast_[0] && n_queued_ < 4) {
+            // a message still showing as a card comes up: it waits for the card to go, and is shown again (the card is read first)
             for (int i = n_queued_; i > 0; --i) {
                 snprintf(queued_[i], sizeof(queued_[0]), "%s", queued_[i - 1]);
             }
@@ -3425,6 +3425,7 @@ private:
         static const char *const WAY[8] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
         const char *name[2] = {};
         V3 name_p[2] = {};
+        uint8_t name_k[2] = {};
         float name_d[2] = {1e9f, 1e9f};
         int name_way[2] = {}, unfound = 0;
         V3 unf[4];
@@ -3434,7 +3435,7 @@ private:
             *way = int(fmodf(a / TAU * 8 + 8.5f, 8));
             return d > 30 && d < 480 && fabsf(angle_diff(yaw, a)) < 1.2f && p.z < BAND * float(world_.open_regions) ? d : -1.f;
         };
-        auto named = [&](V3 p, const char *what) {
+        auto named = [&](V3 p, const char *what, uint8_t kind) {
             int way;
             const float d = in_view(p, &way);
             if (d < 0) {
@@ -3442,22 +3443,22 @@ private:
             }
             const int at = d < name_d[0] ? 0 : d < name_d[1] ? 1 : 2;
             if (at == 0) {
-                name[1] = name[0], name_d[1] = name_d[0], name_way[1] = name_way[0];
+                name[1] = name[0], name_d[1] = name_d[0], name_way[1] = name_way[0], name_p[1] = name_p[0], name_k[1] = name_k[0];
             }
             if (at < 2) {
-                name[at] = what, name_d[at] = d, name_way[at] = way, name_p[at] = p;
+                name[at] = what, name_d[at] = d, name_way[at] = way, name_p[at] = p, name_k[at] = kind;
             }
         };
         for (int i = 0; i < world_.landform_count(); ++i) {
             if (!(summits_ >> i & 1)) {
-                named(world_.summit(i), world_.summit_name(i));
+                named(world_.summit(i), world_.summit_name(i), 1);
             }
         }
         for (int s = 0; s < world_.site_count(); ++s) {
             const Site &st = world_.site(s);
             int way;
             if (st.kind == CAMP) {
-                named(st.p, site_name(st.name));
+                named(st.p, site_name(st.name), 2);
             } else if (!(found_ >> s & 1) && in_view(st.p, &way) > 0) {
                 if (unfound < 4) {
                     unf[unfound] = st.p;
@@ -3468,11 +3469,11 @@ private:
         n_marks_ = 0;  // (marked in the frame: the named first, then places to find)
         for (int k = 0; k < 2; ++k) {
             if (name[k]) {
-                marks_at_[n_marks_++] = name_p[k];
+                marks_kind_[n_marks_] = name_k[k], marks_at_[n_marks_++] = name_p[k];
             }
         }
         for (int k = 0; k < std::min(unfound, 4) && n_marks_ < 4; ++k) {
-            marks_at_[n_marks_++] = unf[k];
+            marks_kind_[n_marks_] = 0, marks_at_[n_marks_++] = unf[k];
         }
         char text[96] = "In sight: ";
         int items = 0;

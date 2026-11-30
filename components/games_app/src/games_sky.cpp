@@ -31,10 +31,12 @@ void Sky::draw(uint16_t *fb, const Camera &cam, const Light &light, const SkySty
     // colour tables for this frame: the sky by elevation, the ridges by depth under their line
     constexpr int SKY_N = 128, RIDGE_N = 32;
     constexpr float E0 = -0.25f, E1 = 0.75f, NEAR_D = 0.08f, FAR_D = 0.1f;
-    uint16_t *sky = lut_, *nearc = lut_ + SKY_N, *farc = lut_ + SKY_N + RIDGE_N;
-    for (int i = 0; i < SKY_N; ++i) {
+    uint16_t *sky = lut_, *nearc = lut_ + SKY_N, *farc = lut_ + SKY_N + RIDGE_N, *sky_up = lut_ + SKY_N + 2 * RIDGE_N;
+    for (int i = 0; i < SKY_N; ++i) {  // (and each half a 565 step up: a 2x2-block ordered dither between them, no bands)
         const float e = E0 + (E1 - E0) * float(i) / float(SKY_N - 1);
-        sky[i] = to565(mixc(st.haze, st.zenith, smoothstep(0.0f, 0.55f, e)));
+        const C3 c = mixc(st.haze, st.zenith, smoothstep(0.0f, 0.55f, e));
+        sky[i] = rgb(int(c.r), int(c.g), int(c.b));
+        sky_up[i] = rgb(std::min(255, int(c.r) + 4), std::min(255, int(c.g) + 2), std::min(255, int(c.b) + 4));
     }
     for (int i = 0; i < RIDGE_N; ++i) {
         const float dn = NEAR_D * float(i) / float(RIDGE_N - 1), df = FAR_D * float(i) / float(RIDGE_N - 1);  // how far under the line
@@ -79,7 +81,8 @@ void Sky::draw(uint16_t *fb, const Camera &cam, const Light &light, const SkySty
             } else if (e < pf) {
                 px = farc[std::min(RIDGE_N - 1, int((pf - e) * far_k))];
             } else {
-                px = sky[std::clamp(int((e - E0) * sky_k), 0, SKY_N - 1)];
+                const int si = std::clamp(int((e - E0) * sky_k), 0, SKY_N - 1);
+                px = ((bx ^ by) & 1) ? sky_up[si] : sky[si];  // (a checker of the two: the level between them)
                 if (sun_row) {  // the sun's glow, only near it
                     const float dx = float(bx * 2) - sun_px.x, dy = float(by * 2) - sun_px.y;
                     if (dx * dx + dy * dy < 120 * 120) {
@@ -106,7 +109,7 @@ void Sky::draw(uint16_t *fb, const Camera &cam, const Light &light, const SkySty
     for (int ci = 0; ci < n_clouds_; ++ci) {
         const Cloud &k = clouds_[ci];
         const float az = k.az + time * 0.006f, sz = k.size * st.cloud_scale;
-        auto at = [&](float da, float de, P2 *sp) {
+        auto at = [&](float da, float de, P2 * sp) {
             const float el = k.el + de;
             const V3 d{cosf(el) * sinf(az + da), sinf(el), cosf(el) * cosf(az + da)};
             return cam.screen(cam.pos + d * 1000, sp);

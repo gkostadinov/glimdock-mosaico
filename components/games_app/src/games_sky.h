@@ -48,7 +48,7 @@ private:
     } clouds_[16];
     int n_clouds_ = 0;
     float pf_[W / 2 + 1], pn_[W / 2 + 1];
-    uint16_t lut_[128 + 32 + 32];  // this frame's colours: the sky, the near and far ridges
+    uint16_t lut_[128 + 32 + 32 + 128];  // this frame's colours: the sky, the near and far ridges, the sky half a step up (dither)
 };
 
 }  // namespace games
