@@ -1228,10 +1228,10 @@ void Scenery::draw_far(uint16_t *fb, const Camera &cam, World &w, const View &v,
                 if (d > r1 + B * F * 0.71f) {
                     continue;
                 }
-                int k = nt < 24 ? nt++ : 23;
-                if (k == 23 && nt == 24 && td[23] < d) {
-                    continue;
+                if (nt == 24 && td[23] <= d) {
+                    continue;  // (full, and nearer ones held)
                 }
+                int k = nt < 24 ? nt++ : 23;
                 for (; k > 0 && td[k - 1] > d; --k) {
                     todo[k] = todo[k - 1], td[k] = td[k - 1];
                 }
@@ -1345,10 +1345,8 @@ void Scenery::draw_outer(uint16_t *fb, const Camera &cam, const World &w, const 
         }
         const V3 q[4] = {{x0, h00, z0}, {x0 + S, h10, z0}, {x0 + S, h11, z0 + S}, {x0, h01, z0 + S}};
         const V3 nrm = norm(V3{(h00 + h01 - h10 - h11) * 0.5f, S, (h00 + h10 - h01 - h11) * 0.5f});
-        const Palette &p = palette(region_at(z0 + S / 2));
         const float hm = (h00 + h10 + h01 + h11) * 0.25f;
-        uint32_t base = mixhex(p.ground[0], p.ground[1], hash2(i, j, 91) * 0.8f);
-        base = mixhex(base, p.high[0], smoothstep(14, 40, hm) * 0.7f);  // (the heights in their own colour)
+        const uint32_t base = w.outer_colour(x0 + S / 2, z0 + S / 2, hm, uint32_t(hash2(i, j, 91) * 255));  // (woods, water, snow)
         const C3 lit = modulate(c3(base), l.light_at(nrm));
         cam.poly_world(fb, q, 4, to565(mixc(lit, haze, l.fog(far_[k].d))));
     }

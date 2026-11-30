@@ -55,7 +55,7 @@ constexpr uint32_t SAVE_MAGIC = 0x52444742;  // "RDGB"
 constexpr uint16_t SAVE_VERSION = 8;  // 2: trails, crates, tools, vehicles; 3: cabins; 4: jacks, roll, fuel; 5: summits; 6: parts per truck; 7: five trucks; 8: world gen
 // How the lands are laid out (World::build's rules): a save from other rules keeps its progress, but not where the
 // truck was left or the pin (the ground there may be a hill now): it starts at its camp.
-constexpr uint16_t WORLD_GEN = 16;
+constexpr uint16_t WORLD_GEN = 17;
 constexpr int CABIN_LOADS = 3;        // loads of supplies that put a cabin back in use
 constexpr int DEBT_MAX = 600;         // the most the camps will put on the slate
 constexpr int COMPASS_Y = 78;  // the compass's row (a tap on it turns the view back behind the truck)
@@ -1051,7 +1051,8 @@ private:
         // (the bars soften less than the travel grows: a lifted truck that still stands on a side slope)
         // (more travel is more droop: the wheels reach down into holes; the body sits only a little higher)
         static const float EXT[4] = {0.5f, 0.62f, 0.72f, 0.8f}, SPRING[4] = {19000, 17500, 16500, 15500}, ARB[4] = {8000, 7200, 6600, 6000};
-        static const float LOW[4] = {1.8f, 1.8f, 2.1f, 2.5f}, LOWV[4] = {0.42f, 0.42f, 0.36f, 0.3f};
+        // (low range pulls hard enough that the tyres' grip is the limit on a climb, so better tyres show)
+        static const float LOW[4] = {2.4f, 2.4f, 2.7f, 3.1f}, LOWV[4] = {0.42f, 0.42f, 0.36f, 0.3f};
         const TruckInfo &T = TRUCKS[vehicle_];
         s.power = POWER[tiers_[P_ENGINE]] * T.power, s.drive = DRIVE[tiers_[P_ENGINE]] * T.drive, s.top_speed = TOP[tiers_[P_ENGINE]] * T.top;
         top_base_ = s.top_speed, power_base_ = s.power;
@@ -1059,7 +1060,8 @@ private:
         s.steer_rate = 1.4f, s.steer_return = 2.4f;  // a crawler's steering: in gently, back quickly
         s.diff_bias = T.bias;                         // (its open diffs: a little of the better wheel's grip gets through)
         base_mass_ = T.mass;
-        s.inertia = V3{2780, 2970, 760} * (T.mass / 1650 * T.inertia);
+        s.inertia = V3{3500, 2970, 760} * (T.mass / 1650 * T.inertia);  // (pitch: a long, heavy truck is slow to rear up)
+        s.com = V3{0, 0.2f + 0.3f * (RADIUS[tiers_[P_TYRES]] * TRUCKS[vehicle_].tyre - 0.5f), -0.05f};  // (low: the axles, the engine; big tyres lift it)
         s.radius = RADIUS[tiers_[P_TYRES]] * TRUCKS[vehicle_].tyre;
         s.ext_max = EXT[tiers_[P_SUSPENSION]], s.free_len = 0.54f + 0.35f * (s.ext_max - 0.5f), s.spring = SPRING[tiers_[P_SUSPENSION]], s.arb = ARB[tiers_[P_SUSPENSION]];
         s.low_pull = LOW[tiers_[P_LOCKERS]], s.low_speed = LOWV[tiers_[P_LOCKERS]];
@@ -1438,6 +1440,15 @@ private:
         truck_.spec.mass = base_mass_ + (job_.kind == J_DELIVER ? 70.f * float(job_.crates) : 0.f);
         truck_.spec.top_speed = top_base_ * (condition_ < 0.3f ? 0.5f : 1) * (aired_ ? 0.9f : 1);
         truck_.spec.power = power_base_ * (0.6f + 0.4f * std::min(1.f, condition_ / 0.6f));
+        // (rearing up a steep climb, the front wheels light: the throttle eased as a driver would, not flipped over)
+        float light = 0;
+        for (int k = 0; k < 2; ++k) {  // (the front pair)
+            light += truck_.wheel[k].contact ? 0.f : 0.5f;
+        }
+        const float rear = truck_.bz.y * (thr > 0 ? 1.f : -1.f);  // (how far the nose is up, going forward; the tail, going back)
+        if (rear > 0.5f) {
+            thr *= clampf(1 - (rear - 0.5f) / 0.2f * (0.5f + light), 0.25f, 1);
+        }
         c.throttle = thr;
         c.brake = brk;
         c.low_range = low_, c.diff_lock = lock_, c.aired = aired_;
@@ -1594,9 +1605,16 @@ private:
             high_ = truck_.p.y - around / 8, drop_ = truck_.p.y - lowest;
             // a crest: driving on, high up, and the land falls away ahead (a valley opening): the camera draws back
             const V3 fwd = norm(V3{truck_.bz.x, 0, truck_.bz.z} + V3{1e-4f, 0, 0});
-            const float ahead = std::min(world_.coarse_h(truck_.p.x + fwd.x * 45, truck_.p.z + fwd.z * 45),
-                                         world_.coarse_h(truck_.p.x + fwd.x * 80, truck_.p.z + fwd.z * 80));
-            if (truck_.speed() > 2 && high_ > 4 && truck_.p.y - ahead > 9 && crest_wait_ <= 0 && vista_cam_ < 0.1f) {
+            // (over a rise: above the land within 50 m, and it falls 6 m or more 35-60 m ahead; the trails' own rises
+            // count, not only the big hills)
+            const float ahead = std::min(world_.coarse_h(truck_.p.x + fwd.x * 35, truck_.p.z + fwd.z * 35),
+                                         world_.coarse_h(truck_.p.x + fwd.x * 60, truck_.p.z + fwd.z * 60));
+            float near_ring = 0;
+            for (int k = 0; k < 4; ++k) {
+                const float a = float(k) * TAU / 4 + 0.4f;
+                near_ring += world_.coarse_h(truck_.p.x + sinf(a) * 50, truck_.p.z + cosf(a) * 50) * 0.25f;
+            }
+            if (truck_.speed() > 2 && truck_.p.y - near_ring > 2.5f && truck_.p.y - ahead > 6 && crest_wait_ <= 0 && vista_cam_ < 0.1f) {
                 crest_t_ = 4.f, crest_wait_ = 30;
                 moment_t_ = std::max(moment_t_, 7.f);  // (the music's moment: a valley opening)
             }
@@ -1712,8 +1730,9 @@ private:
             const VehicleWheel &wh = truck_.wheel[k];
             const float closing = (strike_ext_[k] - wh.ext) / std::max(dt, 1e-3f);
             strike_ext_[k] = wh.ext, strike_wait_[k] = std::max(0.f, strike_wait_[k] - dt);
-            if (wh.contact && closing > STRIKE && strike_wait_[k] <= 0 && !demo_ && length(truck_.v) > 2.f) {  // (moving: not set down)
-                const float dmg = std::min(0.07f, (closing - STRIKE) * 0.016f * (wh.rock ? 1.7f : 1.f) * armour());
+            const float strike = STRIKE + 0.7f * float(tiers_[P_SUSPENSION]);  // (long travel soaks up more of a hit)
+            if (wh.contact && closing > strike && strike_wait_[k] <= 0 && !demo_ && length(truck_.v) > 2.f) {  // (moving: not set down)
+                const float dmg = std::min(0.07f, (closing - strike) * 0.016f * (wh.rock ? 1.7f : 1.f) * armour());
                 condition_ = std::max(0.f, condition_ - dmg);
                 strike_wait_[k] = 0.3f;
                 if (dmg > 0.012f) {

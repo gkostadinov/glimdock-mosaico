@@ -1005,44 +1005,87 @@ void World::make_landforms()
                     const float dx = b.x - a.x, dz = b.z - a.z, t = clampf(((sp.x - a.x) * dx + (sp.z - a.z) * dz) / (dx * dx + dz * dz + 1e-6f), 0, 1);
                     clear = sq(a.x + dx * t - sp.x) + sq(a.z + dz * t - sp.z) > 22 * 22;  // (its wiggle too; nor from a place's own front)
                 }
+                if (clear && d < nd) {  // (and no wall on the way: none of its line steeper than ~31 degrees, a mesa's cliff)
+                    const V3 a = trail_[k];
+                    const float len = sqrtf(d);
+                    float prev = height_fn(a.x, a.z);
+                    for (float u = 4; u <= len && clear; u += 4) {
+                        const float h = height_fn(a.x + (start.x - a.x) * u / len, a.z + (start.z - a.z) * u / len);
+                        clear = fabsf(h - prev) < 0.6f * 4, prev = h;
+                    }
+                }
                 if (clear) {
                     nd = d, near = k;
                 }
             }
         }
-        if (near < 0 || nd > 320.f * 320.f) {  // none clear of the places: the nearest, round the place in the way
-            int nearest = -1, blocking = -1;
-            float best = 320.f * 320.f;
+        if (near < 0 || nd > 320.f * 320.f) {  // none clear: of the nearest dozen, the first whose way (round a place in it) has no wall
+            auto steepest = [&](V3 a, V3 b) {
+                const float len = std::max(1.f, sqrtf(sq(a.x - b.x) + sq(a.z - b.z)));
+                float prev = height_fn(a.x, a.z), worst = 0;
+                for (float u = 4; u <= len; u += 4) {
+                    const float h = height_fn(a.x + (b.x - a.x) * u / len, a.z + (b.z - a.z) * u / len);
+                    worst = std::max(worst, fabsf(h - prev) / 4), prev = h;
+                }
+                return worst;
+            };
+            int cand[12], nc = 0;
+            float cd[12];
             for (int k = 0; k < network; ++k) {
                 const float d = sq(trail_[k].x - start.x) + sq(trail_[k].z - start.z);
-                if (d < best && region_at(trail_[k].z) == f.region) {
-                    best = d, nearest = k;
+                if (region_at(trail_[k].z) != f.region || d > 320.f * 320.f) {
+                    continue;
                 }
+                if (nc == 12 && cd[11] <= d) {
+                    continue;  // (full, and nearer ones held)
+                }
+                int at = nc < 12 ? nc++ : 11;
+                for (; at > 0 && cd[at - 1] > d; --at) {
+                    cand[at] = cand[at - 1], cd[at] = cd[at - 1];
+                }
+                cand[at] = k, cd[at] = d;
             }
-            if (nearest >= 0) {
-                const V3 a = trail_[nearest], b = start;
-                float bd = 1e18f;
+            float best_worst = 1e9f;
+            V3 best_a{}, best_mid{};
+            bool best_detour = false, found = false;
+            for (int c = 0; c < nc && !found; ++c) {
+                const V3 a = trail_[cand[c]], b = start;
+                int blocking = -1;
+                float bd = 22 * 22;
                 V3 close = a;
                 for (int s2 = 0; s2 < n_sites_; ++s2) {
                     const V3 sp = sites_[s2].p;
                     const float dx = b.x - a.x, dz = b.z - a.z, t = clampf(((sp.x - a.x) * dx + (sp.z - a.z) * dz) / (dx * dx + dz * dz + 1e-6f), 0, 1);
-                    const V3 c{a.x + dx * t, 0, a.z + dz * t};
-                    const float d = sq(c.x - sp.x) + sq(c.z - sp.z);
+                    const V3 q{a.x + dx * t, 0, a.z + dz * t};
+                    const float d = sq(q.x - sp.x) + sq(q.z - sp.z);
                     if (d < bd) {
-                        bd = d, blocking = s2, close = c;
+                        bd = d, blocking = s2, close = q;
                     }
                 }
-                if (blocking >= 0 && bd < 22 * 22) {
+                V3 mid = a;
+                float worst;
+                if (blocking >= 0) {
                     const V3 away = norm(V3{close.x - sites_[blocking].p.x, 0, close.z - sites_[blocking].p.z} + V3{1e-3f, 0, 0});
-                    const V3 mid = sites_[blocking].p + away * 30.f;
-                    add_trail(a, mid, seed_ + 960 + uint32_t(i), false);
-                    add_trail(mid, start, seed_ + 970 + uint32_t(i), false);
+                    mid = sites_[blocking].p + away * 30.f;
+                    worst = std::max(steepest(a, mid), steepest(mid, b));
                 } else {
-                    add_trail(a, start, seed_ + 950 + uint32_t(i), true);
+                    worst = steepest(a, b);
+                }
+                if (worst < best_worst) {
+                    best_worst = worst, best_a = a, best_mid = mid, best_detour = blocking >= 0;
+                }
+                found = worst < 0.6f;
+            }
+            if (best_worst < 1e8f) {
+                if (best_detour) {
+                    add_trail(best_a, best_mid, seed_ + 960 + uint32_t(i), false);
+                    add_trail(best_mid, start, seed_ + 970 + uint32_t(i), false);
+                } else {
+                    add_trail(best_a, start, seed_ + 950 + uint32_t(i), false);
                 }
             }
         } else {
-            add_trail(trail_[near], start, seed_ + 950 + uint32_t(i), true);
+            add_trail(trail_[near], start, seed_ + 950 + uint32_t(i), false);  // (straight: as its slope was checked)
         }
     }
     index_trails();
@@ -1050,6 +1093,26 @@ void World::make_landforms()
 
 // A mesa's ramp runs out along its +long axis to max(2.6 len, 5.2 h), as landform_h lays it, and a truck comes up it
 // from beyond: another landform within reach of that line (or of the ground past its foot) would break the way up.
+uint32_t World::outer_colour(float x, float z, float h, uint32_t hash) const
+{
+    const int reg = region_at(z);
+    const Palette &p = palette(reg);
+    uint32_t c = mixhex(p.ground[0], p.ground[1], float(hash & 255) / 255 * 0.8f);
+    c = mixhex(c, p.high[0], smoothstep(14, 40, h) * 0.7f);
+    if (reg != DESERT) {  // the woods, as the far land raises them: darker
+        const float wood = smoothstep(0.55f, 0.68f, vnoise(x / 40, z / 40, 31 + salt_));
+        c = mixhex(c, reg == SNOW ? 0x3E5A4C : reg == AUTUMN ? 0x9A6A2E : 0x2F5A2A, wood * 0.75f);
+    }
+    if (reg == SNOW) {  // snow on the heights
+        c = mixhex(c, 0xEEF2F6, smoothstep(8, 22, h) * 0.8f);
+    }
+    float level;
+    if (water(x, z, &level) && level > h - 0.6f) {
+        c = reg == SNOW ? 0xD8ECF6 : p.water;
+    }
+    return c;
+}
+
 bool World::ramp_blocked(const Landform &m, const Landform &o) const
 {
     const float L = std::max(2.6f * m.len, 5.2f * m.h) + 30, reach = (o.kind == 1 ? 1.15f : o.kind == 2 ? 0.85f : 0.95f) * std::max(o.r, o.len) + 14;

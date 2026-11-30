@@ -168,6 +168,8 @@ public:
     float landform_h(float x, float z) const;  // what the landforms add to the ground there
     float knoll_h(float x, float z) const;     // what a lookout's knoll adds there (a rise of its own to look out from)
     bool ramp_blocked(const Landform &mesa, const Landform &o) const;  // another landform on a mesa's ramp (or its foot)
+    // The land's colour seen from far off (the outer ring): its ground, the woods darker, the river, snow on the heights.
+    uint32_t outer_colour(float x, float z, float h, uint32_t hash) const;
     // Crates hidden off the trails, four a region (paint, spares, Marks inside).
     static constexpr int CRATES = 4 * NREGIONS;
     V3 crate(int i) const
