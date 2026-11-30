@@ -476,6 +476,7 @@ float Scenery::ridge_profile(void *ctx, float az, int layer)
 
 void Scenery::build(World &world)
 {
+    sky_at_ = {1e9f, 0, 1e9f}, sky_next_ = -1, sky_have_ = false, ridge_dirty_ = true;  // (a new land: its own skyline)
     rock_blocks_.forget();
     ridge_a_ = ridge_b_ = ridge_k_ = -1;
     sky_.set_profile(ridge_profile, this);
@@ -1230,6 +1231,9 @@ void Scenery::draw_far(uint16_t *fb, const Camera &cam, World &w, const View &v,
         const V3 q[4] = {{x0, h00, z0}, {x0 + S, h10, z0}, {x0 + S, h11, z0 + S}, {x0, h01, z0 + S}};
         const V3 nrm = norm(V3{(h00 + h01 - h10 - h11) * 0.5f, S, (h00 + h10 - h01 - h11) * 0.5f});
         uint32_t base = w.far_col(i, j);
+        if (base == 0 || (size == 2 && (w.far_col(i + 1, j) == 0 || w.far_col(i, j + 1) == 0 || w.far_col(i + 1, j + 1) == 0))) {
+            continue;  // (the world's rim)
+        }
         if (size == 2) {  // the block's four colours, mixed
             base = mixhex(mixhex(base, w.far_col(i + 1, j), 0.5f), mixhex(w.far_col(i, j + 1), w.far_col(i + 1, j + 1), 0.5f), 0.5f);
         }
@@ -1242,16 +1246,55 @@ void Scenery::draw(uint16_t *fb, const Camera &cam, World &w, const View &v, Dra
 {
     const Light &l = v.light;
     g_sky_blend = blend_at(cam.pos.z);
-    {
-        // the ridge lines for these regions, by azimuth (only when the regions round the camera change)
+    {  // the ridge lines: the regions' outline (when the regions round the camera change) ...
         const Blend &B = g_sky_blend;
         const int k = int(B.k * 50 + 0.5f);
         if (B.a != ridge_a_ || B.b != ridge_b_ || k != ridge_k_) {
             ridge_a_ = B.a, ridge_b_ = B.b, ridge_k_ = k;
             for (int i = 0; i <= RIDGE_N; ++i) {
                 const float az = float(i) * TAU / float(RIDGE_N) - PI;
-                ridge_[0][i] = sky_profile(nullptr, az, 0);
-                ridge_[1][i] = sky_profile(nullptr, az, 1);
+                ridge_noise_[0][i] = 0.8f * sky_profile(nullptr, az, 0);
+                ridge_noise_[1][i] = 0.5f * sky_profile(nullptr, az, 1);
+            }
+            ridge_dirty_ = true;
+        }
+        // ... and the real land's skyline: highest of the land 112-330 m (near) and 330-680 m (far) out along
+        // each azimuth, as seen from the camera; worked out again, 64 azimuths a frame, once it has moved on
+        if (sky_next_ < 0 && ((cam.pos.x - sky_at_.x) * (cam.pos.x - sky_at_.x) + (cam.pos.z - sky_at_.z) * (cam.pos.z - sky_at_.z) > 25 * 25 || fabsf(cam.pos.y - sky_at_.y) > 5)) {
+            sky_next_ = 0, sky_at_ = cam.pos;
+        }
+        if (sky_next_ >= 0) {
+            static const float NEAR_D[8] = {112, 128, 150, 175, 205, 240, 282, 330}, FAR_D[5] = {385, 445, 515, 595, 680};
+            const int end = std::min(RIDGE_N + 1, sky_next_ + 64);
+            for (int i = sky_next_; i < end; ++i) {
+                const float az = float(i) * TAU / float(RIDGE_N) - PI, dx = sinf(az), dz = cosf(az);
+                float best[2] = {-1, -1};
+                for (int layer = 0; layer < 2; ++layer) {
+                    const float *D = layer ? NEAR_D : FAR_D;
+                    const int nd = layer ? 8 : 5;
+                    for (int q = 0; q < nd; ++q) {
+                        const float x = sky_at_.x + dx * D[q], z = sky_at_.z + dz * D[q];
+                        if (fabsf(x) > HALF_W - 52 || z < 20 || z > WORLD_Z - 20) {
+                            break;  // (the world's rim and past it: the regions' own outline stands for it)
+                        }
+                        const float dh = w.coarse_h(x, z) + 3 - sky_at_.y;  // (+3: the woods on it)
+                        best[layer] = std::max(best[layer], dh / sqrtf(D[q] * D[q] + dh * dh));
+                    }
+                }
+                sky_work_[0][i] = std::max(best[0], best[1] * 0.98f), sky_work_[1][i] = best[1];
+            }
+            sky_next_ = end;
+            if (sky_next_ > RIDGE_N) {
+                memcpy(sky_real_, sky_work_, sizeof(sky_real_));
+                sky_next_ = -1, sky_have_ = true, ridge_dirty_ = true;
+            }
+        }
+        if (ridge_dirty_) {
+            ridge_dirty_ = false;
+            for (int l = 0; l < 2; ++l) {
+                for (int i = 0; i <= RIDGE_N; ++i) {
+                    ridge_[l][i] = sky_have_ ? std::max(ridge_noise_[l][i], sky_real_[l][i]) : ridge_noise_[l][i] * (l ? 2.f : 1.25f);
+                }
             }
         }
     }

@@ -215,6 +215,17 @@ public:
         return true;
     }
     mutable int far_budget = 0;  // blocks that may still be worked out this frame (the draw sets it)
+    // The land's height every 16 m (worked out with the world), for the skyline's far ridges: bilinear.
+    static constexpr float COARSE = 16;
+    static constexpr int COARSE_NX = int(2 * HALF_W / COARSE) + 1, COARSE_NZ = int(WORLD_Z / COARSE) + 1;
+    float coarse_h(float x, float z) const
+    {
+        const float u = clampf((x + HALF_W) / COARSE, 0, float(COARSE_NX - 1) - 0.001f), v = clampf(z / COARSE, 0, float(COARSE_NZ - 1) - 0.001f);
+        const int i = int(u), j = int(v);
+        const float fu = u - float(i), fv = v - float(j);
+        const int16_t *r0 = coarse_.data() + j * COARSE_NX + i, *r1 = r0 + COARSE_NX;
+        return 0.1f * mixf(mixf(float(r0[0]), float(r0[1]), fu), mixf(float(r1[0]), float(r1[1]), fu), fv);
+    }
     float far_h(int i, int j) const  // corner (i, j): 0..FAR_NX, 0..FAR_NZ
     {
         return float(far_h_[size_t(j * (FAR_NX + 1) + i)]) * 0.1f;
@@ -229,6 +240,7 @@ private:
     mutable std::vector<int16_t> far_h_;    // decimetres
     mutable std::vector<uint32_t> far_col_;
     mutable std::vector<uint8_t> far_done_;
+    std::vector<int16_t> coarse_;  // decimetres
     mutable float far_raw_[(FAR_B + 1) * (FAR_B + 1)];  // a block's bare corner heights (far_block's scratch)
     void far_block(int bi, int bj) const;
     uint32_t ground_colour(float x, float z, V3 n, float y, float hv, Mat m) const;  // the land's own colour there (as a cell has it)
@@ -431,9 +443,13 @@ private:
     Sky sky_;
     Scene scene_;
     float cover_[W / 2];  // where the land will cover the sky (Sky::set_cover)
-    // the ridge lines by azimuth for the regions round the camera (worked out when they change)
+    // The ridge lines by azimuth: the regions' own outline (worked out when they change) under the real land's
+    // skyline from the camera (112-330 m near, 330-680 m far; worked out a slice a frame as the camera moves)
     static constexpr int RIDGE_N = 512;
-    float ridge_[2][RIDGE_N + 1];
+    float ridge_[2][RIDGE_N + 1], ridge_noise_[2][RIDGE_N + 1], sky_real_[2][RIDGE_N + 1], sky_work_[2][RIDGE_N + 1];
+    int sky_next_ = -1;
+    bool sky_have_ = false, ridge_dirty_ = true;
+    V3 sky_at_{1e9f, 0, 1e9f};
     int ridge_a_ = -1, ridge_b_ = -1, ridge_k_ = -1;
     static float ridge_profile(void *ctx, float az, int layer);
     static constexpr int BIG_R = 12;                       // big cells either side of the camera's

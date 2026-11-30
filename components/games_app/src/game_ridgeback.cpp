@@ -588,13 +588,17 @@ public:
             render_avg_ += (float(clock_us() - render_t0) * 1e-3f - render_avg_) * 0.1f;
             far_wait_ = std::max(0, far_wait_ - 1);
             // (it steps back to FAR_MIN while frames are slow; off only where they are slow even so, as in Glimdock)
+            const bool resting = fabsf(truck_.speed()) < 0.6f && fabsf(truck_.ctl.throttle) < 0.1f;
+            if (!resting && far_ > FAR_MAX) {
+                far_ = std::max(FAR_MAX, far_ - 4);  // (off again: back to the driving reach)
+            }
             if (render_avg_ > FAR_OFF_MS) {
                 far_ = 0, far_wait_ = 150;
-            } else if (render_avg_ > FAR_SLOW_MS || dt_avg_ > 1.f / 27.5f) {
+            } else if (resting ? render_avg_ > FAR_SLOW_MS + 7 : render_avg_ > FAR_SLOW_MS || dt_avg_ > 1.f / 27.5f) {
                 far_ = std::max(FAR_MIN, far_ - 2);
                 far_wait_ = 45;  // then a second and a half before it may grow again
-            } else if (far_wait_ == 0 && render_avg_ < FAR_SLOW_MS - 3 && dt_avg_ < 1.f / 29.f) {
-                far_ = std::min(FAR_MAX, std::max(far_, FAR_MIN) + 1);
+            } else if (far_wait_ == 0 && (resting ? render_avg_ < FAR_SLOW_MS + 4 : render_avg_ < FAR_SLOW_MS - 3 && dt_avg_ < 1.f / 29.f)) {
+                far_ = std::min(vista_cam_ > 0.5f ? FAR_VIEW : FAR_MAX, std::max(far_, FAR_MIN) + (resting ? 2 : 1));  // (still: a still view can spare the time; the view itself, farther)
             }
             // and the spray, dust and grit thin out (to 60%) while frames run long even without it
             const float keep = render_avg_ > FAR_SLOW_MS + 5 ? 0.6f : render_avg_ < FAR_SLOW_MS + 1 ? 1.f : fx_.density;
@@ -779,8 +783,9 @@ private:
     }
     // the vistas: the far land's reach (m), grown while the frames have time to spare (with a clock), and
     // the frame time it follows (a running average, ms)
-    static constexpr float FAR_MAX = 112, FAR_MIN = 64, FAR_SLOW_MS = 26, FAR_OFF_MS = 31;
+    static constexpr float FAR_MAX = 112, FAR_VIEW = 176, FAR_MIN = 64, FAR_SLOW_MS = 26, FAR_OFF_MS = 31;
     float far_ = clock_us ? FAR_MIN : FAR_MAX, render_avg_ = 0, dt_avg_ = 1.f / 30;
+    float vista_cam_ = 0, rest_t_ = 0, high_ = 0, high_wait_ = 0, summit_view_ = 0;  // the view camera: how far in, how long still, how high above the land round it
     int far_wait_ = 0;
     float ch_lost_wait_ = 0;
     int anchors_ = 2, vehicle_ = 0, vehicles_ = 1, meteors_got_ = 0, opened_ = 1, owed_ = 0;
@@ -1392,7 +1397,23 @@ private:
         const V3 dir{f.x * cy + f.z * sy, 0, f.z * cy - f.x * sy};  // the way the camera looks, turned round the truck
         // crawling (slow in low range): closer and higher, to see where the wheels go
         crawl_ += ((low_ && fabsf(truck_.speed()) < 3.5f ? 1.f : 0.f) - crawl_) * std::min(1.f, dt * 2);
-        const float back = 6.4f - 1.4f * std::max(0.f, look_pitch_) - 1.3f * crawl_, up = 2.7f + 2.6f * look_pitch_ + 0.9f * crawl_;
+        // the view: stopped up high (or just on a summit), the camera draws back and up and looks out to the
+        // horizon; any pedal, steer or drag brings it back
+        const bool still = fabsf(truck_.speed()) < 0.8f && fabsf(in.y) < 0.1f && fabsf(in.x) < 0.15f && !in.look && truck_.by.y > 0.7f;
+        rest_t_ = still ? rest_t_ + dt : 0.f;
+        if ((high_wait_ -= dt) <= 0) {  // how far it stands above the land round it (now and then)
+            high_wait_ = 0.5f;
+            float around = 0;
+            for (int k = 0; k < 8; ++k) {
+                around += world_.coarse_h(truck_.p.x + sinf(float(k) * TAU / 8) * 75, truck_.p.z + cosf(float(k) * TAU / 8) * 75);
+            }
+            high_ = truck_.p.y - around / 8;
+        }
+        const bool view = still && (summit_view_ > 0 || (rest_t_ > 1.5f && high_ > 9));
+        summit_view_ = std::max(0.f, summit_view_ - dt);
+        vista_cam_ += ((view ? 1.f : 0.f) - vista_cam_) * std::min(1.f, dt * (view ? 0.8f : 3.f));
+        const float back = 6.4f - 1.4f * std::max(0.f, look_pitch_) - 1.3f * crawl_ + 6.f * vista_cam_,
+                    up = 2.7f + 2.6f * look_pitch_ + 0.9f * crawl_ + 4.5f * vista_cam_;
         V3 want = truck_.p - dir * back + V3{0, std::max(0.9f, up), 0};
         want.y = std::max(want.y, world_.ground(want.x, want.z) + 1.5f);
         if (!eye_set_) {
@@ -1400,7 +1421,9 @@ private:
         }
         eye_ = eye_ + (want - eye_) * std::min(1.f, dt * (in.look ? 9.f : 5.f));
         eye_.y = std::max(eye_.y, world_.ground(eye_.x, eye_.z) + 1.2f);
-        cam_.look_at(eye_, truck_.p + dir * (2.4f + 0.8f * crawl_ - 1.6f * std::max(0.f, look_pitch_)) + V3{0, 0.8f - 0.4f * crawl_, 0});
+        const V3 near = truck_.p + dir * (2.4f + 0.8f * crawl_ - 1.6f * std::max(0.f, look_pitch_)) + V3{0, 0.8f - 0.4f * crawl_, 0};
+        const V3 far = truck_.p + dir * 60 + V3{0, std::max(0.f, eye_.y - truck_.p.y) * 0.6f, 0};  // (the view: out past the truck to the horizon)
+        cam_.look_at(eye_, near + (far - near) * (vista_cam_ * 0.85f));
     }
 
     // ---- what happens as it drives -----------------------------------------------------------------
@@ -1583,6 +1606,7 @@ private:
                 rep_ += 8;
                 reveal(top, 320);
                 toast("%s: the summit! +%d Marks, the land below mapped", world_.summit_name(i), pay);
+                summit_view_ = 8;
                 events_ |= EV_LEVEL | EV_FANFARE | EV_SAVE;
             }
         }

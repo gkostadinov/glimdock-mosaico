@@ -445,6 +445,12 @@ void World::build(uint32_t seed)
     for (int i = 0; i < n_landforms_; ++i) {
         landforms_[i].top = height_fn(landforms_[i].x, landforms_[i].z);
     }
+    coarse_.assign(size_t(COARSE_NX * COARSE_NZ), 0);
+    for (int j = 0; j < COARSE_NZ; ++j) {
+        for (int i = 0; i < COARSE_NX; ++i) {
+            coarse_[size_t(j * COARSE_NX + i)] = int16_t(clampf(height_fn(float(i) * COARSE - HALF_W, float(j) * COARSE) * 10, -32000, 32000));
+        }
+    }
     // The rivers' levels: 2.25 m below the hills at the bed, but always a
     // little below the ground on either bank (to 26 m out, where the water
     // ends), so it stays in its channel instead of flooding low ground beside
@@ -1117,6 +1123,7 @@ void World::far_block(int bi, int bj) const
             const float x = float(i) * FAR_CELL - HALF_W, z = float(j) * FAR_CELL;
             float h = height_fn(x, z), level;
             far_raw_[(j - j0) * (FAR_B + 1) + (i - i0)] = h;
+
             if (water(x, z, &level) && level > h) {
                 h = level;
             } else if (region_at(z) != DESERT) {  // the woods: their canopy, so a far forest stands up off the land
@@ -1142,6 +1149,9 @@ void World::far_block(int bi, int bj) const
                 static const uint32_t CANOPY[NREGIONS] = {0x34603A, 0xD08A36, 0x5E8A4A, 0x2E4E3C};
                 col = mixhex(col, CANOPY[reg], forest * 0.8f);
                 col = mixhex(col, palette(reg).stone[0], 0.35f * smoothstep(0.66f, 0.74f, rockiness(x, z)));
+            }
+            if (fabsf(x) > HALF_W - 48 || z < 16 || z > WORLD_Z - 16) {
+                col = 0;  // the world's rim: not drawn from afar (the sky's far ridges stand there)
             }
             far_col_[size_t(j * FAR_NX + i)] = col;
         }
