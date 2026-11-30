@@ -1660,7 +1660,7 @@ private:
             const bool sliding = fabsf(truck_.speed()) > 0.3f;
             toast("%s", truck_.winch_force < resist ? "It won't budge: a stronger winch, or pull it off the slope another way"
                   : sliding                         ? "Hold your truck still: it's sliding"
-                                                    : "Slow going: it's deep in. A stronger winch would be quicker");
+                  : "Slow going: it's deep in. A stronger winch would be quicker");
             stranded_warn_ = sliding ? 6 : 20;
         }
         stranded_warn_ -= dt;

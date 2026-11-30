@@ -1220,7 +1220,7 @@ void Scenery::draw_far(uint16_t *fb, const Camera &cam, World &w, const View &v,
             }
         }
     }
-    std::sort(far_, far_ + n, [](const FarItem &a, const FarItem &b) {
+    std::sort(far_, far_ + n, [](const FarItem & a, const FarItem & b) {
         return a.d > b.d;
     });
     for (int k = 0; k < n; ++k) {
