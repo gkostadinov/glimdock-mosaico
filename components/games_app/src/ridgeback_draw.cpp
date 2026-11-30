@@ -4,6 +4,8 @@
 // ice, ruts, tracks, mud and ripples, tufts and flowers, rocks, trees, the
 // places to find and the camps, the gates between regions, a beam over where
 // a job leads, effects and weather, and the truck among them.
+#include <string.h>
+
 #include <algorithm>
 
 #include "ridgeback.h"
