@@ -346,6 +346,9 @@ void World::build(uint32_t seed)
     Rng r(seed), nr(seed ^ 0x5EEDu);  // (the names and the places' order from their own stream: the layout's stays as it was)
     n_sites_ = n_trail_ = 0;
     for (int k = 0; k < NREGIONS; ++k) {
+        n_knolls_[k] = 0;
+    }
+    for (int k = 0; k < NREGIONS; ++k) {
         gate_x_[k] = r.range(-110, 110);
     }
     static const uint8_t KINDS[NREGIONS][8] = {
@@ -382,6 +385,9 @@ void World::build(uint32_t seed)
                 gz = river_z(reg, gx) + (r.f() < 0.5f ? -16.f : 16.f);  // by the water
             } else if (fabsf(gz - river_z(reg, gx)) < 22) {
                 gz += gz < river_z(reg, gx) ? -24.f : 24.f;
+            }
+            if ((kind == OVERLOOK || kind == TOWER) && n_knolls_[reg] < MAX_KNOLLS) {  // a lookout: on a knoll of its own, to look out from
+                knoll_x_[reg][n_knolls_[reg]] = gx, knoll_z_[reg][n_knolls_[reg]] = gz, ++n_knolls_[reg];
             }
             sites_[n_sites_++] = {{gx, 0, gz}, kind, uint8_t(reg), name_of(2 + slot)};
         }
@@ -978,9 +984,23 @@ const Tree *World::tree(int bi, int bj)
     return s.has ? &s.t : nullptr;
 }
 
+// A lookout's knoll: 8 m up, flat on top for 16 m round the place, a gentle climb (~13 degrees) out to 48 m.
+float World::knoll_h(float x, float z) const
+{
+    const int reg = region_at(z);
+    float h = 0;
+    for (int k = 0; k < n_knolls_[reg]; ++k) {
+        const float dx = x - knoll_x_[reg][k], dz = z - knoll_z_[reg][k], d2 = dx * dx + dz * dz;
+        if (d2 < 48 * 48) {
+            h = std::max(h, 8 * smoothstep(48, 16, sqrtf(d2)));
+        }
+    }
+    return h;
+}
+
 float World::height_fn(float x, float z) const
 {
-    const float big = landform_h(x, z);
+    const float big = landform_h(x, z) + knoll_h(x, z);
     const float calm = 1 - 0.55f * smoothstep(2, 12, big);  // (on a big one the small hills ease off: a climb, not a scramble)
     float h = hills(x, z, true, salt_) * calm + big;
     V3 way{0, 0, 1};
@@ -988,7 +1008,7 @@ float World::height_fn(float x, float z) const
     const float d = trail_distance(x, z, &way, &off);
     const float bench = 1 - smoothstep(2.4f, 8.5f, d);
     if (bench > 0) {  // a trail: its roughness eased, level across (its bed at its middle's height: a cut into a slope)
-        const float mx = x - way.z * off, mz = z + way.x * off, mbig = landform_h(mx, mz);
+        const float mx = x - way.z * off, mz = z + way.x * off, mbig = landform_h(mx, mz) + knoll_h(mx, mz);
         const float bed = hills(mx, mz, false, salt_) * (1 - 0.55f * smoothstep(2, 12, mbig)) + mbig;
         h = mixf(h, bed + 0.3f * vnoise(x / 4.2f, z / 4.2f, 13 + salt_), bench * 0.85f);
     }
@@ -1101,8 +1121,8 @@ bool World::rock_in(int i, int j, Rock *out) const
     const int reg = region_at(z);
     const bool field = vnoise(x / 40, z / 40, 77 + salt_) > 0.68f;
     float chance, r0, r1;
-    if (field && d < 3.2f) {
-        chance = 0.42f, r0 = 0.42f, r1 = 0.75f;  // a rock garden across the trail
+    if (field && d < 3.2f && landform_h(x, z) < 2) {
+        chance = 0.42f, r0 = 0.42f, r1 = 0.75f;  // a rock garden across the trail (not on a summit's climb: its grade is the challenge)
     } else if (d > 4.5f) {
         chance = field ? 0.18f : reg == DESERT ? 0.045f : 0.025f, r0 = 0.45f, r1 = reg == DESERT ? 1.8f : 1.4f;
     } else {

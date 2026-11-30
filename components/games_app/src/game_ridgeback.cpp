@@ -30,10 +30,10 @@ const PartInfo PARTS[NPARTS] = {
     {"Engine", 4, {0, 400, 1100, 2600}, {"Stock 2.4", "Ported 2.4", "3.0 six", "3.0 turbo"}},
     {"Tyres", 4, {0, 300, 900, 2200}, {"All-terrain 31", "Mud-terrain 32", "Mud 33", "Competition 35"}},
     {"Suspension", 4, {0, 350, 1000, 2400}, {"Stock", "Lift kit", "Long travel", "Remote reservoir"}},
-    {"Lockers", 4, {0, 500, 1200, 2500}, {"Open diffs", "Lockers", "Low gears", "Crawl gears"}},
+    {"Lockers", 4, {0, 300, 1200, 2500}, {"Open diffs", "Lockers", "Low gears", "Crawl gears"}},
     {"Winch", 4, {0, 400, 1000, 2200}, {"Hand winch, 12 m", "9 kN, 18 m", "13 kN, 25 m", "18 kN, 34 m"}},
     {"Snorkel", 4, {0, 250, 700, 1600}, {"Wades 0.5 m", "Wades 0.8 m", "Wades 1.0 m", "Wades 1.2 m"}},
-    {"Fuel tank", 4, {0, 200, 600, 1400}, {"40 L, 1 can", "55 L, 1 can", "70 L, 2 cans", "90 L, 2 cans"}},
+    {"Fuel tank", 4, {0, 200, 600, 1400}, {"50 L, 1 can", "65 L, 1 can", "80 L, 2 cans", "100 L, 2 cans"}},
     {"Lights", 4, {0, 200, 550, 1300}, {"Headlamps", "Light bar", "Bright bar", "Spot lamps"}},
     {"Armour", 4, {0, 300, 850, 2000}, {"None", "Skid plate", "Sliders", "Full armour"}},
     {"Rack", 4, {0, 250, 700, 1600}, {"1 crate", "Rack, 2 crates", "3 crates", "4 crates"}},
@@ -183,7 +183,6 @@ public:
         (void)seed;
         new_expedition();
         if (demo) {  // the title screen: a kitted truck exploring at a gentle pace
-            tiers_[P_WINCH] = tiers_[P_SNORKEL] = tiers_[P_LIGHTS] = tiers_[P_RACK] = 1;
             tiers_[P_TYRES] = tiers_[P_SUSPENSION] = 1;
             livery_ = 0;
             tod_ = 0.36f;
@@ -722,6 +721,7 @@ public:
         const float yaw = float(arg) * 1.3f;
         const V3 p = top - V3{sinf(yaw), 0, cosf(yaw)} * 4;
         menu_ = Menu{}, map_open_ = false, truck_.winch_on = false;
+        stuck_t_ = summit_view_ = 0, view_off_ = false;
         truck_.ctl = VehicleControls{};
         truck_.place({p.x, world_.ground(p.x, p.z) + 1.2f, p.z}, yaw);
         truck_.v = truck_.w = V3{0, 0, 0};
@@ -818,6 +818,7 @@ private:
     float animal_wait_ = 2;
     int boards_ = 2, kits_ = 1;           // traction boards (back in the truck at a base) and repair kits (bought at camps)
     float boards_t_ = 0, stuck_t_ = 0;    // the boards under the wheels (s left); how long it has been stuck
+    float off_pedal_t_ = 0;               // how long since the pedal was last down
     float air_t_ = 0;  // how long all four wheels have been off the ground
     Weather weather_, weather_goal_;
     float weather_wait_ = 60;
@@ -851,9 +852,13 @@ private:
     float vista_cam_ = 0, rest_t_ = 0, high_ = 0, high_wait_ = 0, summit_view_ = 0;  // the view camera: how far in, how long still, how high above the land round it
     float view_yaw_ = 0, view_pan_ = 0;  // the way the land falls away most (as the view began), and its slow pan
     float view_rim_ = 0;                 // how far out toward the edge the camera floats (a mesa's broad top: out to its rim)
+    float view_tower_ = 0;               // 1: the view is from a fire lookout's cab
     bool view_off_ = false;  // a tap ended the view: none again until it moves
     float moment_t_ = 0;     // a moment's music still to play (a cabin reopened)
     float spin_tip_t_ = 0;   // until the open-axle advice may come again
+    float boards_tip_t_ = 0; // until the boards' offer may come again
+    uint8_t hints_[NSPECIES] = {};  // "an animal ahead" said, by kind (this session)
+    float hint_wait_ = 0;           // until the next may be said
     char view_title_[32] = "", view_sub_[48] = "";  // what the view is of (a summit's name, an overlook's)
     int far_wait_ = 0;
     float ch_lost_wait_ = 0;
@@ -896,6 +901,14 @@ private:
         marks_ = 150, lifetime_ = 0, rep_ = 0, livery_ = 0, owned_ = 1, cans_ = 1, jobs_done_ = 0;
         memset(tiers_, 0, sizeof(tiers_));
         memset(stash_, 0, sizeof(stash_));
+        // the truck as it comes: an electric winch, a snorkel, a light bar and a rack (the rest is the garage's)
+        static const int KIT[4] = {P_WINCH, P_SNORKEL, P_LIGHTS, P_RACK};
+        for (int p : KIT) {
+            tiers_[p] = 1;
+            for (int t = 0; t < NTRUCKS; ++t) {
+                stash_[t][p] = 1;
+            }
+        }
         found_ = 0;
         memset(explored_, 0, sizeof(explored_));
         distance_ = 0;
@@ -968,14 +981,17 @@ private:
     {
         VehicleSpec &s = truck_.spec;
         static const float POWER[4] = {26000, 30000, 35000, 41000}, DRIVE[4] = {2300, 2500, 2750, 3000}, TOP[4] = {12, 13.5f, 15, 16.5f};
-        static const float RADIUS[4] = {0.5f, 0.52f, 0.55f, 0.58f}, GRIP[4] = {1, 1.06f, 1.12f, 1.18f};
-        static const float EXT[4] = {0.5f, 0.6f, 0.7f, 0.8f}, SPRING[4] = {19000, 17000, 15500, 14500}, ARB[4] = {8000, 7000, 5500, 4500};
+        // (tyres: grip that tells on a climb; suspension: travel and softer anti-roll bars, so a wheel stays down and an open
+        // axle's light wheel keeps some load)
+        static const float RADIUS[4] = {0.5f, 0.52f, 0.55f, 0.58f}, GRIP[4] = {1, 1.12f, 1.24f, 1.36f};
+        static const float EXT[4] = {0.5f, 0.64f, 0.76f, 0.88f}, SPRING[4] = {19000, 16500, 15000, 14000}, ARB[4] = {8000, 5500, 4000, 3000};
         static const float LOW[4] = {1.8f, 1.8f, 2.1f, 2.5f}, LOWV[4] = {0.42f, 0.42f, 0.36f, 0.3f};
         const TruckInfo &T = TRUCKS[vehicle_];
         s.power = POWER[tiers_[P_ENGINE]] * T.power, s.drive = DRIVE[tiers_[P_ENGINE]] * T.drive, s.top_speed = TOP[tiers_[P_ENGINE]] * T.top;
         top_base_ = s.top_speed;
         s.mass = T.mass, s.steer_max = T.steer;
         s.steer_rate = 1.4f, s.steer_return = 2.4f;  // a crawler's steering: in gently, back quickly
+        s.diff_bias = 0.15f;                          // (its open diffs: a little of the better wheel's grip gets through)
         base_mass_ = T.mass;
         s.inertia = V3{2780, 2970, 760} * (T.mass / 1650 * T.inertia);
         s.radius = RADIUS[tiers_[P_TYRES]] * TRUCKS[vehicle_].tyre;
@@ -1018,7 +1034,7 @@ private:
 
     float tank() const
     {
-        static const float T[4] = {40, 55, 70, 90};
+        static const float T[4] = {50, 65, 80, 100};
         return T[tiers_[P_TANK]];
     }
     int cans_max() const
@@ -1474,9 +1490,8 @@ private:
         // crawling (slow in low range): closer and higher, to see where the wheels go
         crawl_ += ((low_ && fabsf(truck_.speed()) < 3.5f ? 1.f : 0.f) - crawl_) * std::min(1.f, dt * 2);
         // the view: stopped up high (or just on a summit), the camera draws back and up and looks out to the
-        // horizon; any pedal, steer, drag or tap brings it back (and none comes while winching or stuck)
-        const bool still = fabsf(truck_.speed()) < 0.8f && fabsf(in.y) < 0.1f && fabsf(in.x) < 0.15f && truck_.by.y > 0.7f && !truck_.winch_on &&
-                           stuck_t_ < 0.5f;
+        // horizon; any pedal, steer, drag or tap brings it back (and none comes while winching)
+        const bool still = fabsf(truck_.speed()) < 0.8f && fabsf(in.y) < 0.1f && fabsf(in.x) < 0.15f && truck_.by.y > 0.7f && !truck_.winch_on;
         rest_t_ = still && !in.look ? rest_t_ + dt : 0.f;
         view_off_ = (view_off_ || (in.look && vista_cam_ > 0.2f)) && still;  // (a drag ends it: the look is the player's again)
         if ((high_wait_ -= dt) <= 0) {  // how far it stands above the land round it (now and then)
@@ -1492,7 +1507,9 @@ private:
             on_summit = flat_dist(world_.summit(i), truck_.p) < 22 ? i : -1;
         }
         for (int s = 0; s < world_.site_count() && on_summit < 0 && on_site < 0; ++s) {
-            on_site = (world_.site(s).kind == OVERLOOK || world_.site(s).kind == TOWER) && flat_dist(world_.site(s).p, truck_.p) < 20 ? s : -1;
+            // (a fire lookout's tower always gives a view: the camera goes up to its cab; an overlook, where it stands over something)
+            const Site &st = world_.site(s);
+            on_site = ((st.kind == TOWER) || (st.kind == OVERLOOK && high_ > 3)) && flat_dist(st.p, truck_.p) < 20 ? s : -1;
         }
         const bool lookout = on_summit >= 0 || on_site >= 0;
         const bool view = still && !view_off_ && !in.look && (summit_view_ > 0 || (lookout && rest_t_ > 1.2f) || (rest_t_ > 3 && high_ > 12));
@@ -1512,9 +1529,9 @@ private:
             // truck stays in the frame); a mesa's is far across its top, so the camera floats out to 10 m short
             // of it, to see over
             view_rim_ = 0;
-            for (float d = 6; d < 70; d += 4) {
+            for (float d = 6; d < 70 && on_summit >= 0 && world_.landform(on_summit).kind == 1; d += 4) {  // (a mesa's broad top only)
                 if (world_.ground(truck_.p.x + sinf(view_yaw_) * d, truck_.p.z + cosf(view_yaw_) * d) < truck_.p.y - 3) {
-                    view_rim_ = d >= 18 ? d - 10 : 0;
+                    view_rim_ = d >= 18 ? std::min(d - 10, 24.f) : 0;
                     break;
                 }
             }
@@ -1528,14 +1545,17 @@ private:
                 snprintf(view_sub_, sizeof(view_sub_), "%d m up  ·  summit %d of %d", int(world_.landform(on_summit).h + 0.5f), climbed, world_.landform_count());
             } else if (on_site >= 0) {
                 snprintf(view_title_, sizeof(view_title_), "%s", site_name(world_.site(on_site).name));
-                if (below >= 6) {
-                    snprintf(view_sub_, sizeof(view_sub_), "%s  ·  %d m above the valley", site_kind_name(world_.site(on_site).kind), below);
+                const bool tower = world_.site(on_site).kind == TOWER;
+                const int up = below + (tower ? 9 : 0);  // (from a tower: its cab's height too)
+                if (up >= 6) {
+                    snprintf(view_sub_, sizeof(view_sub_), "%s  ·  %d m above the valley", tower ? "From the lookout's cab" : "Overlook", up);
                 } else {
                     snprintf(view_sub_, sizeof(view_sub_), "%s", site_kind_name(world_.site(on_site).kind));
                 }
             } else {
                 view_title_[0] = view_sub_[0] = 0;
             }
+            view_tower_ = on_site >= 0 && world_.site(on_site).kind == TOWER ? 1.f : 0.f;
         }
         view_pan_ += dt * vista_cam_;
         vista_cam_ += ((view ? 1.f : 0.f) - vista_cam_) * std::min(1.f, dt * (view ? 0.7f : 3.f));
@@ -1547,7 +1567,7 @@ private:
         const float yaw = chase_yaw + angle_diff(chase_yaw, out_yaw) * v;
         const V3 vd{sinf(yaw), 0, cosf(yaw)}, side{vd.z, 0, -vd.x};
         const float back = 6.4f - 1.4f * std::max(0.f, look_pitch_) - 1.3f * crawl_ + 3.f * v,
-              up = 2.7f + 2.6f * look_pitch_ + 0.9f * crawl_ + 5.f * v;
+              up = 2.7f + 2.6f * look_pitch_ + 0.9f * crawl_ + (5.f + 7.f * view_tower_) * v;  // (from a tower: up at its cab)
         V3 want = truck_.p + vd * (view_rim_ * v) - vd * back + side * (6.f * v) + V3{0, std::max(0.9f, up), 0};
         want.y = std::max(want.y, world_.ground(want.x, want.z) + 1.5f);
         if (!eye_set_) {
@@ -1594,8 +1614,11 @@ private:
             spinning += wh.contact && fabsf(truck_.ctl.throttle) > 0.3f ? clampf(wh.slip - 1, 0, 1) : 0;
         }
         // (or the pedal down and going nowhere at all: bellied in mud, the light wheel of an open axle idling)
-        stuck_t_ = fabsf(truck_.ctl.throttle) > 0.3f && (fabsf(truck_.speed()) < 0.3f || (fabsf(truck_.speed()) < 0.7f && spinning > 0.8f)) ? stuck_t_ + dt
-                   : std::max(0.f, stuck_t_ - dt * 0.5f);
+        // (off the pedal it fades: a second's pause keeps it, for the boards; longer and it is over)
+        const bool pressing = fabsf(truck_.ctl.throttle) > 0.3f;
+        off_pedal_t_ = pressing ? 0.f : off_pedal_t_ + dt;
+        stuck_t_ = pressing && (fabsf(truck_.speed()) < 0.3f || (fabsf(truck_.speed()) < 0.7f && spinning > 0.8f)) ? stuck_t_ + dt
+                   : off_pedal_t_ > 1.2f || fabsf(truck_.speed()) > 1.5f ? 0.f : std::max(0.f, stuck_t_ - dt * 0.5f);
         if (stuck_t_ > 2.5f && stuck_t_ - dt <= 2.5f) {  // stuck: what would help, the likeliest first
             float free = 0;
             for (const VehicleWheel &wh : truck_.wheel) {
@@ -1606,11 +1629,13 @@ private:
             } else if (free > 0.5f && !lock_ && spin_tip_t_ <= 0) {
                 toast("A wheel spins on its own (open axles): winch up, or fit lockers at a camp's garage");
                 spin_tip_t_ = 90;
-            } else if (boards_ > 0 && boards_t_ <= 0) {
+            } else if (boards_ > 0 && boards_t_ <= 0 && boards_tip_t_ <= 0) {
                 toast("Stuck? %s to lay traction boards (%d left)", act(false), boards_);
+                boards_tip_t_ = 45;
             }
         }
         spin_tip_t_ = std::max(0.f, spin_tip_t_ - dt);
+        boards_tip_t_ = std::max(0.f, boards_tip_t_ - dt);
         boards_t_ = std::max(0.f, boards_t_ - dt);
         if (boards_t_ > 0) {  // (on the boards: out of the ruts)
             for (VehicleWheel &wh : truck_.wheel) {
@@ -1921,7 +1946,7 @@ private:
             Meteorite &m = meteors_[hooked_];
             if (!truck_.winch_on || !m.on) {
                 hooked_ = -1;
-            } else if (truck_.winch_force < 0.99f * WFORCE[std::clamp(int(ceilf(m.size)) - 1, 0, 3)]) {  // (the Ox's winch pulls one size up)
+            } else if (tiers_[P_WINCH] + (TRUCKS[vehicle_].winch >= 1.5f ? 1 : 0) + 1 < int(ceilf(m.size))) {  // (each winch its size, as labelled; the Ox's one up)
                 toast("Too heavy for this winch: fit a stronger one");
                 truck_.winch_on = truck_.reeling = false;
                 hooked_ = -1;
@@ -2034,6 +2059,7 @@ private:
         const int reg = region_at(truck_.p.z);
         const bool night = dusk() > 0.6f;
         int n = 0;
+        hint_wait_ = std::max(0.f, hint_wait_ - dt);
         for (Animal &a : animals_) {
             if (!a.on) {
                 continue;
@@ -2080,8 +2106,10 @@ private:
             static const float SEE[NSPECIES] = {26, 18, 20, 14, 18, 20, 13};
             if (!(species_ >> a.kind & 1) && !demo_ && d < SEE[a.kind] && in_sight(a, 0.75f)) {
                 log_species(a, false);
-            } else if (!(photos_ >> a.kind & 1) && !demo_ && !a.hinted && d < 38 && in_sight(a, 0.88f)) {  // one not in the album ahead: say so
+            } else if (!(photos_ >> a.kind & 1) && !demo_ && !a.hinted && d < 38 && in_sight(a, 0.88f) && hints_[a.kind] < 2 && hint_wait_ <= 0 &&
+                       vista_cam_ < 0.2f) {  // one not in the album ahead: say so (twice a kind at most, a minute apart; not in a view)
                 a.hinted = true;
+                ++hints_[a.kind], hint_wait_ = 60;
                 char who[24];
                 snprintf(who, sizeof(who), "%s", species_name(a.kind));
                 who[0] = char(toupper(who[0]));
@@ -3315,6 +3343,13 @@ private:
     void toasts(float dt)
     {
         wall_ += dt;
+        if (confirm_menu_ >= 0 && wall_ - confirm_at_ >= 5) {  // a second tap not come: the row's "tap again" goes
+            const bool shown = menu_.open && menu_kind_ == confirm_menu_;
+            confirm_menu_ = -1;
+            if (shown) {
+                open_menu(menu_kind_);
+            }
+        }
         if ((toast_left_ -= dt * (1 + 0.25f * float(n_queued_))) <= 0 && n_queued_ > 0) {  // a queue moves a little faster: none waits long
             show_toast(queued_[0]);
             for (int i = 1; i < n_queued_; ++i) {

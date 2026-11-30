@@ -166,6 +166,7 @@ public:
     V3 summit(int i) const;              // its top
     const char *summit_name(int i) const;
     float landform_h(float x, float z) const;  // what the landforms add to the ground there
+    float knoll_h(float x, float z) const;     // what a lookout's knoll adds there (a rise of its own to look out from)
     // Crates hidden off the trails, four a region (paint, spares, Marks inside).
     static constexpr int CRATES = 4 * NREGIONS;
     V3 crate(int i) const
@@ -255,6 +256,9 @@ private:
     void make_landforms();  // the land's own noise (its ground, mud, rock fields and woods); the first land's is 0
     Site sites_[MAX_SITES];
     int n_sites_ = 0;
+    static constexpr int MAX_KNOLLS = 4;  // a region's lookouts and overlooks, on knolls
+    float knoll_x_[NREGIONS][MAX_KNOLLS] = {}, knoll_z_[NREGIONS][MAX_KNOLLS] = {};
+    int n_knolls_[NREGIONS] = {};
     V3 trail_[MAX_TRAIL];
     int16_t trail_link_[MAX_TRAIL];
     int n_trail_ = 0;

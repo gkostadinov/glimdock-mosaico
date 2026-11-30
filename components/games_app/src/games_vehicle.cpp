@@ -156,7 +156,9 @@ void Vehicle::step(float dt, VehicleWorld &world)
             wh.free_spin = 0;
             if (!ctl.diff_lock) {  // an open differential: the axle's weaker wheel limits both (and spins)
                 const int o = k ^ 1;
-                const float lim = std::max(0.f, std::min(cap[k], cap[o])) * 0.9f;
+                // (a little of the gripping wheel's pull still gets through: s.diff_bias, a worn limited slip)
+                const float lo = std::max(0.f, std::min(cap[k], cap[o])), hi = std::max(0.f, std::max(cap[k], cap[o]));
+                const float lim = lo * 0.9f + (hi - lo) * s.diff_bias;
                 if (d > lim && cap[k] <= cap[o]) {
                     wh.free_spin = clampf((d - lim) / std::max(d, 1.f) * 1.5f, 0, 1);
                 }
