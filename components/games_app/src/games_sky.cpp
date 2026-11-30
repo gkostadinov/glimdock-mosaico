@@ -100,6 +100,7 @@ void Sky::draw(uint16_t *fb, const Camera &cam, const Light &light, const SkySty
         pf_[bx] = profile_ ? profile_(ctx_, az, 0) : 0.05f;
         pn_[bx] = profile_ ? profile_(ctx_, az, 1) : 0.02f;
         pl_[bx] = st.landmarks && profile_ ? profile_(ctx_, az, 2) : -1.f;
+        ps_[bx] = pl_[bx] > -0.5f && profile_(ctx_, az, 3) > 0.5f;
         if (st.dusk_k > 0.01f) {  // (toward the sun: warm; away: the sky's own blue)
             const float sl = sqrtf(light.sun.x * light.sun.x + light.sun.z * light.sun.z) + 1e-4f;
             const float dl = sqrtf(d.x * d.x + d.z * d.z) + 1e-4f, c = (d.x * light.sun.x + d.z * light.sun.z) / (sl * dl);
@@ -117,6 +118,7 @@ void Sky::draw(uint16_t *fb, const Camera &cam, const Light &light, const SkySty
     uint16_t *sky = lut_, *nearc = lut_ + SKY_N, *farc = lut_ + SKY_N + RIDGE_N, *sky_up = lut_ + SKY_N + 2 * RIDGE_N;
     uint16_t *sky_warm = lut_ + 2 * SKY_N + 2 * RIDGE_N;  // (the glow's levels, SKY_N apart)
     uint16_t *landc = sky_warm + WARM_LV * SKY_N;           // (the far landmarks, by depth under their line)
+    uint16_t *lands = landc + RIDGE_N;                      // (and a snowy one's)
     bool warm = false;
     for (int bx = 0; bx < BW && !warm; ++bx) {
         warm = warm_[bx] > 0.02f;
@@ -151,8 +153,14 @@ void Sky::draw(uint16_t *fb, const Camera &cam, const Light &light, const SkySty
             c = mixc(c, snow, st.snow_caps * smoothstep(0.05f, 0.02f, df));
         }
         farc[i] = to565(c);
-        if (st.landmarks) {  // (darker than the far hills, hazed less: a shape against them; a lit rim along the top)
-            landc[i] = to565(mixc(st.landmark, st.haze, 0.18f + 0.3f * smoothstep(0, 0.07f, dn)) * (i == 0 ? 1.12f : 1.f));
+        if (st.landmarks) {  // (darker than the far hills, hazed less: a shape against them; lit along the top)
+            const float rim = 1 + 0.14f * smoothstep(0.012f, 0, dn);
+            const C3 land = mixc(st.landmark, st.haze, 0.18f + 0.3f * smoothstep(0, 0.07f, dn));
+            landc[i] = to565(land * rim);
+            // a snowy peak: white down its top (grey-blue in the dark, as the far ridge's caps), into its rock below
+            const float lum = (st.haze.r + st.haze.g + st.haze.b) / 765;
+            const C3 snow = mixc(mixc(st.landmark * 1.4f, C3{240, 244, 250}, clampf(lum * 1.5f, 0.2f, 1)), st.haze, 0.2f);
+            lands[i] = to565(mixc(land * rim, snow, smoothstep(0.03f, 0.008f, dn)));
         }
     }
     const float sky_k = float(SKY_N - 1) / (E1 - E0), near_k = float(RIDGE_N - 1) / NEAR_D, far_k = float(RIDGE_N - 1) / FAR_D;
@@ -183,7 +191,7 @@ void Sky::draw(uint16_t *fb, const Camera &cam, const Light &light, const SkySty
             if (e < pn) {
                 px = nearc[std::min(RIDGE_N - 1, int((pn - e) * near_k))];
             } else if (e < pl) {
-                px = landc[std::min(RIDGE_N - 1, int((pl - e) * near_k))];
+                px = (ps_[bx] ? lands : landc)[std::min(RIDGE_N - 1, int((pl - e) * near_k))];
             } else if (e < pf) {
                 px = farc[std::min(RIDGE_N - 1, int((pf - e) * far_k))];
             } else {

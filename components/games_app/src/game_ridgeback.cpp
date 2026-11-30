@@ -89,7 +89,7 @@ const TruckInfo TRUCKS[NTRUCKS] = {
     {"Burro", "Short, light and low, soft tyres and limited slips: climbs well for its price, carries little", 2, 8000, 1350, 0.9f, 1.f, 0.95f, 0.7f, 0.75f, 1, BURRO, 1, 0.9f, 0.55f, 1.14f, 1.12f, -0.07f, 1},
     {"Bison", "A big wagon: strong, steady and tough, knocks cost it less, three crates under its canopy", 5, 18000, 2050, 1.25f, 1.25f, 0.9f, 0.52f, 1.35f, 3, BISON, 1, 1.15f, 0.15f, 1.02f, 1.05f, -0.06f, 0.7f},
     {"Jackal", "A light pickup on tall tyres: the quickest, with the clearance to roll over rock", 7, 24000, 1480, 1.08f, 1.02f, 1.08f, 0.66f, 0.9f, 1, PICKUP, 1.12f, 1, 0.2f, 1.04f, 1, 0.03f, 1},
-    {"Ox", "An old workhorse on crawler gears and strong limited slips: it creeps up what stops others, its winch half again as strong", 9, 32000, 2300, 1.4f, 1.5f, 0.78f, 0.5f, 1.5f, 3, BISON, 1.08f, 1.5f, 0.65f, 1.06f, 1.3f, -0.02f, 0.9f},
+    {"Ox", "An old workhorse on crawler gears and strong limited slips: it creeps up what stops others, hardy, its winch half again as strong", 9, 32000, 2300, 1.4f, 1.5f, 0.78f, 0.5f, 1.5f, 3, BISON, 1.08f, 1.5f, 0.65f, 1.06f, 1.3f, -0.02f, 0.9f},
 };
 
 const char *const SPECIES_SHORT[NSPECIES] = {"Red deer", "Fox", "Wild boar", "Jackrabbit", "Coyote", "Mountain goat", "Snow hare"};
@@ -880,6 +880,8 @@ private:
     uint16_t summits_ = 0;  // the summits reached (by landform)
     bool pin_on_ = false;   // a place pinned on the map: the compass and the beam point at it till it is reached
     int hint_ = 0;           // the first session's tips given so far
+    int truck_peek_ = -1;     // the truck whose row was tapped once (told of; a second tap buys or drives it)
+    float truck_peek_at_ = 0;
     int confirm_menu_ = -1, confirm_row_ = -1;  // a dear purchase waiting for its second tap, and when the first was
     float confirm_at_ = -100, wall_ = 0;  // (wall_: seconds since start, menus and maps included)
     V3 pin_{0, 0, 0};
@@ -1762,8 +1764,8 @@ private:
         rattle_wait_ = std::max(0.f, rattle_wait_ - dt);
         if (!locker_hint_ && !demo_ && tiers_[P_LOCKERS] == 0 && marks_ >= LOCKER_PRICE && fabsf(truck_.speed()) < 3) {
             const int camp = nearest_base(truck_.p);  // (at a camp, with the Marks: what makes the climbs)
-            if (camp >= 0 && flat_dist(world_.site(camp).p, truck_.p) < 30) {
-                toast("%d Marks: enough for lockers at this camp's garage. Every wheel pulls, and steep climbs go", LOCKER_PRICE);
+            if (camp >= 0 && world_.site(camp).kind == CAMP && flat_dist(world_.site(camp).p, truck_.p) < 30) {  // (a camp's garage: not a cabin's)
+                toast("%d Marks: lockers at the garage, and steep climbs go", LOCKER_PRICE);
                 locker_hint_ = true;
             }
         }
@@ -1779,7 +1781,7 @@ private:
             const float closing = wh.hit * STRIKE_K;
             wh.hit = 0, strike_wait_[k] = std::max(0.f, strike_wait_[k] - dt), rattle_t_[k] = std::max(0.f, rattle_t_[k] - dt);
             const float strike = STRIKE + 0.7f * float(tiers_[P_SUSPENSION]);  // (long travel soaks up more of a hit)
-            if (wh.contact && closing > strike * 0.75f && closing <= strike && rattle_t_[k] <= 0 && !demo_ && length(truck_.v) > 2.f) {
+            if (wh.contact && closing > strike * 0.6f && closing <= strike && rattle_t_[k] <= 0 && !demo_ && length(truck_.v) > 2.f) {
                 // (a hard jolt that did no harm yet: a thud, and the warning, before one does harm)
                 events_ |= EV_THUD;
                 rattle_t_[k] = 0.3f;
@@ -3276,7 +3278,11 @@ private:
             break;
         case M_TRUCKS: {
             snprintf(menu_.title, sizeof(menu_.title), "Trucks");
-            snprintf(menu_.body, sizeof(menu_.body), "Driving the %s. %s.", TRUCKS[vehicle_].name, TRUCKS[vehicle_].what);
+            if (truck_peek_ >= 0 && truck_peek_ < NTRUCKS && truck_peek_ != vehicle_) {  // (a row tapped once: that truck, before it is bought or driven)
+                snprintf(menu_.body, sizeof(menu_.body), "The %s: %s.", TRUCKS[truck_peek_].name, TRUCKS[truck_peek_].what);
+            } else {
+                snprintf(menu_.body, sizeof(menu_.body), "Driving the %s. %s.", TRUCKS[vehicle_].name, TRUCKS[vehicle_].what);
+            }
             for (int t = 0; t < NTRUCKS; ++t) {
                 const bool have = vehicles_ >> t & 1;
                 if (t == vehicle_) {
@@ -3288,7 +3294,10 @@ private:
                     snprintf(what, sizeof(what), "%d trails or %d.%dk", TRUCKS[t].trails, TRUCKS[t].price / 1000, TRUCKS[t].price % 1000 / 100);
                     snprintf(note, sizeof(note), "%.19s", what);
                 }
-                row(t, (have && t != vehicle_) || (!have && marks_ >= TRUCKS[t].price), note, "%s%s", TRUCKS[t].name, have ? "" : ": buy it");
+                if (t == truck_peek_ && t != vehicle_ && ((have && job_.kind != J_DELIVER) || (!have && marks_ >= TRUCKS[t].price))) {
+                    snprintf(note, sizeof(note), "%s", have ? "Tap again: drive" : "Tap again: buy");
+                }
+                row(t, t != vehicle_, note, "%s%s", TRUCKS[t].name, have ? "" : ": buy it");  // (any other: a tap tells of it)
             }
             snprintf(menu_.close, sizeof(menu_.close), "Back");
             break;
@@ -3452,10 +3461,18 @@ private:
             open_menu(M_ALBUM);
             return;
         case M_HUB:
+            truck_peek_ = -1;
             open_menu(c == 0 ? M_GARAGE : c == 1 ? M_GARAGE2 : c == 2 ? M_PAINT : c == 3 ? M_TRUCKS : M_HUB);
             return;
         case M_TRUCKS:
-            if (c >= 0 && c < NTRUCKS && !(vehicles_ >> c & 1) && marks_ >= TRUCKS[c].price && !confirmed(k, c, TRUCKS[c].price, TRUCKS[c].name)) {
+            if (c >= 0 && c < NTRUCKS && c != vehicle_ && (truck_peek_ != c || wall_ - truck_peek_at_ > 8)) {
+                truck_peek_ = c, truck_peek_at_ = wall_;  // the first tap: what it is like (the second buys it, or drives it)
+                open_menu(M_TRUCKS);
+                return;
+            }
+            truck_peek_ = -1;
+            if (c >= 0 && c < NTRUCKS && !(vehicles_ >> c & 1) && marks_ < TRUCKS[c].price) {  // (not yet: what opens it)
+                toast("The %s: %d challenge trails run, or %d Marks", TRUCKS[c].name, TRUCKS[c].trails, TRUCKS[c].price);
                 open_menu(M_TRUCKS);
                 return;
             }
