@@ -703,6 +703,16 @@ extern "C" esp_err_t usb_webcam_stop(void)
     owns_usb = false;
     ESP_LOGI(TAG, "USB webcam off; ESP-Iris %s", err == ESP_OK ? "back" : esp_err_to_name(err));
     fps = 0;
+    // Its two 512 KB frames go back: face ID loads its models into PSRAM when
+    // it next looks, and needs a block of 1.5 MB (after a webcam session the
+    // lock screen could not sign anyone in).
+    {
+        std::lock_guard<std::mutex> f(frame_lock);
+        heap_caps_free(latest);
+        heap_caps_free(tx);
+        latest = tx = nullptr;
+        latest_len = 0;
+    }
     return err;
 }
 
@@ -736,6 +746,9 @@ extern "C" void usb_webcam_push(const uint8_t *jpeg, size_t length)
     }
     {
         std::lock_guard<std::mutex> g(frame_lock);
+        if (!latest) {
+            return;  // stopped meanwhile
+        }
         memcpy(latest, jpeg, length);
         latest_len = length;
         ++latest_seq;

@@ -1487,6 +1487,27 @@ struct WebcamSlot {
     int64_t ppa_us = 0;
 };
 WebcamSlot wc_slot;
+bool wc_ready = false, wc_failed = false;  // the encoder and buffers: set up, or no memory for them
+
+// The webcam's encoder and buffers (2.3 MB of PSRAM) go when it stops (capture
+// task only): face ID needs 1.5 MB in one block for its models.
+void webcam_release()
+{
+    if (G.wc_encoder) {
+        jpeg_del_encoder_engine(G.wc_encoder);
+        G.wc_encoder = nullptr;
+    }
+    heap_caps_free(wc_slot.buf);
+    wc_slot.buf = nullptr;
+    wc_slot.size = 0;
+    heap_caps_free(G.wc_jpeg);
+    G.wc_jpeg = nullptr;
+    G.wc_jpeg_size = 0;
+    if (wc_ready) {
+        ESP_LOGI(TAG, "webcam: encoder and frame memory freed");
+    }
+    wc_ready = wc_failed = false;
+}
 
 void webcam_encode(const WebcamSlot &s)
 {
@@ -1544,15 +1565,16 @@ void webcam_frame(const mosaico_camera_frame_t &frame)
     if (w <= 0 || h <= 0 || w > WC_MAX_W || h > WC_MAX_H) {
         return;    // nobody watching
     }
-    static bool ready = false, failed = false;
-    if (!ready && !failed) {
-        ready = webcam_setup();
-        failed = !ready;
-        if (failed) {
+    if (!wc_ready && !wc_failed) {
+        wc_ready = webcam_setup();
+        wc_failed = !wc_ready;
+        if (wc_failed) {
             ESP_LOGW(TAG, "webcam: no memory for frames");
+            webcam_release();  // what did come, and try again next session
+            wc_failed = true;
         }
     }
-    if (!ready) {
+    if (!wc_ready) {
         return;
     }
     const uint32_t bpl = frame.bytes_per_line ? frame.bytes_per_line : frame.width * 2;
@@ -1732,6 +1754,9 @@ void capture_task(void *)
         // A photo open in the gallery stops the stream too: it frees the
         // NAND's DMA channel, so saved photos can be read.
         const bool webcam = G.webcam_sink != nullptr;
+        if (!webcam && (wc_ready || wc_failed)) {
+            webcam_release();
+        }
         const bool face = borrow_streams();  // face ID's frames
         if (G.shutdown || !(G.active || G.headless || webcam || face) || (G.gallery >= 0 && !G.headless && !webcam)) {
             stream(false);

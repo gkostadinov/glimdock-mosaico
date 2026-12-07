@@ -33,6 +33,7 @@
 #include "profiles.h"
 #include "profiles_ui.h"
 #include "shell_internal.h"
+#include "usb_webcam.h"
 
 namespace {
 const char *TAG = "profiles";
@@ -646,6 +647,13 @@ void profiles_glue_start(void (*apply_fn)())
     // The auto-lock: unused for the profile's time, back to the default one,
     // and the lock screen, which looks for a face when the board wakes.
     lv_timer_create([](lv_timer_t *) {
+        // A webcam session is use of the board, untouched as it is: no lock
+        // (its camera could not look for a face anyway), and the time to lock
+        // counts from when it ends.
+        if (usb_webcam_owns_usb()) {
+            lv_display_trigger_activity(nullptr);
+            return;
+        }
         if (profiles_idle(lv_display_get_inactive_time(nullptr))) {
             ESP_LOGI(TAG, "locked after the board went unused");
             profiles_ui_lock_screen(true);
