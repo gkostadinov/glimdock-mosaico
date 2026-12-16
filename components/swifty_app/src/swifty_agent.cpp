@@ -179,6 +179,16 @@ esp_http_client_handle_t client_for(const std::string &url, const Config &c, esp
     cfg.buffer_size = 4096;
     cfg.buffer_size_tx = 2048;
     cfg.disable_auto_redirect = true;
+    // An https:// model server is checked against llm_ca when one is set,
+    // otherwise against the public CA bundle (without either, esp-tls fails
+    // before it sends its first message).
+    if (url.compare(0, 8, "https://") == 0) {
+        if (!c.llm_ca.empty()) {
+            cfg.cert_pem = c.llm_ca.c_str();
+        } else {
+            cfg.crt_bundle_attach = esp_crt_bundle_attach;
+        }
+    }
     esp_http_client_handle_t h = esp_http_client_init(&cfg);
     if (!h) {
         return nullptr;

@@ -20,9 +20,9 @@ constexpr const char *NS = "swifty_agent";
 constexpr uint16_t RPC_SERVICE = 0x4744, RPC_CONFIG = 40;
 constexpr size_t MAX_FRAME = 16 * 1024;
 const char *const KEYS[] = {"llm_url", "llm_key", "llm_model", "asr_url", "asr_key", "asr_model", "asr_ca", "search_key",
-                            "paseo_url", "paseo_token", "paseo_ca", "paseo_provider"
+                            "paseo_url", "paseo_token", "paseo_ca", "paseo_provider", "llm_ca"
                            };
-constexpr int NKEYS = 12, CA_KEY = 6, PASEO_CA_KEY = 10;
+constexpr int NKEYS = 13, CA_KEY = 6, PASEO_CA_KEY = 10, LLM_CA_KEY = 12;
 
 std::mutex lock;
 Config current;
@@ -42,7 +42,7 @@ std::string status_pages;  // op 5: the status being read a page at a time (no k
 std::string *field(Config &c, int i)
 {
     std::string *fields[] = {&c.llm_url, &c.llm_key, &c.llm_model, &c.asr_url, &c.asr_key, &c.asr_model, &c.asr_ca, &c.search_key,
-                             &c.paseo_url, &c.paseo_token, &c.paseo_ca, &c.paseo_provider
+                             &c.paseo_url, &c.paseo_token, &c.paseo_ca, &c.paseo_provider, &c.llm_ca
                             };
     return fields[i];
 }
@@ -95,7 +95,7 @@ const char *apply_swifty(JsonVariant doc)
             return "values must be strings";
         }
         const char *text = v.as<const char *>();
-        if (strlen(text) > (i == CA_KEY || i == PASEO_CA_KEY ? 8000u : 400u)) {
+        if (strlen(text) > (i == CA_KEY || i == PASEO_CA_KEY || i == LLM_CA_KEY ? 8000u : 400u)) {
             return "a value is too long";
         }
         *field(next, i) = text;
@@ -204,6 +204,7 @@ std::string status_json()
     sw["llm_url"] = c.llm_url;
     sw["llm_model"] = c.llm_model;
     sw["llm_key"] = !c.llm_key.empty();
+    sw["llm_ca"] = !c.llm_ca.empty();
     sw["asr_url"] = c.asr_url;
     sw["asr_model"] = c.asr_model;
     sw["asr_key"] = !c.asr_key.empty();

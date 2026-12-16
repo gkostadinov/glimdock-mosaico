@@ -10,7 +10,8 @@ FILE is JSON with any of seven sections; leave out what you don't want to
 change. Within a section a missing key keeps the board's value and (for
 Swifty) an empty string clears it.
 
-  "swifty":   llm_url, llm_key, llm_model, asr_url, asr_key, asr_model, asr_ca,
+  "swifty":   llm_url, llm_key, llm_model, llm_ca (PEM, for a privately
+              signed https:// model server), asr_url, asr_key, asr_model, asr_ca,
               search_key (Tavily, for Swifty's web search), and for Swifty's
               Paseo agents: paseo_url (the daemon, http(s)://host:port),
               paseo_token (its password), paseo_ca (PEM, for a privately
@@ -97,6 +98,7 @@ SECTIONS = {
         "llm_url",
         "llm_key",
         "llm_model",
+        "llm_ca",
         "asr_url",
         "asr_key",
         "asr_model",

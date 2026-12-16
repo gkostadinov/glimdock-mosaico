@@ -13,6 +13,7 @@ namespace swifty {
 
 struct Config {
     std::string llm_url, llm_key, llm_model;  // OpenAI-compatible, e.g. http://host:8080/v1
+    std::string llm_ca;                        // optional PEM when an https:// model server is not publicly signed
     std::string asr_url, asr_key, asr_model;  // Qwen/DashScope-style realtime ASR WebSocket
     std::string asr_ca;                        // optional PEM when the ASR host is not publicly signed
     std::string search_key;                    // Tavily web search (api.tavily.com); empty: no web search
