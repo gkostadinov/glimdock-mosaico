@@ -1,13 +1,26 @@
 # Changelog
 
-## Unreleased
+## 1.4.0
 
-- **Ridgeback**, the off-road expedition, has moved out of the Games app to its
-  own repository and runs as an app of its own: https://github.com/gkostadinov/ridgeback.
-- **Ridge Rally's dust** billows and drifts, its puddles splash and its knocks
-  throw chips, with the new effects.
+Swifty talks to an https:// model server, and the games sound and look
+livelier.
+
+- **Swifty works with an https:// model server.** It failed at once with
+  "Swifty's model server is unreachable." because the board never checked the
+  server's certificate. A publicly signed server now works as it is; one with
+  a private certificate takes it in the new **Model server certificate** field
+  of Web settings (or `llm_ca` in `tools/mosaico-config.py`).
+- **Ridge Rally** hums through four gears on the speaker, its dust billows and
+  drifts, its puddles splash and its knocks throw chips.
+- **Game sounds** are louder (still by Glimdock's volume) and mixed together,
+  so an effect no longer cuts off the engine.
 - Games can have their own buttons, short messages, a menu card and saved
-  progress; a few drawing helpers are faster for every game.
+  progress; a second finger on a game's button presses it instead of counting
+  as a tap, the meters' names are brighter, and a few drawing helpers are
+  faster for every game.
+- Fixed: the board locked itself in the middle of a webcam session; face ID
+  after a webcam session saw no picture, because the webcam kept the camera's
+  memory.
 
 ## 1.3.0
 
@@ -115,47 +128,4 @@ remembers your chats and follows your coding agents.
   the hub's own integrations where the owner allows it (Trinity mode, with a
   tap to confirm), waiting up to three minutes for a slow one to finish.
 
-## 1.2.0
-
-Not released to the store on its own: its changes came with 1.3.0.
-
-- **Wi-Fi in Settings**: see the networks around you and join one, typing its
-  password on the board (or a hidden one). A wrong password or a network out of
-  reach takes the board back; networks you join are remembered, and every app
-  follows the board's choice.
-- **Games**: six retro 3D games (Ember Crypt, Starbore, Skyglide, Jellystorm,
-  Lunar Flip, Ridge Rally), each with a title screen that plays itself and a
-  best score. Play by touch or by tilting the board; the Interaction module's
-  buttons and lights join in.
-- **Home screen pages** you swipe between, edited like on a phone: hold an
-  icon, drag icons across pages, hide apps and bring them back.
-- **Shortcuts**: one-tap tiles for Swifty Home lights, scenes, plugs and the
-  TV, waits, TV remote keys, the board's lights and more, made in Web
-  settings, on the board or by asking Swifty.
-- **VPN**: a WireGuard client that sends all of the board's internet traffic
-  through your server, reconnects after Wi-Fi drops and can connect at
-  start-up.
-- **Webcam microphone**: in webcam mode the board is a USB microphone too.
-- **Always-on display**: after a while unused, a dim clock with the date, the
-  next reminder and the battery.
-- Fixes: Swifty's home control prefers exact names and applies any scene; the
-  keyboard's magnified key; a tear line while scrolling sideways; speech
-  stopping after the camera was used.
-
-## 1.1.0
-
-- **Web settings**: switch it on in Settings to set servers, keys and shares
-  from a browser, with a code shown on the board. It turns itself off.
-- **Gallery**: tap a photo to hide the controls; double-tap or pinch to zoom,
-  then drag (it glides) to look around.
-- **Smoother everywhere**: scrolling at up to ~30 fps (from 12–21), faster
-  Glimdock updates, and screens that do not change no longer redraw.
-- **Steadier over time**: more free memory, so Swifty no longer slows down after
-  a while, and no more short freezes while speech reconnects.
-- Smaller fixes: Home's music tile, the compass before calibration, the webcam
-  status, Glimdock's health times, Swifty's chat edge.
-
-## 1.0.0
-
-First release: launcher, Glimdock, Home, Swifty, Camera, Gallery, Files, Tools
-(with the USB webcam) and Settings.
+Earlier versions: [the full changelog](https://github.com/gkostadinov/glimdock-mosaico/blob/main/CHANGELOG.md).

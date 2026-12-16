@@ -8,6 +8,15 @@ ask Swifty anything, dictate a note, or hand a task to your coding agents and
 get the result back when it's done. It knows who's using it, keeps each
 person's things apart, and talks only to the servers you choose.
 
+## New in 1.4.0
+
+- Swifty works with an **https:// model server**, publicly signed or with your
+  own certificate.
+- **Livelier games**: Ridge Rally hums through its gears and throws dust,
+  spray and grit, and game sounds are louder and no longer cut each other off.
+- Webcam fixes: the board no longer locks mid-session, and face ID works right
+  after.
+
 ## New in 1.3.0
 
 - **It knows you.** When the board locks, waking it looks for a known face and
